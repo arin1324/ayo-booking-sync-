@@ -1,4 +1,4 @@
-"""Klien read-only AYO Open API terhadap server tiruan (bukan AYO asli)."""
+"""Klien AYO Open API terhadap server tiruan (bukan AYO asli)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import asyncio
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -21,11 +22,12 @@ VENUE = "ABCDEFGHIJ"
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def do_GET(self) -> None:  # noqa: N802 (nama wajib)
+    def _record_and_reply(self) -> None:
         mock: "MockOpenApi" = self.server.mock  # type: ignore[attr-defined]
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b""
         mock.paths.append(self.path)
+        mock.methods.append(self.command)
         try:
             mock.bodies.append(json.loads(raw.decode("utf-8")))
         except (ValueError, UnicodeDecodeError):
@@ -37,6 +39,12 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_GET(self) -> None:  # noqa: N802 (nama wajib)
+        self._record_and_reply()
+
+    def do_POST(self) -> None:  # noqa: N802 (nama wajib)
+        self._record_and_reply()
+
     def log_message(self, *args: Any) -> None:
         """Matikan log bawaan agar tidak bocor URL/body."""
 
@@ -44,6 +52,7 @@ class _Handler(BaseHTTPRequestHandler):
 class MockOpenApi:
     def __init__(self) -> None:
         self.paths: list[str] = []
+        self.methods: list[str] = []
         self.bodies: list[Any] = []
         self.response: tuple[int, bytes, str] = (
             200,
@@ -234,3 +243,183 @@ def test_token_and_key_never_in_logs(caplog):
 
     assert TOKEN not in caplog.text
     assert KEY not in caplog.text
+
+
+# --------------------------------------------------------------------------
+# create-reservation (endpoint tulis)
+# --------------------------------------------------------------------------
+
+CREATE_ARGS = {
+    "field_id": 1664,
+    "date": "2026-11-26",
+    "start_time": "10:00:00",
+    "end_time": "11:00:00",
+    "total_price": 50000,
+    "user": {
+        "name": "Uji Sandbox",
+        "email": "uji.sandbox@example.com",
+        "phone": "081200000001",
+    },
+}
+
+
+def test_create_reservation_sends_signed_post_body():
+    with MockOpenApi() as mock:
+        mock.set_json({"error": False, "data": {"booking_id": "MN/1330/1"}})
+        client = _client(mock)
+
+        async def run():
+            try:
+                return await client.create_reservation(**CREATE_ARGS)
+            finally:
+                await client.aclose()
+
+        status, body = asyncio.run(run())
+
+    assert status == 200
+    assert body["data"]["booking_id"] == "MN/1330/1"
+    assert mock.paths == ["/api/v2/third-party/create-reservation"]
+    assert mock.methods == ["POST"]
+
+    sent = mock.bodies[0]
+    assert sent["token"] == TOKEN
+    assert sent["field_id"] == 1664
+    assert sent["date"] == "2026-11-26"
+    assert sent["user"] == CREATE_ARGS["user"]
+    payload = {key: value for key, value in sent.items() if key != "signature"}
+    assert sent["signature"] == ayo_signature.sign(payload, KEY)
+    # Urutan nested dipertahankan pada query string yang ditandatangani.
+    signing = ayo_signature.signing_string(payload)
+    assert signing.index("user%5Bname%5D") < signing.index("user%5Bemail%5D")
+    assert signing.index("user%5Bemail%5D") < signing.index("user%5Bphone%5D")
+
+
+def test_create_reservation_error_body_returned_as_is():
+    with MockOpenApi() as mock:
+        mock.set_json(
+            {"error": True, "message": "Invalid Signature"}, status=422
+        )
+        client = _client(mock)
+
+        async def run():
+            try:
+                return await client.create_reservation(**CREATE_ARGS)
+            finally:
+                await client.aclose()
+
+        status, body = asyncio.run(run())
+
+    assert status == 422
+    assert body == {"error": True, "message": "Invalid Signature"}
+
+
+def test_create_reservation_http_401_raises_auth_error():
+    with MockOpenApi() as mock:
+        mock.set_json({"error": True, "message": "Invalid Signature"}, status=401)
+        client = _client(mock)
+
+        async def run():
+            try:
+                await client.create_reservation(**CREATE_ARGS)
+            finally:
+                await client.aclose()
+
+        with pytest.raises(AuthError) as excinfo:
+            asyncio.run(run())
+
+    assert "Invalid Signature" in str(excinfo.value)
+
+
+def _fake_cfg(mock: MockOpenApi, *, env: str = "sandbox") -> SimpleNamespace:
+    return SimpleNamespace(
+        env=env,
+        openapi_base_url=mock.base_url,
+        venue_code=VENUE,
+        api_token=TOKEN,
+        private_key=KEY,
+        http_timeout=5.0,
+    )
+
+
+def _create_argv(*extra: str) -> list[str]:
+    return [
+        "--create-reservation",
+        "--field-id",
+        "1664",
+        "--date",
+        "2026-11-26",
+        "--start-time",
+        "10:00:00",
+        "--end-time",
+        "11:00:00",
+        "--total-price",
+        "50000",
+        "--user-name",
+        "Uji Sandbox",
+        "--user-email",
+        "uji.sandbox@example.com",
+        "--user-phone",
+        "081200000001",
+        *extra,
+    ]
+
+
+def test_cli_create_without_confirm_write_sends_nothing(monkeypatch, capsys):
+    with MockOpenApi() as mock:
+        monkeypatch.setattr(
+            ayo_openapi, "load_config", lambda **kwargs: _fake_cfg(mock)
+        )
+        code = ayo_openapi.main(_create_argv())
+
+    assert code == 3
+    assert mock.paths == []
+    out = capsys.readouterr().out
+    assert TOKEN not in out
+    assert KEY not in out
+    assert "--confirm-write" in out
+
+
+def test_cli_create_with_confirm_write_sends_once(monkeypatch, capsys):
+    with MockOpenApi() as mock:
+        mock.set_json(
+            {"error": False, "data": {"booking_id": "MN/1330/261125/0000001"}}
+        )
+        monkeypatch.setattr(
+            ayo_openapi, "load_config", lambda **kwargs: _fake_cfg(mock)
+        )
+        code = ayo_openapi.main(_create_argv("--confirm-write"))
+
+    assert code == 0
+    assert mock.methods == ["POST"]
+    out = capsys.readouterr().out
+    assert "BOOKING_ID: MN/1330/261125/0000001" in out
+    assert TOKEN not in out
+    assert KEY not in out
+    assert mock.bodies[0]["signature"] not in out
+
+
+def test_cli_create_production_requires_both_confirmations(monkeypatch, capsys):
+    with MockOpenApi() as mock:
+        monkeypatch.setattr(
+            ayo_openapi, "load_config", lambda **kwargs: _fake_cfg(mock, env="production")
+        )
+        code = ayo_openapi.main(_create_argv("--confirm-write"))
+
+    assert code == 3
+    assert mock.paths == []
+    assert "--confirm-production" in capsys.readouterr().out
+
+
+def test_cli_create_production_with_both_confirmations_sends(monkeypatch):
+    with MockOpenApi() as mock:
+        mock.set_json({"error": False, "data": {"booking_id": "MN/1"}})
+        monkeypatch.setattr(
+            ayo_openapi, "load_config", lambda **kwargs: _fake_cfg(mock, env="production")
+        )
+        code = ayo_openapi.main(
+            _create_argv("--confirm-write", "--confirm-production")
+        )
+
+    assert code == 0
+    assert mock.methods == ["POST"]
+

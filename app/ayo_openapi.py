@@ -1,14 +1,17 @@
-"""Klien read-only AYO Open API (docs/AYO_API_DOC.md).
+"""Klien AYO Open API (docs/AYO_API_DOC.md).
 
-Cakupan saat ini sengaja hanya endpoint baca yang berisiko rendah:
+Endpoint baca:
 
 - ``GET {base}/list-fields``                -> daftar lapangan aktif
 - ``GET {base}/list-bookings/{venue_code}`` -> daftar booking venue
 
-``create-reservation`` dan ``cancel-reservation`` **belum** diimplementasikan
-di modul ini. Signature body bersarang sudah divalidasi di sandbox lewat skrip
-sekali pakai (satu request ``create-reservation`` dengan data dummy); endpoint
-penulis production belum dipakai.
+Endpoint tulis (hanya dipakai lewat CLI dengan pengaman ``--confirm-write``):
+
+- ``POST {base}/create-reservation``
+
+``cancel-reservation`` belum diimplementasikan di modul ini. Signature body
+bersarang sudah divalidasi di sandbox lewat satu request ``create-reservation``
+dengan data dummy.
 
 Aturan rahasia (AGENTS §4.1): body permintaan memuat ``token`` dan
 ``signature``. URL, body, token, dan signature **tidak boleh** dicetak atau
@@ -20,13 +23,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 from typing import Any, Mapping
 
 import httpx
 
 from .ayo_client import AuthError, AyoError, FetchError
-from .ayo_signature import sign
+from .ayo_signature import sign, signing_string
 from .config import ConfigError, load_config, mode_banner
 
 for _noisy in ("httpx", "httpcore", "urllib3"):
@@ -36,6 +40,10 @@ logger = logging.getLogger("ayo.openapi")
 
 LIST_FIELDS_PATH = "list-fields"
 LIST_BOOKINGS_PATH = "list-bookings"
+CREATE_RESERVATION_PATH = "create-reservation"
+
+# Key yang wajib diredaksi saat body/respons ditampilkan ke manusia.
+REDACT_KEYS = frozenset({"token", "signature"})
 
 # Filter list-bookings yang didukung kontrak (docs/AYO_API_DOC.md). Semua
 # opsional. Nilai ``None`` tidak dikirim.
@@ -53,7 +61,7 @@ BOOKING_FILTERS = (
 
 
 class OpenApiClient:
-    """Klien tipis Open API untuk endpoint baca."""
+    """Klien tipis Open API untuk endpoint baca dan create-reservation."""
 
     def __init__(
         self,
@@ -87,6 +95,34 @@ class OpenApiClient:
         url = f"{self._base_url}/{LIST_BOOKINGS_PATH}/{self._venue_code}"
         return await self._get(url, filters)
 
+    async def create_reservation(
+        self,
+        *,
+        field_id: int,
+        date: str,
+        start_time: str,
+        end_time: str,
+        total_price: int,
+        user: Mapping[str, str],
+    ) -> tuple[int, dict[str, Any]]:
+        """Kirim ``POST /create-reservation``; kembalikan ``(status, body)``.
+
+        Body dikembalikan apa adanya (termasuk ``error: true``) agar pemanggil
+        dapat menampilkan pesan API. Status 401/403 tetap diangkat sebagai
+        ``AuthError``. Tidak ada URL/body/token yang dicetak di sini.
+        """
+        payload: dict[str, Any] = {
+            "field_id": field_id,
+            "date": date,
+            "start_time": start_time,
+            "end_time": end_time,
+            "total_price": total_price,
+            "user": dict(user),
+        }
+        return await self._post_json(
+            f"{self._base_url}/{CREATE_RESERVATION_PATH}", payload
+        )
+
     # --- internal --------------------------------------------------------
     def _body(self, filters: Mapping[str, Any]) -> dict[str, Any]:
         if not self._api_token or not self._private_key:
@@ -114,6 +150,23 @@ class OpenApiClient:
             raise FetchError(type(exc).__name__) from None
         return self._parse(response)
 
+    async def _post_json(
+        self, url: str, payload: Mapping[str, Any]
+    ) -> tuple[int, dict[str, Any]]:
+        body = self._body(payload)
+        try:
+            response = await self._client.post(
+                url,
+                json=body,
+                headers={
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                },
+            )
+        except httpx.HTTPError as exc:  # nama kelas saja, tanpa pesan/URL
+            raise FetchError(type(exc).__name__) from None
+        return self._parse_write(response)
+
     @staticmethod
     def _parse(response: httpx.Response) -> list[dict[str, Any]]:
         status = response.status_code
@@ -140,6 +193,29 @@ class OpenApiClient:
         if not isinstance(data, list):
             raise FetchError("data_not_array")
         return data
+
+    @staticmethod
+    def _parse_write(response: httpx.Response) -> tuple[int, dict[str, Any]]:
+        """Parse respons endpoint tulis; pesan error API dikembalikan apa adanya."""
+        status = response.status_code
+        try:
+            body = response.json()
+        except ValueError:
+            if status in (401, 403):
+                raise AuthError(f"http_{status}") from None
+            raise FetchError("invalid_json") from None
+
+        if status in (401, 403):
+            message = ""
+            if isinstance(body, dict):
+                message = str(body.get("message") or "").strip()
+            if message:
+                raise AuthError(f"http_{status}: {message[:200]}")
+            raise AuthError(f"http_{status}")
+
+        if not isinstance(body, dict):
+            raise FetchError("invalid_body")
+        return status, body
 
 
 # --------------------------------------------------------------------------
@@ -183,10 +259,98 @@ async def _probe(cfg: Any, args: argparse.Namespace) -> int:
     return 0
 
 
+def _redact(value: Any, secrets: list[str]) -> Any:
+    """Samarkan token/signature pada struktur JSON untuk ditampilkan."""
+    if isinstance(value, dict):
+        return {
+            key: ("<redacted>" if key in REDACT_KEYS else _redact(child, secrets))
+            for key, child in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact(item, secrets) for item in value]
+    if isinstance(value, str):
+        for secret in secrets:
+            if secret:
+                value = value.replace(secret, "<redacted>")
+        return value
+    return value
+
+
+async def _create(cfg: Any, args: argparse.Namespace) -> int:
+    """Tampilkan body (teredaksi) lalu kirim create-reservation bila dikonfirmasi."""
+    payload: dict[str, Any] = {
+        "field_id": args.field_id,
+        "date": args.date,
+        "start_time": args.start_time,
+        "end_time": args.end_time,
+        "total_price": args.total_price,
+        "user": {
+            "name": args.user_name,
+            "email": args.user_email,
+            "phone": args.user_phone,
+        },
+    }
+    signature = sign(payload, cfg.private_key)
+    body = {**payload, "signature": signature}
+
+    print("BODY (redacted):")
+    print(
+        json.dumps(
+            _redact(body, [cfg.api_token, signature]),
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+    print("SIGNING STRING (redacted):")
+    print(signing_string(payload).replace(cfg.api_token, "<AYO_API_TOKEN>"))
+
+    if not args.confirm_write:
+        print(
+            "ERROR: body belum dikirim. Tambahkan --confirm-write untuk "
+            "benar-benar mengirim create-reservation."
+        )
+        return 3
+
+    client = OpenApiClient(
+        base_url=cfg.openapi_base_url,
+        venue_code=cfg.venue_code,
+        api_token=cfg.api_token,
+        private_key=cfg.private_key,
+        timeout=cfg.http_timeout,
+    )
+    try:
+        status, response = await client.create_reservation(
+            field_id=payload["field_id"],
+            date=payload["date"],
+            start_time=payload["start_time"],
+            end_time=payload["end_time"],
+            total_price=payload["total_price"],
+            user=payload["user"],
+        )
+    finally:
+        await client.aclose()
+
+    print("HTTP STATUS:", status)
+    print("RESPONSE (redacted):")
+    print(
+        json.dumps(
+            _redact(response, [cfg.api_token, signature]),
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+    if response.get("error") is False:
+        data = response.get("data")
+        if isinstance(data, dict):
+            print("BOOKING_ID:", data.get("booking_id"))
+        return 0
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="app.ayo_openapi",
-        description="Probe baca AYO Open API (sandbox/production)",
+        description="Probe AYO Open API: baca + create-reservation (sandbox/production)",
     )
     parser.add_argument("--list-fields", action="store_true", help="ambil daftar lapangan")
     parser.add_argument(
@@ -195,14 +359,53 @@ def main(argv: list[str] | None = None) -> int:
     for name in BOOKING_FILTERS:
         parser.add_argument(f"--{name.replace('_', '-')}", dest=name, default=None)
     parser.add_argument(
+        "--create-reservation",
+        action="store_true",
+        help="siapkan (dan dengan --confirm-write kirim) create-reservation",
+    )
+    parser.add_argument("--field-id", type=int, help="field_id untuk create-reservation")
+    parser.add_argument("--total-price", type=int, help="total_price")
+    parser.add_argument("--user-name", help="nama pemesan (dummy saat uji)")
+    parser.add_argument("--user-email", help="email pemesan (dummy saat uji)")
+    parser.add_argument("--user-phone", help="telepon pemesan (dummy saat uji)")
+    parser.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="wajib untuk benar-benar mengirim endpoint tulis",
+    )
+    parser.add_argument(
         "--confirm-production",
         action="store_true",
         help="wajib bila AYO_ENV=production",
     )
     args = parser.parse_args(argv)
 
-    if not (args.list_fields or args.list_bookings):
-        parser.error("pilih minimal satu: --list-fields atau --list-bookings")
+    if not (args.list_fields or args.list_bookings or args.create_reservation):
+        parser.error(
+            "pilih minimal satu: --list-fields, --list-bookings, "
+            "atau --create-reservation"
+        )
+    if args.create_reservation and (args.list_fields or args.list_bookings):
+        parser.error("--create-reservation tidak dapat digabung dengan opsi baca")
+    if args.create_reservation:
+        required = [
+            name
+            for name, value in (
+                ("--field-id", args.field_id),
+                ("--date", args.date),
+                ("--start-time", args.start_time),
+                ("--end-time", args.end_time),
+                ("--total-price", args.total_price),
+                ("--user-name", args.user_name),
+                ("--user-email", args.user_email),
+                ("--user-phone", args.user_phone),
+            )
+            if value is None or value == ""
+        ]
+        if required:
+            parser.error(
+                "--create-reservation membutuhkan: " + ", ".join(required)
+            )
 
     try:
         cfg = load_config(require_api_key=False, load_env_files=True)
@@ -234,6 +437,8 @@ def main(argv: list[str] | None = None) -> int:
         return 3
 
     try:
+        if args.create_reservation:
+            return asyncio.run(_create(cfg, args))
         return asyncio.run(_probe(cfg, args))
     except AuthError as exc:
         print(

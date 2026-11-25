@@ -225,11 +225,17 @@ dan `signature`):
 | `GET {AYO_BASE_URL}/list-fields` | Daftar lapangan aktif |
 | `GET {AYO_BASE_URL}/list-bookings/{AYO_VENUE_CODE}` | Daftar booking (filter opsional: `date`, `booking_id`, `field_name`, `start_time`, `end_time`, `booking_source`, `status`, `start_date`, `end_date`) |
 
-Endpoint penulis (`create-reservation`, `cancel-reservation`) dan webhook
-**belum** diimplementasikan di modul klien. Signature body bersarang sudah
+**Endpoint tulis** (`app/ayo_openapi.py`; hanya lewat CLI dengan pengaman):
+
+| Endpoint | Fungsi | Pengaman |
+|---|---|---|
+| `POST {AYO_BASE_URL}/create-reservation` | Buat reservasi (`field_id`, `date`, `start_time`, `end_time`, `total_price`, `user{name,email,phone}`) | `--confirm-write`; saat `AYO_ENV=production` juga `--confirm-production` |
+
+Tanpa `--confirm-write`, CLI hanya menampilkan body dan signing string
+teredaksi lalu keluar dengan kode 3 (tidak ada request). `cancel-reservation`
+dan webhook **belum** diimplementasikan. Signature body bersarang sudah
 divalidasi lewat satu request `create-reservation` ke sandbox (data dummy,
-`booking_id MN/1330/261125/0000001`); `cancel-reservation` belum diuji.
-Pemakaian `create-reservation` di production memerlukan pengaman tambahan.
+`booking_id MN/1330/261125/0000001`).
 
 Aturan §3.1 berlaku sama: URL, body, `token`, dan `signature` tidak pernah
 dicetak atau di-log. Data pelanggan (`booker_name`, `booker_phone`,
