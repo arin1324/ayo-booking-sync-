@@ -1,4 +1,13 @@
 api.fitcitypadel.com {
 	encode gzip
 	reverse_proxy 127.0.0.1:8000
+
+	# Log akses HTTP dimatikan secara eksplisit.
+	# Alasan: mode webhook "path" menaruh secret di URL
+	# (POST /webhooks/ayo/<AYO_WEBHOOK_SECRET>). Caddy tidak mencatat akses
+	# secara bawaan, dan direktif ini memastikan URL (beserta secret) tidak
+	# pernah masuk log Caddy meski konfigurasi berubah di masa depan.
+	log {
+		output discard
+	}
 }

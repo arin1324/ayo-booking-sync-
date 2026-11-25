@@ -54,6 +54,12 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | `AYO_PRIVATE_KEY` | (wajib bila memakai Open API) | Kunci penanda tangan HMAC-SHA512. Rahasia; jangan di-commit |
 | `AYO_API_TOKEN` | (wajib bila memakai Open API) | Token API Open API. Rahasia; jangan di-commit |
 | `AYO_WRITE_ENABLED` | `false` | Pengaman tambahan endpoint tulis (`create-reservation`, `cancel-reservation`). Harus `true` **dan** `--confirm-write` (dan `--confirm-production` saat production) sebelum request tulis dikirim |
+| `AYO_WEBHOOK_ENABLED` | `false` | Mengaktifkan penerima webhook "Notify Booking" dari AYO (§7.8). Bawaan mati sampai URL didaftarkan ke AYO |
+| `AYO_WEBHOOK_AUTH` | `signature` | Mode autentikasi webhook: `signature` (header `X-AYO-Signature`) atau `path` (secret di URL). Lihat §7.8 |
+| `AYO_WEBHOOK_SECRET` | (wajib bila webhook aktif) | Minimal 32 karakter, hanya `A-Za-z0-9_-` (aman untuk URL). Rahasia; jangan di-commit |
+| `AYO_WEBHOOK_MAX_BODY_BYTES` | `65536` | Batas ukuran body webhook; lebih besar → 413 |
+| `AYO_WEBHOOK_RATE_LIMIT` | `120` | Maksimum permintaan webhook per jendela (global) |
+| `AYO_WEBHOOK_RATE_WINDOW` | `60` | Detik; panjang jendela batas laju webhook |
 | `AYO_VENUE_ID` | `3749` | |
 | `AYO_FIELD_IDS` | `10479,10480,10481,10482,10483,10484` | Pisahkan koma |
 | `AYO_TZ` | `Asia/Makassar` | Zona waktu venue (OD-2) |
@@ -495,7 +501,7 @@ Prosedur `ensure_fresh(date)` dipanggil di awal setiap `/schedule/availability` 
 ## 7. API
 
 Base URL produksi: `https://api.fitcitypadel.com`
-Dasar: JSON, UTF-8. Seluruh endpoint kecuali `/health` memerlukan header `X-API-Key`. Perbandingan kunci wajib waktu-konstan (`hmac.compare_digest`).
+Dasar: JSON, UTF-8. Seluruh endpoint kecuali `/health` dan webhook (§7.8) memerlukan header `X-API-Key`. Perbandingan kunci wajib waktu-konstan (`hmac.compare_digest`).
 
 | Method | Path | Fungsi | Bagian |
 |---|---|---|---|
@@ -506,6 +512,7 @@ Dasar: JSON, UTF-8. Seluruh endpoint kecuali `/health` memerlukan header `X-API-
 | GET | `/schedule/availability` | Status tiap lapangan untuk tanggal, jam, dan durasi; mengambil ulang tanggal terkait dari AYO bila data lebih tua dari 30 detik (satu pengambilan dibagi bersama, batas tunggu pendek) | 7.5, 6.5 |
 | GET | `/schedule/availability/day` | Seluruh slot satu hari per lapangan | 7.6 |
 | GET | `/customer` | Daftar pelanggan (akun AYO dan tamu) | 7.7 |
+| POST | `/webhooks/ayo/{token}` | Penerima notifikasi booking dari AYO (autentikasi sendiri, tanpa `X-API-Key`) | 7.8 |
 
 Path dengan dan tanpa garis miring akhir (`/schedule` dan `/schedule/`) wajib dilayani langsung **tanpa redirect**, karena redirect dapat menghilangkan header `X-API-Key` pada sebagian klien HTTP. Rute `/schedule/availability` dan `/schedule/availability/day` tidak boleh bentrok dengan `/schedule`.
 
@@ -652,6 +659,76 @@ Field respons:
 ```
 
 Contoh di atas memperlihatkan tiga keadaan: akun dengan profil dari AYO (`phone` dan `email` hanya tampil bila flag kontak aktif), akun yang hanya dikenal dari booking, dan tamu. Saat `AYO_CUSTOMER_ENABLED=false`, hanya keadaan kedua dan ketiga yang ada.
+
+### 7.8 `POST /webhooks/ayo/{token}` — Notify Booking (masuk dari AYO)
+
+Menerima notifikasi booking yang dikirim AYO ke layanan ini (kebalikan dari
+Open API; lihat §3.7). Tidak memakai `X-API-Key` karena AYO tidak akan
+mengirimkannya; endpoint punya autentikasi sendiri.
+
+Dokumen resmi AYO (`docs/AYO_API_DOC.md`) **tidak** mendokumentasikan
+signature/header autentikasi untuk webhook. Karena itu autentikasi dapat
+dipilih lewat `AYO_WEBHOOK_AUTH`:
+
+| Mode | Cara kerja |
+|---|---|
+| `signature` (bawaan) | Header `X-AYO-Signature` berisi heksadesimal `HMAC-SHA512(raw_body, AYO_WEBHOOK_SECRET)`. Dibandingkan waktu-konstan. Token path harus `booking` |
+| `path` | `{token}` adalah `AYO_WEBHOOK_SECRET` (URL rahasia). Dibandingkan waktu-konstan |
+
+Webhook mati secara bawaan (`AYO_WEBHOOK_ENABLED=false`); saat mati, endpoint
+membalas 404 agar tidak membocorkan keberadaannya.
+
+Body: array JSON objek booking sesuai dokumen AYO. Field yang dipakai:
+`booking_source` (`order`/`orders`/`reservation`), `order_detail_id`,
+`date`, `field_id`, `start_time`, `end_time`, `booker_name`, `status`,
+`total_price`, `created_at`. Field lain (mis. `field_name`) disimpan dalam
+kolom `raw` dan tidak dipakai untuk membuat data baru.
+
+Pemetaan penyimpanan:
+
+| Webhook | Kolom `bookings` |
+|---|---|
+| `booking_source` | `source` (`orders` disamakan menjadi `order`) |
+| `order_detail_id` | `booking_id` (kunci unik bersama `source`) |
+| `date` | `booking_date` |
+| `field_id` | `field_id` |
+| `start_time` / `end_time` | `start_time` / `end_time` (`HH:MM`) |
+| `booker_name` | `customer` (kosong atau `"-"` tidak menimpa nama lama) |
+| `status` | `status` (huruf besar) |
+| `total_price` | `price` |
+| `created_at` | `created_at` |
+| seluruh objek | `raw` |
+
+Semantik:
+
+- **All-or-nothing**: seluruh batch divalidasi lebih dahulu; bila ada satu item
+  tidak valid, tak satu pun ditulis (422).
+- **Idempotent**: payload sama yang dikirim ulang tidak membuat event baru.
+- Status batal (mis. `CANCELLED`) disimpan sebagai status, **tidak** mengisi
+  `removed_at`; ketersediaan tetap menganggap status batal sebagai slot kosong.
+- Data yang tidak dikirim webhook (`customer_id`, `payment_method`,
+  `payment_rule`, `addons`) dipertahankan dari baris yang sudah ada.
+- Webhook bukan sumber kebenaran tunggal: scheduler polling tetap berjalan dan
+  akan mengoreksi data.
+- Event `booking_events` hanya dicatat bila baseline selesai (sama seperti
+  snapshot kalender).
+
+Respons sukses (sesuai kontrak AYO): `{"error": false, "status_code": 200, "message": "Success"}`.
+
+| HTTP | `code` | Kapan |
+|---|---|---|
+| 404 | `not_found` | Webhook dimatikan, atau token path salah pada mode `signature` |
+| 401 | `unauthorized` | Signature/secret salah atau tidak ada |
+| 413 | `payload_too_large` | Body melebihi `AYO_WEBHOOK_MAX_BODY_BYTES` |
+| 415 | `unsupported_media_type` | `Content-Type` bukan `application/json` |
+| 422 | `invalid_payload` | Body bukan array/JSON valid atau field wajib tidak valid |
+| 429 | `rate_limited` | Melebihi `AYO_WEBHOOK_RATE_LIMIT` (ada header `Retry-After`) |
+| 503 | `service_unavailable` | Database gagal; AYO boleh mencoba ulang |
+
+Log hanya memuat jumlah item dan hasil (`created/updated/restored/unchanged`),
+tanpa nama/telepon/email pelanggan dan tanpa secret. Pada mode `path`, filter
+redaksi dipasang pada logger akses uvicorn, dan Caddyfile mematikan log akses
+(`log { output discard }`) karena URL memuat secret.
 
 ## 8. Keamanan
 

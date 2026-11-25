@@ -105,6 +105,40 @@ systemctl status caddy --no-pager
 curl -s https://api.fitcitypadel.com/health; echo
 ```
 
+## 4b. Webhook AYO (Notify Booking, masuk)
+
+Webhook mati secara bawaan (`AYO_WEBHOOK_ENABLED=false`) sampai URL
+didaftarkan ke AYO dan metode autentikasinya dipastikan (SPECS §7.8).
+Dokumen resmi AYO belum mendokumentasikan signature/header webhook.
+
+```bash
+# 1) Buat secret acak sendiri (jangan lewat chat). Hasilnya aman untuk URL.
+openssl rand -hex 32
+
+# 2) Tambahkan ke environment layanan (bukan .env dev/CLI).
+sudo nano /etc/ayo-sync/env
+# AYO_WEBHOOK_ENABLED=true
+# AYO_WEBHOOK_AUTH=signature          # atau 'path'
+# AYO_WEBHOOK_SECRET=<hasil openssl rand -hex 32>
+sudo chmod 600 /etc/ayo-sync/env
+sudo systemctl restart ayo-sync
+
+# 3) Daftarkan URL ke AYO (sesuai metode autentikasi yang disepakati):
+#    mode signature : https://api.fitcitypadel.com/webhooks/ayo/booking
+#    mode path      : https://api.fitcitypadel.com/webhooks/ayo/<AYO_WEBHOOK_SECRET>
+
+# 4) Periksa status
+curl -s https://api.fitcitypadel.com/health; echo   # blok "webhook"
+```
+
+Catatan keamanan:
+
+- Mode `path` memuat secret di URL. Caddyfile mematikan log akses
+  (`log { output discard }`) dan uvicorn meredaksi path rahasia di log akses,
+  tetapi mode `signature` tetap lebih disarankan bila AYO mendukungnya.
+- Jangan menempelkan `AYO_WEBHOOK_SECRET`, token, atau private key di chat,
+  tiket, atau pesan commit.
+
 ## 5. Firewall (jaga sesi SSH tetap terbuka)
 
 ```bash
