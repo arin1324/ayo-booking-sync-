@@ -8,10 +8,11 @@ Endpoint baca:
 Endpoint tulis (hanya dipakai lewat CLI dengan pengaman ``--confirm-write``):
 
 - ``POST {base}/create-reservation``
+- ``POST {base}/cancel-reservation``
 
-``cancel-reservation`` belum diimplementasikan di modul ini. Signature body
-bersarang sudah divalidasi di sandbox lewat satu request ``create-reservation``
-dengan data dummy.
+Signature body bersarang sudah divalidasi di sandbox lewat satu request
+``create-reservation`` dengan data dummy; ``cancel-reservation`` juga sudah
+divalidasi di sandbox pada booking dummy yang sama.
 
 Aturan rahasia (AGENTS §4.1): body permintaan memuat ``token`` dan
 ``signature``. URL, body, token, dan signature **tidak boleh** dicetak atau
@@ -41,6 +42,7 @@ logger = logging.getLogger("ayo.openapi")
 LIST_FIELDS_PATH = "list-fields"
 LIST_BOOKINGS_PATH = "list-bookings"
 CREATE_RESERVATION_PATH = "create-reservation"
+CANCEL_RESERVATION_PATH = "cancel-reservation"
 
 # Key yang wajib diredaksi saat body/respons ditampilkan ke manusia.
 REDACT_KEYS = frozenset({"token", "signature"})
@@ -121,6 +123,20 @@ class OpenApiClient:
         }
         return await self._post_json(
             f"{self._base_url}/{CREATE_RESERVATION_PATH}", payload
+        )
+
+    async def cancel_reservation(
+        self, *, order_detail_id: int
+    ) -> tuple[int, dict[str, Any]]:
+        """Kirim ``POST /cancel-reservation``; kembalikan ``(status, body)``.
+
+        Hanya berlaku untuk booking dengan ``booking_source=reservation``.
+        Body respons dikembalikan apa adanya; 401/403 diangkat sebagai
+        ``AuthError``.
+        """
+        payload: dict[str, Any] = {"order_detail_id": order_detail_id}
+        return await self._post_json(
+            f"{self._base_url}/{CANCEL_RESERVATION_PATH}", payload
         )
 
     # --- internal --------------------------------------------------------
@@ -347,10 +363,71 @@ async def _create(cfg: Any, args: argparse.Namespace) -> int:
     return 1
 
 
+async def _cancel(cfg: Any, args: argparse.Namespace) -> int:
+    """Tampilkan body (teredaksi) lalu kirim cancel-reservation bila dikonfirmasi."""
+    payload: dict[str, Any] = {
+        "token": cfg.api_token,
+        "order_detail_id": args.order_detail_id,
+    }
+    signature = sign(payload, cfg.private_key)
+    body = {**payload, "signature": signature}
+
+    print("BODY (redacted):")
+    print(
+        json.dumps(
+            _redact(body, [cfg.api_token, signature]),
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+    print("SIGNING STRING (redacted):")
+    print(signing_string(payload).replace(cfg.api_token, "<AYO_API_TOKEN>"))
+
+    if not args.confirm_write:
+        print(
+            "ERROR: body belum dikirim. Tambahkan --confirm-write untuk "
+            "benar-benar mengirim cancel-reservation."
+        )
+        return 3
+
+    client = OpenApiClient(
+        base_url=cfg.openapi_base_url,
+        venue_code=cfg.venue_code,
+        api_token=cfg.api_token,
+        private_key=cfg.private_key,
+        timeout=cfg.http_timeout,
+    )
+    try:
+        status, response = await client.cancel_reservation(
+            order_detail_id=payload["order_detail_id"]
+        )
+    finally:
+        await client.aclose()
+
+    print("HTTP STATUS:", status)
+    print("RESPONSE (redacted):")
+    print(
+        json.dumps(
+            _redact(response, [cfg.api_token, signature]),
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+    if response.get("error") is False:
+        data = response.get("data")
+        if isinstance(data, dict):
+            print("CANCEL OK booking_id=", data.get("booking_id"))
+        return 0
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="app.ayo_openapi",
-        description="Probe AYO Open API: baca + create-reservation (sandbox/production)",
+        description=(
+            "Probe AYO Open API: baca + create/cancel-reservation "
+            "(sandbox/production)"
+        ),
     )
     parser.add_argument("--list-fields", action="store_true", help="ambil daftar lapangan")
     parser.add_argument(
@@ -363,7 +440,17 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="siapkan (dan dengan --confirm-write kirim) create-reservation",
     )
+    parser.add_argument(
+        "--cancel-reservation",
+        action="store_true",
+        help="siapkan (dan dengan --confirm-write kirim) cancel-reservation",
+    )
     parser.add_argument("--field-id", type=int, help="field_id untuk create-reservation")
+    parser.add_argument(
+        "--order-detail-id",
+        type=int,
+        help="order_detail_id booking reservation untuk cancel-reservation",
+    )
     parser.add_argument("--total-price", type=int, help="total_price")
     parser.add_argument("--user-name", help="nama pemesan (dummy saat uji)")
     parser.add_argument("--user-email", help="email pemesan (dummy saat uji)")
@@ -380,13 +467,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if not (args.list_fields or args.list_bookings or args.create_reservation):
+    if not (
+        args.list_fields
+        or args.list_bookings
+        or args.create_reservation
+        or args.cancel_reservation
+    ):
         parser.error(
             "pilih minimal satu: --list-fields, --list-bookings, "
-            "atau --create-reservation"
+            "--create-reservation, atau --cancel-reservation"
         )
-    if args.create_reservation and (args.list_fields or args.list_bookings):
-        parser.error("--create-reservation tidak dapat digabung dengan opsi baca")
+    writes = [args.create_reservation, args.cancel_reservation]
+    if sum(writes) > 1 or (any(writes) and (args.list_fields or args.list_bookings)):
+        parser.error("opsi tulis tidak dapat digabung dengan opsi lain")
     if args.create_reservation:
         required = [
             name
@@ -406,6 +499,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(
                 "--create-reservation membutuhkan: " + ", ".join(required)
             )
+    if args.cancel_reservation and args.order_detail_id is None:
+        parser.error("--cancel-reservation membutuhkan: --order-detail-id")
 
     try:
         cfg = load_config(require_api_key=False, load_env_files=True)
@@ -439,6 +534,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.create_reservation:
             return asyncio.run(_create(cfg, args))
+        if args.cancel_reservation:
+            return asyncio.run(_cancel(cfg, args))
         return asyncio.run(_probe(cfg, args))
     except AuthError as exc:
         print(

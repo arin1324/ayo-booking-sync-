@@ -423,3 +423,145 @@ def test_cli_create_production_with_both_confirmations_sends(monkeypatch):
     assert code == 0
     assert mock.methods == ["POST"]
 
+
+# --------------------------------------------------------------------------
+# cancel-reservation (endpoint tulis)
+# --------------------------------------------------------------------------
+
+
+def test_cancel_reservation_sends_signed_post_body():
+    with MockOpenApi() as mock:
+        mock.set_json(
+            {
+                "error": False,
+                "data": {
+                    "reservation_time_id": 50586,
+                    "booking_id": "MN/1330/261125/0000001",
+                    "status": "CANCELLED",
+                },
+            }
+        )
+        client = _client(mock)
+
+        async def run():
+            try:
+                return await client.cancel_reservation(order_detail_id=50586)
+            finally:
+                await client.aclose()
+
+        status, body = asyncio.run(run())
+
+    assert status == 200
+    assert body["data"]["status"] == "CANCELLED"
+    assert mock.paths == ["/api/v2/third-party/cancel-reservation"]
+    assert mock.methods == ["POST"]
+    sent = mock.bodies[0]
+    assert sent["token"] == TOKEN
+    assert sent["order_detail_id"] == 50586
+    assert sent["signature"] == ayo_signature.sign(
+        {"token": TOKEN, "order_detail_id": 50586}, KEY
+    )
+
+
+def test_cancel_reservation_error_body_returned_as_is():
+    with MockOpenApi() as mock:
+        mock.set_json(
+            {"error": True, "message": "Reservation not found"}, status=422
+        )
+        client = _client(mock)
+
+        async def run():
+            try:
+                return await client.cancel_reservation(order_detail_id=1)
+            finally:
+                await client.aclose()
+
+        status, body = asyncio.run(run())
+
+    assert status == 422
+    assert body == {"error": True, "message": "Reservation not found"}
+
+
+def test_cancel_reservation_http_401_raises_auth_error():
+    with MockOpenApi() as mock:
+        mock.set_json({"error": True, "message": "Invalid Signature"}, status=401)
+        client = _client(mock)
+
+        async def run():
+            try:
+                await client.cancel_reservation(order_detail_id=1)
+            finally:
+                await client.aclose()
+
+        with pytest.raises(AuthError):
+            asyncio.run(run())
+
+
+def test_cli_cancel_without_confirm_write_sends_nothing(monkeypatch, capsys):
+    with MockOpenApi() as mock:
+        monkeypatch.setattr(
+            ayo_openapi, "load_config", lambda **kwargs: _fake_cfg(mock)
+        )
+        code = ayo_openapi.main(
+            ["--cancel-reservation", "--order-detail-id", "50586"]
+        )
+
+    assert code == 3
+    assert mock.paths == []
+    out = capsys.readouterr().out
+    assert TOKEN not in out
+    assert KEY not in out
+    assert "--confirm-write" in out
+
+
+def test_cli_cancel_with_confirm_write_sends_once(monkeypatch, capsys):
+    with MockOpenApi() as mock:
+        mock.set_json(
+            {
+                "error": False,
+                "data": {
+                    "booking_id": "MN/1330/261125/0000001",
+                    "status": "CANCELLED",
+                },
+            }
+        )
+        monkeypatch.setattr(
+            ayo_openapi, "load_config", lambda **kwargs: _fake_cfg(mock)
+        )
+        code = ayo_openapi.main(
+            [
+                "--cancel-reservation",
+                "--order-detail-id",
+                "50586",
+                "--confirm-write",
+            ]
+        )
+
+    assert code == 0
+    assert mock.methods == ["POST"]
+    out = capsys.readouterr().out
+    assert "CANCEL OK" in out
+    assert "MN/1330/261125/0000001" in out
+    assert TOKEN not in out
+    assert KEY not in out
+    assert mock.bodies[0]["signature"] not in out
+
+
+def test_cli_cancel_production_requires_both_confirmations(monkeypatch, capsys):
+    with MockOpenApi() as mock:
+        monkeypatch.setattr(
+            ayo_openapi, "load_config", lambda **kwargs: _fake_cfg(mock, env="production")
+        )
+        code = ayo_openapi.main(
+            [
+                "--cancel-reservation",
+                "--order-detail-id",
+                "50586",
+                "--confirm-write",
+            ]
+        )
+
+    assert code == 3
+    assert mock.paths == []
+    assert "--confirm-production" in capsys.readouterr().out
+

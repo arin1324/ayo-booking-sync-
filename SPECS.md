@@ -230,12 +230,14 @@ dan `signature`):
 | Endpoint | Fungsi | Pengaman |
 |---|---|---|
 | `POST {AYO_BASE_URL}/create-reservation` | Buat reservasi (`field_id`, `date`, `start_time`, `end_time`, `total_price`, `user{name,email,phone}`) | `--confirm-write`; saat `AYO_ENV=production` juga `--confirm-production` |
+| `POST {AYO_BASE_URL}/cancel-reservation` | Batalkan reservasi (`order_detail_id`, hanya `booking_source=reservation`) | `--confirm-write`; saat `AYO_ENV=production` juga `--confirm-production` |
 
 Tanpa `--confirm-write`, CLI hanya menampilkan body dan signing string
-teredaksi lalu keluar dengan kode 3 (tidak ada request). `cancel-reservation`
-dan webhook **belum** diimplementasikan. Signature body bersarang sudah
-divalidasi lewat satu request `create-reservation` ke sandbox (data dummy,
-`booking_id MN/1330/261125/0000001`).
+teredaksi lalu keluar dengan kode 3 (tidak ada request). Webhook **belum**
+diimplementasikan. Signature body bersarang sudah divalidasi lewat satu request
+`create-reservation` ke sandbox (data dummy,
+`booking_id MN/1330/261125/0000001`), lalu booking dummy itu dibatalkan lewat
+`cancel-reservation` dan hilang dari `list-bookings` (`count=0`).
 
 Aturan §3.1 berlaku sama: URL, body, `token`, dan `signature` tidak pernah
 dicetak atau di-log. Data pelanggan (`booker_name`, `booker_phone`,
