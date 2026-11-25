@@ -3,10 +3,13 @@ api.fitcitypadel.com {
 	reverse_proxy 127.0.0.1:8000
 
 	# Log akses HTTP dimatikan secara eksplisit.
-	# Alasan: mode webhook "path" menaruh secret di URL
-	# (POST /webhooks/ayo/<AYO_WEBHOOK_SECRET>). Caddy tidak mencatat akses
-	# secara bawaan, dan direktif ini memastikan URL (beserta secret) tidak
-	# pernah masuk log Caddy meski konfigurasi berubah di masa depan.
+	# Cakupan: SELURUH host api.fitcitypadel.com (bukan per-path — Caddy 2.6
+	# tidak bisa membatasi direktif `log` ke path tertentu). Ini sama dengan
+	# bawaan Caddy: tanpa direktif `log` pun Caddy tidak menulis log akses.
+	# Alasannya: mode webhook "path" menaruh secret di URL
+	# (POST /webhooks/ayo/<AYO_WEBHOOK_SECRET>), sehingga URL (beserta secret)
+	# tidak boleh pernah masuk log Caddy. Direktif ini membuat jaminan itu
+	# eksplisit dan tetap berlaku meski konfigurasi berubah di masa depan.
 	log {
 		output discard
 	}

@@ -728,7 +728,9 @@ Respons sukses (sesuai kontrak AYO): `{"error": false, "status_code": 200, "mess
 Log hanya memuat jumlah item dan hasil (`created/updated/restored/unchanged`),
 tanpa nama/telepon/email pelanggan dan tanpa secret. Pada mode `path`, filter
 redaksi dipasang pada logger akses uvicorn, dan Caddyfile mematikan log akses
-(`log { output discard }`) karena URL memuat secret.
+untuk seluruh domain `api.fitcitypadel.com` (`log { output discard }`; Caddy 2.6
+tidak bisa membatasi log per-path, dan tanpa direktif ini pun Caddy tidak
+menulis log akses).
 
 ## 8. Keamanan
 

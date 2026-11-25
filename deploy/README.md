@@ -133,9 +133,11 @@ curl -s https://api.fitcitypadel.com/health; echo   # blok "webhook"
 
 Catatan keamanan:
 
-- Mode `path` memuat secret di URL. Caddyfile mematikan log akses
-  (`log { output discard }`) dan uvicorn meredaksi path rahasia di log akses,
-  tetapi mode `signature` tetap lebih disarankan bila AYO mendukungnya.
+- Mode `path` memuat secret di URL. Caddyfile mematikan log akses untuk seluruh
+  domain (`log { output discard }`; Caddy 2.6 tidak bisa membatasi log per-path,
+  dan tanpa direktif ini pun Caddy tidak menulis log akses) dan uvicorn
+  meredaksi path rahasia di log akses, tetapi mode `signature` tetap lebih
+  disarankan bila AYO mendukungnya.
 - Jangan menempelkan `AYO_WEBHOOK_SECRET`, token, atau private key di chat,
   tiket, atau pesan commit.
 
