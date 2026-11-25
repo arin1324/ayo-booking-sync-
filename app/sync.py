@@ -228,6 +228,21 @@ def _apply_booking(
     return None
 
 
+def apply_booking_update(
+    conn: sqlite3.Connection,
+    row: dict[str, Any],
+    ts: str,
+    *,
+    emit_events: bool,
+) -> str | None:
+    """Terapkan satu baris booking dari webhook (publik, dipakai ``webhook``).
+
+    Semantik sama dengan penerapan snapshot kalender: insert/update/restore,
+    idempoten, dan tidak menghapus data.
+    """
+    return _apply_booking(conn, row, ts, emit_events)
+
+
 def _mark_missing(
     conn: sqlite3.Connection,
     date: str,

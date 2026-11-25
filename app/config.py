@@ -7,6 +7,7 @@ tidak valid (SPECS §2). Rahasia tidak pernah ditulis ke log atau pesan error.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
@@ -72,6 +73,13 @@ class Config:
     api_token: str = ""
     # Pengaman tambahan endpoint tulis (create/cancel). Bawaan mati.
     write_enabled: bool = False
+    # Webhook Notify Booking (masuk dari AYO). Bawaan mati.
+    webhook_enabled: bool = False
+    webhook_auth: str = "signature"
+    webhook_secret: str = ""
+    webhook_max_body_bytes: int = 65536
+    webhook_rate_limit: int = 120
+    webhook_rate_window: int = 60
     # Host AYO Open API (env: AYO_BASE_URL); diturunkan dari AYO_ENV.
     openapi_base_url: str = ""
 
@@ -274,6 +282,32 @@ def load_config(
         s.strip().upper() for s in free_raw.split(",") if s.strip()
     )
 
+    webhook_enabled = _as_bool(e, "AYO_WEBHOOK_ENABLED", False)
+    webhook_auth = (e.get("AYO_WEBHOOK_AUTH") or "signature").strip().lower()
+    if webhook_auth not in ("signature", "path"):
+        raise ConfigError("AYO_WEBHOOK_AUTH harus 'signature' atau 'path'.")
+    webhook_secret = (e.get("AYO_WEBHOOK_SECRET") or "").strip()
+    if webhook_enabled:
+        if len(webhook_secret) < 32:
+            raise ConfigError(
+                "AYO_WEBHOOK_SECRET wajib diisi minimal 32 karakter bila "
+                "webhook diaktifkan."
+            )
+        if re.fullmatch(r"[A-Za-z0-9_-]+", webhook_secret) is None:
+            raise ConfigError(
+                "AYO_WEBHOOK_SECRET hanya boleh huruf, angka, '-' dan '_' "
+                "(aman untuk URL)."
+            )
+    webhook_max_body_bytes = _as_int(e, "AYO_WEBHOOK_MAX_BODY_BYTES", 65536)
+    if webhook_max_body_bytes < 1024:
+        raise ConfigError("AYO_WEBHOOK_MAX_BODY_BYTES minimal 1024.")
+    webhook_rate_limit = _as_int(e, "AYO_WEBHOOK_RATE_LIMIT", 120)
+    if webhook_rate_limit < 1:
+        raise ConfigError("AYO_WEBHOOK_RATE_LIMIT minimal 1.")
+    webhook_rate_window = _as_int(e, "AYO_WEBHOOK_RATE_WINDOW", 60)
+    if webhook_rate_window < 1:
+        raise ConfigError("AYO_WEBHOOK_RATE_WINDOW minimal 1.")
+
     return Config(
         base_url=calendar_base_url,
         venue_id=_as_int(e, "AYO_VENUE_ID", 3749),
@@ -307,5 +341,11 @@ def load_config(
         private_key=(e.get("AYO_PRIVATE_KEY") or "").strip(),
         api_token=(e.get("AYO_API_TOKEN") or "").strip(),
         write_enabled=_as_bool(e, "AYO_WRITE_ENABLED", False),
+        webhook_enabled=webhook_enabled,
+        webhook_auth=webhook_auth,
+        webhook_secret=webhook_secret,
+        webhook_max_body_bytes=webhook_max_body_bytes,
+        webhook_rate_limit=webhook_rate_limit,
+        webhook_rate_window=webhook_rate_window,
         openapi_base_url=openapi_base_url,
     )

@@ -10,8 +10,6 @@ import asyncio
 import hmac
 import logging
 import sqlite3
-import threading
-import time
 from contextlib import asynccontextmanager
 from datetime import date as date_cls
 from datetime import datetime, timedelta, timezone
@@ -26,7 +24,9 @@ from . import __version__, clock, db
 from .availability import AvailabilityService, parse_hhmm
 from .ayo_client import AyoClient, TokenFile
 from .config import Config
+from .rate_limit import RateLimiter
 from .sync import FetchCoordinator, scheduler_loop
+from .webhook import install_access_log_redaction, register_webhook_routes
 
 logger = logging.getLogger("ayo.api")
 
@@ -59,35 +59,6 @@ def _parse_ts(value: str | None) -> datetime | None:
         return None
 
 
-class RateLimiter:
-    """Batas laju sederhana per kunci API (jendela tetap, dalam memori).
-
-    Layanan berjalan sebagai satu proses/worker, jadi penghitung dalam memori
-    sudah cukup (SPECS §8). ``/health`` tidak memakai ini karena tanpa kunci.
-    ``now`` dapat diberikan pada test.
-    """
-
-    def __init__(self, limit: int, window_seconds: int) -> None:
-        self._limit = max(1, limit)
-        self._window = max(1, window_seconds)
-        self._lock = threading.Lock()
-        self._windows: dict[str, tuple[float, int]] = {}
-
-    def check(self, key: str, now: float | None = None) -> tuple[bool, int]:
-        """Kembalikan ``(diizinkan, retry_after_detik)``."""
-        current = time.monotonic() if now is None else now
-        with self._lock:
-            start, count = self._windows.get(key, (current, 0))
-            if current - start >= self._window:
-                start, count = current, 0
-            count += 1
-            self._windows[key] = (start, count)
-            if count > self._limit:
-                retry_after = int(self._window - (current - start)) + 1
-                return False, max(1, retry_after)
-            return True, 0
-
-
 def create_app(
     cfg: Config,
     *,
@@ -101,6 +72,7 @@ def create_app(
     mengambil ulang data tanpa jaringan.
     """
     provider = database or db.Database(cfg.db_path)
+    install_access_log_redaction(cfg.webhook_secret)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -161,6 +133,9 @@ def create_app(
     app.state.db = provider
     limiter = RateLimiter(cfg.api_rate_limit, cfg.api_rate_window)
     app.state.limiter = limiter
+    app.state.webhook_limiter = RateLimiter(
+        cfg.webhook_rate_limit, cfg.webhook_rate_window
+    )
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
@@ -206,8 +181,15 @@ def create_app(
             auth_ok = db.get_state(conn, "auth_ok", "1") != "0"
             last_success_raw = db.get_state(conn, "last_success_at")
             baseline_done = db.get_state(conn, "baseline_done") == "1"
+            last_webhook_at = db.get_state(conn, "last_webhook_at")
+            last_webhook_count_raw = db.get_state(conn, "last_webhook_count", "0")
         except sqlite3.Error:
             return _error(503, "service_unavailable", "Database tidak dapat diakses.")
+
+        try:
+            last_webhook_count = int(last_webhook_count_raw or 0)
+        except ValueError:
+            last_webhook_count = 0
 
         last_success = _parse_ts(last_success_raw)
         now = clock.now()
@@ -226,6 +208,11 @@ def create_app(
             "last_success_at": last_success_raw,
             "baseline_done": baseline_done,
             "version": __version__,
+            "webhook": {
+                "enabled": app_cfg.webhook_enabled,
+                "last_received_at": last_webhook_at,
+                "last_count": last_webhook_count,
+            },
             "customers": {
                 "enabled": app_cfg.customer_enabled,
                 "auth_ok": None,
@@ -538,6 +525,9 @@ def create_app(
             "offset": offset,
             "customers": customers,
         }
+
+    # --- webhook AYO (Notify Booking; autentikasi sendiri) ----------------
+    register_webhook_routes(app)
 
     return app
 
