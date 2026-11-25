@@ -210,7 +210,9 @@ bisnis.
 
 **Signature** (`app/ayo_signature.py`, murni tanpa I/O):
 
-1. Urutkan key body menaik; flatten key bersarang menjadi `user[name]`.
+1. Urutkan key **top-level** menaik; flatten key bersarang menjadi
+   `user[name]` dengan urutan nested dipertahankan (perilaku `ksort` +
+   `http_build_query` PHP).
 2. Bentuk query string ter-urlencode (gaya `http_build_query` PHP).
 3. `signature = HMAC_SHA512(query_string, private_key)` dalam bentuk hex.
 4. Field `signature` tidak ikut ditandatangani.
@@ -233,11 +235,12 @@ dicetak atau di-log. Data pelanggan (`booker_name`, `booker_phone`,
 `booker_email`) tidak dicetak oleh CLI — hanya `booking_id`, `date`,
 `field_name`, dan `status`.
 
-Catatan: contoh body bersarang pada dokumentasi resmi tidak dapat direproduksi
-dengan kunci contoh yang sama (kemungkinan kunci contoh berbeda). Kasus flat
-(body hanya `token`) cocok persis dan dipakai sebagai vector uji. Apakah key
-bersarang juga diurutkan perlu diverifikasi saat mengimplementasikan
-`create-reservation`.
+Catatan: query string bersarang yang kita bentuk **sama persis** dengan
+langkah 2 dokumentasi. Namun signature contoh di dokumen (`87592e...`) tidak
+dapat direproduksi dengan kunci/query string yang sama; HMAC dari query string
+tersebut adalah `4f21e6...`. Kasus token-only cocok persis. Perbedaan ini
+harus dikonfirmasi ke AYO sebelum memakai endpoint tulis; `create-reservation`
+belum dijalankan.
 
 ## 4. Model data (SQLite)
 

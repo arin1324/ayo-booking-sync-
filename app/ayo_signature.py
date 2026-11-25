@@ -3,8 +3,9 @@
 Sumber aturan: ``docs/AYO_API_DOC.md`` (Technical Documentation API v1.0),
 bagian **Signature**. Ringkas:
 
-1. Urutkan key body secara alfabet menaik.
-2. Flatten key bersarang: ``user.name`` -> ``user[name]``.
+1. Urutkan key **top-level** secara alfabet menaik.
+2. Flatten key bersarang: ``user.name`` -> ``user[name]``; urutan key
+   bersarang dipertahankan (perilaku ``http_build_query`` PHP).
 3. Bentuk query string ter-urlencode (gaya ``http_build_query`` PHP: spasi
    menjadi ``+``, ``/`` menjadi ``%2F``, dst.).
 4. ``signature = HMAC_SHA512(query_string, private_key)`` dalam bentuk hex.
@@ -65,9 +66,17 @@ def flatten(payload: Mapping[str, Any]) -> list[tuple[str, str]]:
 
 
 def signing_string(payload: Mapping[str, Any]) -> str:
-    """Query string yang ditandatangani: key diurutkan menaik, ter-urlencode."""
-    pairs = [(k, v) for (k, v) in flatten(payload) if k not in EXCLUDED_KEYS]
-    pairs.sort(key=lambda item: item[0])
+    """Query string yang ditandatangani.
+
+    Key **top-level** diurutkan menaik; urutan key bersarang **dipertahankan**
+    (perilaku ``ksort`` + ``http_build_query`` PHP yang dicontohkan dokumen).
+    Field top-level ``signature`` tidak ikut ditandatangani.
+    """
+    pairs: list[tuple[str, str]] = []
+    for key in sorted(payload, key=str):
+        if key in EXCLUDED_KEYS:
+            continue
+        pairs.extend(flatten({key: payload[key]}))
     return urlencode(pairs, quote_via=quote_plus)
 
 
