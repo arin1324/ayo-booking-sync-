@@ -9,6 +9,9 @@ mobile_token
 customer_token
 *.token
 
+# Dokumen vendor AYO bertanda CONFIDENTIAL — tetap di lokal, jangan di-commit.
+docs/AYO_API_DOC.md
+
 # Database SQLite
 *.db
 *.db-wal

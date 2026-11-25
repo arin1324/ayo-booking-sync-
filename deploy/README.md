@@ -34,7 +34,8 @@ Berpindah lingkungan berarti mengganti environment, bukan kode:
   di berkas itu, lalu `sudo systemctl restart ayo-sync`.
 - **Mode dev/CLI** (`python -m app.sync`, `python -m app.ayo_openapi`) membaca
   `.env` dan `.env.<AYO_ENV>` di `/opt/ayo-sync`. Salin `.env.sandbox` ke `.env`,
-  lalu isi kredensial sandbox asli. Environment nyata selalu menang atas berkas.
+  lalu isi kredensial sandbox asli **di `.env`**. Presedensi: environment nyata
+  > `.env` (aktif) > `.env.<AYO_ENV>` (template).
 
 Jangan commit `.env` dan `.env.production` (sudah ada di `.gitignore`).
 `.env.sandbox` dan `.env.production.example` hanya template tanpa nilai asli.

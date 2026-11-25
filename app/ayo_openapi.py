@@ -171,7 +171,9 @@ async def _probe(cfg: Any, args: argparse.Namespace) -> int:
                 # JANGAN cetak booker_name/booker_phone/booker_email (data pribadi).
                 print(
                     f"  booking_id={booking.get('booking_id')} "
-                    f"date={booking.get('date')} field={booking.get('field_name')} "
+                    f"date={booking.get('date')} "
+                    f"time={booking.get('start_time')}-{booking.get('end_time')} "
+                    f"field={booking.get('field_name')} "
                     f"status={booking.get('status')}"
                 )
     finally:

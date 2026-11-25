@@ -91,7 +91,8 @@ def _clear_secret_env(monkeypatch):
         monkeypatch.delenv(key, raising=False)
 
 
-def test_read_env_files_specific_file_wins(tmp_path, monkeypatch):
+def test_active_env_file_wins_over_template(tmp_path, monkeypatch):
+    """``.env`` (berkas aktif) menang atas template ``.env.<AYO_ENV>``."""
     _clear_secret_env(monkeypatch)
     (tmp_path / ".env").write_text(
         "AYO_ENV=production\nAYO_VENUE_CODE=FROMDOTENV\n", encoding="utf-8"
@@ -101,7 +102,19 @@ def test_read_env_files_specific_file_wins(tmp_path, monkeypatch):
     )
     merged = read_env_files(tmp_path)
     assert merged["AYO_ENV"] == "production"
+    assert merged["AYO_VENUE_CODE"] == "FROMDOTENV"
+
+
+def test_template_fills_keys_missing_from_active_file(tmp_path, monkeypatch):
+    """Template hanya mengisi key yang tidak ada di ``.env``."""
+    _clear_secret_env(monkeypatch)
+    (tmp_path / ".env").write_text("AYO_ENV=production\n", encoding="utf-8")
+    (tmp_path / ".env.production").write_text(
+        "AYO_VENUE_CODE=FROMPROD\nAYO_PRIVATE_KEY=FROMPRODKEY\n", encoding="utf-8"
+    )
+    merged = read_env_files(tmp_path)
     assert merged["AYO_VENUE_CODE"] == "FROMPROD"
+    assert merged["AYO_PRIVATE_KEY"] == "FROMPRODKEY"
 
 
 def test_real_environment_wins_over_files(tmp_path, monkeypatch):

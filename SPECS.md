@@ -39,8 +39,9 @@ Sumber data kedua (opsional, milestone M6): daftar pelanggan dari `gateway.ayo.c
 Dibaca dari environment (`EnvironmentFile=/etc/ayo-sync/env`). Aplikasi wajib gagal start dengan pesan jelas bila nilai wajib kosong atau tidak valid.
 
 Mode dev/CLI (`python -m app.sync`, `python -m app.ayo_openapi`) juga membaca
-`.env` dan `.env.<AYO_ENV>` (lihat `.env.sandbox` sebagai contoh). Environment
-nyata selalu menang atas berkas `.env`; layanan systemd tidak membaca `.env`.
+`.env` dan `.env.<AYO_ENV>` (lihat `.env.sandbox` sebagai template). Presedensi:
+environment nyata > `.env` (berkas aktif yang diisi pemilik) > `.env.<AYO_ENV>`
+(template/bawaan). Layanan systemd tidak membaca `.env`.
 
 | Variabel | Bawaan | Keterangan |
 |---|---|---|
@@ -198,6 +199,8 @@ Pengamatan: `id` pelanggan sama dengan `user_id` pada booking kalender (empat pe
 ### 3.7 AYO Open API resmi (sandbox/production)
 
 Dokumen resmi: `docs/AYO_API_DOC.md` (Technical Documentation API v1.0).
+Dokumen vendor ini bertanda **CONFIDENTIAL** dan sengaja tidak di-commit
+(di-`.gitignore`); simpan hanya di server.
 Berbeda dari endpoint internal (§3.1): memakai `venue_code`, `api_token`, dan
 `private_key` (venue secret key), serta tanda tangan HMAC-SHA512. Host dipilih
 dari `AYO_ENV`; percabangan hanya ada di modul konfigurasi, bukan di logika

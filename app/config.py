@@ -35,6 +35,7 @@ class ConfigError(RuntimeError):
 class Config:
     """Konfigurasi layanan. Hanya nilai yang dipakai sampai M4."""
 
+    # Endpoint kalender lama (env: AYO_CALENDAR_BASE_URL).
     base_url: str
     venue_id: int
     field_ids: tuple[int, ...]
@@ -69,6 +70,7 @@ class Config:
     venue_code: str = ""
     private_key: str = ""
     api_token: str = ""
+    # Host AYO Open API (env: AYO_BASE_URL); diturunkan dari AYO_ENV.
     openapi_base_url: str = ""
 
 
@@ -154,18 +156,20 @@ def _parse_env_file(path: Path) -> dict[str, str]:
 
 
 def read_env_files(base_dir: Path | None = None) -> dict[str, str]:
-    """Gabungkan nilai dari ``.env`` dan ``.env.<AYO_ENV>`` (tanpa menimpa env nyata).
+    """Gabungkan nilai dari ``.env`` dan ``.env.<AYO_ENV>``.
 
-    Urutan (yang belakangan menang di antara berkas): ``.env`` lalu
-    ``.env.<AYO_ENV>``. Environment proses yang sudah ada **selalu menang**
-    (sehingga ``/etc/ayo-sync/env`` dari systemd tidak tertimpa).
+    Presedensi (yang belakangan menang): ``.env.<AYO_ENV>`` (template/bawaan) →
+    ``.env`` (berkas aktif yang diisi pemilik) → environment proses. Dengan
+    begitu nilai kosong di template tidak pernah menimpa kredensial asli di
+    ``.env``, dan ``/etc/ayo-sync/env`` dari systemd tetap menang.
     """
     root = base_dir or REPO_DIR
-    merged = _parse_env_file(root / ".env")
+    active = _parse_env_file(root / ".env")
     env_name = (
-        os.environ.get("AYO_ENV") or merged.get("AYO_ENV") or "sandbox"
+        os.environ.get("AYO_ENV") or active.get("AYO_ENV") or "sandbox"
     ).strip().lower()
-    merged.update(_parse_env_file(root / f".env.{env_name}"))
+    merged = _parse_env_file(root / f".env.{env_name}")
+    merged.update(active)
     merged.update(os.environ)
     return merged
 
@@ -236,6 +240,7 @@ def load_config(
     ``load_env_files=True`` hanya dipakai mode dev/CLI (membaca ``.env`` dan
     ``.env.<AYO_ENV>``); layanan systemd memakai environment nyata
     (``EnvironmentFile=/etc/ayo-sync/env``) dan tidak membaca ``.env``.
+    Berkas ``.env`` (aktif) menang atas ``.env.<AYO_ENV>`` (template).
     """
     if env is not None:
         e: Mapping[str, str] = env
