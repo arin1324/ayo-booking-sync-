@@ -320,6 +320,12 @@ async def _create(cfg: Any, args: argparse.Namespace) -> int:
     print("SIGNING STRING (redacted):")
     print(signing_string(payload).replace(cfg.api_token, "<AYO_API_TOKEN>"))
 
+    if not cfg.write_enabled:
+        print(
+            "ERROR: endpoint tulis dimatikan (AYO_WRITE_ENABLED=false). "
+            "Set AYO_WRITE_ENABLED=true untuk mengizinkan create-reservation."
+        )
+        return 3
     if not args.confirm_write:
         print(
             "ERROR: body belum dikirim. Tambahkan --confirm-write untuk "
@@ -383,6 +389,12 @@ async def _cancel(cfg: Any, args: argparse.Namespace) -> int:
     print("SIGNING STRING (redacted):")
     print(signing_string(payload).replace(cfg.api_token, "<AYO_API_TOKEN>"))
 
+    if not cfg.write_enabled:
+        print(
+            "ERROR: endpoint tulis dimatikan (AYO_WRITE_ENABLED=false). "
+            "Set AYO_WRITE_ENABLED=true untuk mengizinkan cancel-reservation."
+        )
+        return 3
     if not args.confirm_write:
         print(
             "ERROR: body belum dikirim. Tambahkan --confirm-write untuk "

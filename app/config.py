@@ -70,6 +70,8 @@ class Config:
     venue_code: str = ""
     private_key: str = ""
     api_token: str = ""
+    # Pengaman tambahan endpoint tulis (create/cancel). Bawaan mati.
+    write_enabled: bool = False
     # Host AYO Open API (env: AYO_BASE_URL); diturunkan dari AYO_ENV.
     openapi_base_url: str = ""
 
@@ -304,5 +306,6 @@ def load_config(
         venue_code=(e.get("AYO_VENUE_CODE") or "").strip(),
         private_key=(e.get("AYO_PRIVATE_KEY") or "").strip(),
         api_token=(e.get("AYO_API_TOKEN") or "").strip(),
+        write_enabled=_as_bool(e, "AYO_WRITE_ENABLED", False),
         openapi_base_url=openapi_base_url,
     )

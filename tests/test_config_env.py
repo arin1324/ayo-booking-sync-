@@ -81,6 +81,17 @@ def test_openapi_credentials_optional_and_read():
     assert cfg2.api_token == "tok"
 
 
+def test_write_enabled_defaults_false_and_can_be_enabled():
+    """Endpoint tulis mati secara bawaan; harus diaktifkan eksplisit."""
+    assert load_config(BASE_ENV).write_enabled is False
+    assert (
+        load_config({**BASE_ENV, "AYO_WRITE_ENABLED": "true"}).write_enabled
+        is True
+    )
+    with pytest.raises(ConfigError):
+        load_config({**BASE_ENV, "AYO_WRITE_ENABLED": "mungkin"})
+
+
 def test_mode_banner_shows_mode():
     cfg = load_config({**BASE_ENV, "AYO_ENV": "production"})
     assert "PRODUCTION" in mode_banner(cfg)

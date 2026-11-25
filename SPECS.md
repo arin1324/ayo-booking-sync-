@@ -53,6 +53,7 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | `AYO_VENUE_CODE` | (wajib bila memakai Open API) | Kode venue 10 karakter untuk Open API |
 | `AYO_PRIVATE_KEY` | (wajib bila memakai Open API) | Kunci penanda tangan HMAC-SHA512. Rahasia; jangan di-commit |
 | `AYO_API_TOKEN` | (wajib bila memakai Open API) | Token API Open API. Rahasia; jangan di-commit |
+| `AYO_WRITE_ENABLED` | `false` | Pengaman tambahan endpoint tulis (`create-reservation`, `cancel-reservation`). Harus `true` **dan** `--confirm-write` (dan `--confirm-production` saat production) sebelum request tulis dikirim |
 | `AYO_VENUE_ID` | `3749` | |
 | `AYO_FIELD_IDS` | `10479,10480,10481,10482,10483,10484` | Pisahkan koma |
 | `AYO_TZ` | `Asia/Makassar` | Zona waktu venue (OD-2) |
@@ -229,12 +230,12 @@ dan `signature`):
 
 | Endpoint | Fungsi | Pengaman |
 |---|---|---|
-| `POST {AYO_BASE_URL}/create-reservation` | Buat reservasi (`field_id`, `date`, `start_time`, `end_time`, `total_price`, `user{name,email,phone}`) | `--confirm-write`; saat `AYO_ENV=production` juga `--confirm-production` |
-| `POST {AYO_BASE_URL}/cancel-reservation` | Batalkan reservasi (`order_detail_id`, hanya `booking_source=reservation`) | `--confirm-write`; saat `AYO_ENV=production` juga `--confirm-production` |
+| `POST {AYO_BASE_URL}/create-reservation` | Buat reservasi (`field_id`, `date`, `start_time`, `end_time`, `total_price`, `user{name,email,phone}`) | `AYO_WRITE_ENABLED=true` + `--confirm-write`; saat `AYO_ENV=production` juga `--confirm-production` |
+| `POST {AYO_BASE_URL}/cancel-reservation` | Batalkan reservasi (`order_detail_id`, hanya `booking_source=reservation`) | `AYO_WRITE_ENABLED=true` + `--confirm-write`; saat `AYO_ENV=production` juga `--confirm-production` |
 
-Tanpa `--confirm-write`, CLI hanya menampilkan body dan signing string
-teredaksi lalu keluar dengan kode 3 (tidak ada request). Webhook **belum**
-diimplementasikan. Signature body bersarang sudah divalidasi lewat satu request
+Tanpa `AYO_WRITE_ENABLED=true` atau tanpa `--confirm-write`, CLI hanya
+menampilkan body dan signing string teredaksi lalu keluar dengan kode 3
+(tidak ada request). Webhook **belum** diimplementasikan. Signature body bersarang sudah divalidasi lewat satu request
 `create-reservation` ke sandbox (data dummy,
 `booking_id MN/1330/261125/0000001`), lalu booking dummy itu dibatalkan lewat
 `cancel-reservation` dan hilang dari `list-bookings` (`count=0`).

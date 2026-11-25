@@ -330,7 +330,9 @@ def test_create_reservation_http_401_raises_auth_error():
     assert "Invalid Signature" in str(excinfo.value)
 
 
-def _fake_cfg(mock: MockOpenApi, *, env: str = "sandbox") -> SimpleNamespace:
+def _fake_cfg(
+    mock: MockOpenApi, *, env: str = "sandbox", write_enabled: bool = True
+) -> SimpleNamespace:
     return SimpleNamespace(
         env=env,
         openapi_base_url=mock.base_url,
@@ -338,6 +340,7 @@ def _fake_cfg(mock: MockOpenApi, *, env: str = "sandbox") -> SimpleNamespace:
         api_token=TOKEN,
         private_key=KEY,
         http_timeout=5.0,
+        write_enabled=write_enabled,
     )
 
 
@@ -396,6 +399,22 @@ def test_cli_create_with_confirm_write_sends_once(monkeypatch, capsys):
     assert TOKEN not in out
     assert KEY not in out
     assert mock.bodies[0]["signature"] not in out
+
+
+def test_cli_create_write_disabled_blocks_even_with_confirm(monkeypatch, capsys):
+    with MockOpenApi() as mock:
+        monkeypatch.setattr(
+            ayo_openapi,
+            "load_config",
+            lambda **kwargs: _fake_cfg(mock, write_enabled=False),
+        )
+        code = ayo_openapi.main(_create_argv("--confirm-write"))
+
+    assert code == 3
+    assert mock.paths == []
+    out = capsys.readouterr().out
+    assert "AYO_WRITE_ENABLED" in out
+    assert TOKEN not in out
 
 
 def test_cli_create_production_requires_both_confirmations(monkeypatch, capsys):
@@ -545,6 +564,29 @@ def test_cli_cancel_with_confirm_write_sends_once(monkeypatch, capsys):
     assert TOKEN not in out
     assert KEY not in out
     assert mock.bodies[0]["signature"] not in out
+
+
+def test_cli_cancel_write_disabled_blocks_even_with_confirm(monkeypatch, capsys):
+    with MockOpenApi() as mock:
+        monkeypatch.setattr(
+            ayo_openapi,
+            "load_config",
+            lambda **kwargs: _fake_cfg(mock, write_enabled=False),
+        )
+        code = ayo_openapi.main(
+            [
+                "--cancel-reservation",
+                "--order-detail-id",
+                "50586",
+                "--confirm-write",
+            ]
+        )
+
+    assert code == 3
+    assert mock.paths == []
+    out = capsys.readouterr().out
+    assert "AYO_WRITE_ENABLED" in out
+    assert TOKEN not in out
 
 
 def test_cli_cancel_production_requires_both_confirmations(monkeypatch, capsys):
