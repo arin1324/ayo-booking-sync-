@@ -8,10 +8,23 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Mapping
 
 DEFAULT_BASE_URL = "https://api-new.ayo.co.id/api/v2/venue_booking/path"
 DEFAULT_FIELD_IDS = (10479, 10480, 10481, 10482, 10483, 10484)
+
+# Penanda lingkungan tunggal (AYO_ENV) dan host Open API resmi AYO
+# (docs/AYO_API_DOC.md). Nilai host hanya ditulis di sini; dapat ditimpa lewat
+# AYO_BASE_URL. Tidak ada percabangan sandbox/production di logika bisnis.
+AYO_ENVS = ("sandbox", "production")
+OPENAPI_HOSTS = {
+    "sandbox": "https://sandbox.ayodev.xyz/api/v2/third-party",
+    "production": "https://api.ayo.co.id/api/v2/third-party",
+}
+
+# Akar repo (untuk menemukan .env / .env.<AYO_ENV> pada mode dev/CLI).
+REPO_DIR = Path(__file__).resolve().parent.parent
 
 
 class ConfigError(RuntimeError):
@@ -49,6 +62,14 @@ class Config:
     bind_host: str
     bind_port: int
     log_level: str
+    # --- Kerangka integrasi AYO Open API ---
+    # Field di bawah hanya dibaca dari environment; belum ada percabangan
+    # sandbox/production di logika bisnis (seluruh keputusan ada di modul ini).
+    env: str = "sandbox"
+    venue_code: str = ""
+    private_key: str = ""
+    api_token: str = ""
+    openapi_base_url: str = ""
 
 
 def _as_int(env: Mapping[str, str], name: str, default: int) -> int:
@@ -103,15 +124,131 @@ def _as_int_tuple(
     return tuple(values)
 
 
+def _parse_env_file(path: Path) -> dict[str, str]:
+    """Parser .env sederhana (tanpa dependency baru).
+
+    Mendukung baris ``KEY=VALUE``, komentar ``#``, awalan ``export``, dan kutip
+    tunggal/ganda. Baris tanpa tanda ``=`` diabaikan.
+    """
+    data: dict[str, str] = {}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return data
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].strip()
+        key, sep, value = line.partition("=")
+        if not sep:
+            continue
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        if key:
+            data[key] = value
+    return data
+
+
+def read_env_files(base_dir: Path | None = None) -> dict[str, str]:
+    """Gabungkan nilai dari ``.env`` dan ``.env.<AYO_ENV>`` (tanpa menimpa env nyata).
+
+    Urutan (yang belakangan menang di antara berkas): ``.env`` lalu
+    ``.env.<AYO_ENV>``. Environment proses yang sudah ada **selalu menang**
+    (sehingga ``/etc/ayo-sync/env`` dari systemd tidak tertimpa).
+    """
+    root = base_dir or REPO_DIR
+    merged = _parse_env_file(root / ".env")
+    env_name = (
+        os.environ.get("AYO_ENV") or merged.get("AYO_ENV") or "sandbox"
+    ).strip().lower()
+    merged.update(_parse_env_file(root / f".env.{env_name}"))
+    merged.update(os.environ)
+    return merged
+
+
+def _resolve_base_urls(e: Mapping[str, str], env_name: str) -> tuple[str, str]:
+    """Kembalikan ``(base_url_kalender, openapi_base_url)``.
+
+    - Kalender (integrasi lama) memakai ``AYO_CALENDAR_BASE_URL``; default tetap
+      ``DEFAULT_BASE_URL`` agar layanan yang berjalan tidak berubah.
+    - Open API memakai ``AYO_BASE_URL`` (dapat diarahkan ke mock saat test);
+      default diturunkan dari ``AYO_ENV``.
+    - Kompatibilitas mundur: bila ``AYO_CALENDAR_BASE_URL`` kosong dan
+      ``AYO_BASE_URL`` diisi dengan endpoint kalender lama (path memuat
+      ``venue_booking``), nilai itu dipakai sebagai endpoint kalender — bukan
+      Open API.
+    """
+    base_raw = (e.get("AYO_BASE_URL") or "").strip()
+    calendar_raw = (e.get("AYO_CALENDAR_BASE_URL") or "").strip()
+
+    legacy_calendar = bool(base_raw) and "venue_booking" in base_raw
+    if not calendar_raw and legacy_calendar:
+        calendar_raw = base_raw
+    calendar = calendar_raw or DEFAULT_BASE_URL
+
+    openapi = base_raw if (base_raw and not legacy_calendar) else OPENAPI_HOSTS[env_name]
+    return calendar, openapi.rstrip("/")
+
+
+def _mask(value: str) -> str:
+    """Samarkan rahasia untuk log (tidak pernah menampilkan nilai penuh)."""
+    if not value:
+        return "(kosong)"
+    if len(value) <= 8:
+        return "***"
+    return f"{value[:4]}...{value[-4:]}"
+
+
+def mode_banner(cfg: Config) -> str:
+    """Baris log penanda mode aktif (wajib muncul saat start)."""
+    return f"[AYO] Berjalan dalam mode: {cfg.env.upper()} (base_url={cfg.openapi_base_url})"
+
+
+def calendar_banner(cfg: Config) -> str:
+    """Baris log endpoint kalender yang benar-benar dipakai layanan saat ini."""
+    return f"[AYO] Endpoint kalender aktif: {cfg.base_url}"
+
+
+def openapi_banner(cfg: Config) -> str:
+    """Baris log ringkas kredensial Open API (rahasia disamarkan)."""
+    return (
+        f"[AYO] Open API venue_code={cfg.venue_code or '(kosong)'} "
+        f"private_key={_mask(cfg.private_key)} api_token={_mask(cfg.api_token)}"
+    )
+
+
 def load_config(
-    env: Mapping[str, str] | None = None, *, require_api_key: bool = True
+    env: Mapping[str, str] | None = None,
+    *,
+    require_api_key: bool = True,
+    load_env_files: bool = False,
+    env_files_dir: Path | None = None,
 ) -> Config:
     """Baca konfigurasi dari environment. Gagal tertutup bila tidak valid.
 
     ``require_api_key=False`` dipakai oleh CLI ``--once`` yang tidak melayani
     API HTTP, sehingga tidak memerlukan ``AYO_API_KEY``.
+
+    ``load_env_files=True`` hanya dipakai mode dev/CLI (membaca ``.env`` dan
+    ``.env.<AYO_ENV>``); layanan systemd memakai environment nyata
+    (``EnvironmentFile=/etc/ayo-sync/env``) dan tidak membaca ``.env``.
     """
-    e = os.environ if env is None else env
+    if env is not None:
+        e: Mapping[str, str] = env
+    elif load_env_files:
+        e = read_env_files(env_files_dir)
+    else:
+        e = os.environ
+
+    env_name = (e.get("AYO_ENV") or "sandbox").strip().lower()
+    if env_name not in AYO_ENVS:
+        raise ConfigError("AYO_ENV harus 'sandbox' atau 'production'.")
+
+    calendar_base_url, openapi_base_url = _resolve_base_urls(e, env_name)
 
     api_key = (e.get("AYO_API_KEY") or "").strip()
     if require_api_key and len(api_key) < 32:
@@ -131,7 +268,7 @@ def load_config(
     )
 
     return Config(
-        base_url=(e.get("AYO_BASE_URL") or DEFAULT_BASE_URL).strip(),
+        base_url=calendar_base_url,
         venue_id=_as_int(e, "AYO_VENUE_ID", 3749),
         field_ids=field_ids,
         tz=(e.get("AYO_TZ") or "Asia/Makassar").strip(),
@@ -158,4 +295,9 @@ def load_config(
         bind_host=e.get("BIND_HOST", "127.0.0.1"),
         bind_port=_as_int(e, "BIND_PORT", 8000),
         log_level=(e.get("LOG_LEVEL") or "INFO").upper(),
+        env=env_name,
+        venue_code=(e.get("AYO_VENUE_CODE") or "").strip(),
+        private_key=(e.get("AYO_PRIVATE_KEY") or "").strip(),
+        api_token=(e.get("AYO_API_TOKEN") or "").strip(),
+        openapi_base_url=openapi_base_url,
     )

@@ -21,6 +21,39 @@ sudo chmod 600 /etc/ayo-sync/env
 sudo cat /etc/ayo-sync/env    # JANGAN bagikan isinya
 ```
 
+## 1b. Berpindah sandbox ↔ production (tanpa ubah kode)
+
+Penanda tunggal: `AYO_ENV` (`sandbox`|`production`). Seluruh host AYO Open API
+diturunkan dari penanda ini di `app/config.py` (lihat SPECS §3.7). Jangan
+menulis URL/kunci/token di luar modul konfigurasi.
+
+Berpindah lingkungan berarti mengganti environment, bukan kode:
+
+- **Layanan systemd** membaca `/etc/ayo-sync/env` (tidak membaca `.env`).
+  Ubah `AYO_ENV` (dan `AYO_VENUE_CODE`, `AYO_PRIVATE_KEY`, `AYO_API_TOKEN`)
+  di berkas itu, lalu `sudo systemctl restart ayo-sync`.
+- **Mode dev/CLI** (`python -m app.sync`, `python -m app.ayo_openapi`) membaca
+  `.env` dan `.env.<AYO_ENV>` di `/opt/ayo-sync`. Salin `.env.sandbox` ke `.env`,
+  lalu isi kredensial sandbox asli. Environment nyata selalu menang atas berkas.
+
+Jangan commit `.env` dan `.env.production` (sudah ada di `.gitignore`).
+`.env.sandbox` dan `.env.production.example` hanya template tanpa nilai asli.
+Batasi izin: `chmod 600 .env`.
+
+Saat start, mode aktif selalu dicetak, mis.
+`[AYO] Berjalan dalam mode: SANDBOX (base_url=https://sandbox.ayodev.xyz/...)`.
+
+Pengaman: sinkronisasi penuh dan probe Open API saat `AYO_ENV=production`
+memerlukan `--confirm-production`.
+
+Validasi signature di sandbox (isi dulu kredensial sandbox asli di `.env`):
+
+```bash
+cd /opt/ayo-sync
+.venv/bin/python -m app.ayo_openapi --list-fields
+.venv/bin/python -m app.ayo_openapi --list-bookings --date 2026-11-25
+```
+
 ## 2. Token AYO (pemilik menulis sendiri, tidak lewat chat)
 
 ```bash

@@ -1,5 +1,8 @@
 # Rahasia dan data lokal — JANGAN pernah di-commit
 .env
+.env.production
+.env.local
+.env.*.local
 env
 token
 mobile_token

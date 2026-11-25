@@ -20,7 +20,7 @@ from typing import Any, Iterable
 
 from . import clock, db
 from .ayo_client import AuthError, AyoClient, AyoError, TokenFile
-from .config import Config, ConfigError
+from .config import Config, ConfigError, mode_banner
 
 logger = logging.getLogger("ayo.sync")
 
@@ -831,11 +831,37 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="ambil seluruh jendela sekali secara berurutan lalu keluar",
     )
+    parser.add_argument(
+        "--confirm-production",
+        action="store_true",
+        help=(
+            "wajib untuk menjalankan sinkronisasi penuh saat AYO_ENV=production "
+            "(pengaman agar skrip uji tidak menyentuh data production)"
+        ),
+    )
     args = parser.parse_args(argv)
     if not args.once:
         parser.error("hanya mode --once yang tersedia saat ini")
+
     try:
-        return asyncio.run(run_once(load_config_for_cli()))
+        cfg = load_config_for_cli()
+    except ConfigError as exc:
+        print(f"ERROR config {exc}")
+        return 1
+
+    print(mode_banner(cfg))
+
+    # Pengaman production (checklist): sinkronisasi penuh tidak berjalan tanpa
+    # konfirmasi eksplisit. Tidak berlaku untuk AYO_ENV=sandbox.
+    if cfg.env == "production" and not args.confirm_production:
+        print(
+            "ERROR mode production: sinkronisasi penuh memerlukan konfirmasi. "
+            "Jalankan ulang dengan --confirm-production bila ini disengaja."
+        )
+        return 3
+
+    try:
+        return asyncio.run(run_once(cfg))
     except ConfigError as exc:
         print(f"ERROR config {exc}")
         return 1
@@ -845,10 +871,10 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def load_config_for_cli() -> Config:
-    """Konfigurasi untuk CLI --once (tanpa mewajibkan AYO_API_KEY)."""
+    """Konfigurasi untuk CLI (tanpa AYO_API_KEY; membaca .env untuk dev)."""
     from .config import load_config
 
-    return load_config(require_api_key=False)
+    return load_config(require_api_key=False, load_env_files=True)
 
 
 if __name__ == "__main__":

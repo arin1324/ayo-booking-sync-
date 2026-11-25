@@ -65,3 +65,28 @@ def test_run_once_auth_error_returns_2(tmp_path, make_config, capsys):
     assert code == 2
     assert "TESTTOKEN123" not in capsys.readouterr().out
     assert clock.venue_today() is not None
+
+
+def test_cli_production_requires_confirmation(monkeypatch, capsys):
+    """Sinkronisasi penuh saat production tidak jalan tanpa --confirm-production."""
+    monkeypatch.setenv("AYO_ENV", "production")
+    code = sync.main(["--once"])
+    assert code == 3
+    out = capsys.readouterr().out
+    assert "PRODUCTION" in out
+    assert "--confirm-production" in out
+
+
+def test_cli_sandbox_does_not_require_confirmation(monkeypatch, capsys):
+    """Tanpa AYO_ENV, mode sandbox; penjaga tidak menghentikan (guard saja).
+
+    ``run_once`` dipanggil terhadap endpoint bawaan tanpa token, jadi tidak ada
+    panggilan jaringan nyata yang diminta; yang diuji hanya perilaku penjaga.
+    """
+    monkeypatch.setenv("AYO_ENV", "sandbox")
+    # Batalkan sebelum menyentuh jaringan dengan membuat DB tak dapat dibuka.
+    monkeypatch.setenv("AYO_DB_PATH", "/proc/tidak-bisa-dibuat/x.db")
+    code = sync.main(["--once"])
+    # Gagal karena database, bukan karena penjaga production (kode 3).
+    assert code != 3
+    assert "SANDBOX" in capsys.readouterr().out

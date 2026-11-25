@@ -38,9 +38,18 @@ Sumber data kedua (opsional, milestone M6): daftar pelanggan dari `gateway.ayo.c
 
 Dibaca dari environment (`EnvironmentFile=/etc/ayo-sync/env`). Aplikasi wajib gagal start dengan pesan jelas bila nilai wajib kosong atau tidak valid.
 
+Mode dev/CLI (`python -m app.sync`, `python -m app.ayo_openapi`) juga membaca
+`.env` dan `.env.<AYO_ENV>` (lihat `.env.sandbox` sebagai contoh). Environment
+nyata selalu menang atas berkas `.env`; layanan systemd tidak membaca `.env`.
+
 | Variabel | Bawaan | Keterangan |
 |---|---|---|
-| `AYO_BASE_URL` | `https://api-new.ayo.co.id/api/v2/venue_booking/path` | Diganti ke mock saat test |
+| `AYO_ENV` | `sandbox` | Penanda lingkungan tunggal: `sandbox` atau `production`. Menentukan host Open API. Percabangan sandbox/production **hanya** ada di modul konfigurasi |
+| `AYO_BASE_URL` | host Open API sesuai `AYO_ENV` | Host AYO Open API. Sandbox `https://sandbox.ayodev.xyz/api/v2/third-party`, production `https://api.ayo.co.id/api/v2/third-party`. Boleh diarahkan ke mock saat test |
+| `AYO_CALENDAR_BASE_URL` | `https://api-new.ayo.co.id/api/v2/venue_booking/path` | Endpoint kalender lama (integrasi `mobile_token`). Nama lama `AYO_BASE_URL` tetap diterima bila path memuat `venue_booking` (kompatibilitas mundur) |
+| `AYO_VENUE_CODE` | (wajib bila memakai Open API) | Kode venue 10 karakter untuk Open API |
+| `AYO_PRIVATE_KEY` | (wajib bila memakai Open API) | Kunci penanda tangan HMAC-SHA512. Rahasia; jangan di-commit |
+| `AYO_API_TOKEN` | (wajib bila memakai Open API) | Token API Open API. Rahasia; jangan di-commit |
 | `AYO_VENUE_ID` | `3749` | |
 | `AYO_FIELD_IDS` | `10479,10480,10481,10482,10483,10484` | Pisahkan koma |
 | `AYO_TZ` | `Asia/Makassar` | Zona waktu venue (OD-2) |
@@ -185,6 +194,45 @@ Pemetaan ke tabel `customers`:
 | seluruh objek | `raw` | JSON kunci terurut. `credit_balance` dan `avatar` hanya ada di sini dan **tidak pernah diekspos** |
 
 Pengamatan: `id` pelanggan sama dengan `user_id` pada booking kalender (empat pelanggan contoh cocok), sehingga `bookings.customer_id` dapat dihubungkan langsung ke `customers.customer_id`. `customer_id = 0` pada booking berarti reservasi manual atau tamu tanpa akun, dan tidak memiliki baris di `customers`.
+
+### 3.7 AYO Open API resmi (sandbox/production)
+
+Dokumen resmi: `docs/AYO_API_DOC.md` (Technical Documentation API v1.0).
+Berbeda dari endpoint internal (§3.1): memakai `venue_code`, `api_token`, dan
+`private_key` (venue secret key), serta tanda tangan HMAC-SHA512. Host dipilih
+dari `AYO_ENV`; percabangan hanya ada di modul konfigurasi, bukan di logika
+bisnis.
+
+**Signature** (`app/ayo_signature.py`, murni tanpa I/O):
+
+1. Urutkan key body menaik; flatten key bersarang menjadi `user[name]`.
+2. Bentuk query string ter-urlencode (gaya `http_build_query` PHP).
+3. `signature = HMAC_SHA512(query_string, private_key)` dalam bentuk hex.
+4. Field `signature` tidak ikut ditandatangani.
+
+**Endpoint baca** (`app/ayo_openapi.py`, hanya GET; body JSON memuat `token`
+dan `signature`):
+
+| Endpoint | Fungsi |
+|---|---|
+| `GET {AYO_BASE_URL}/list-fields` | Daftar lapangan aktif |
+| `GET {AYO_BASE_URL}/list-bookings/{AYO_VENUE_CODE}` | Daftar booking (filter opsional: `date`, `booking_id`, `field_name`, `start_time`, `end_time`, `booking_source`, `status`, `start_date`, `end_date`) |
+
+Endpoint penulis (`create-reservation`, `cancel-reservation`) dan webhook
+**belum** diimplementasikan. Validasi signature dilakukan terhadap sandbox lebih
+dulu lewat `python -m app.ayo_openapi --list-fields` (dan `--list-bookings`);
+saat `AYO_ENV=production` perintah itu memerlukan `--confirm-production`.
+
+Aturan §3.1 berlaku sama: URL, body, `token`, dan `signature` tidak pernah
+dicetak atau di-log. Data pelanggan (`booker_name`, `booker_phone`,
+`booker_email`) tidak dicetak oleh CLI — hanya `booking_id`, `date`,
+`field_name`, dan `status`.
+
+Catatan: contoh body bersarang pada dokumentasi resmi tidak dapat direproduksi
+dengan kunci contoh yang sama (kemungkinan kunci contoh berbeda). Kasus flat
+(body hanya `token`) cocok persis dan dipakai sebagai vector uji. Apakah key
+bersarang juga diurutkan perlu diverifikasi saat mengimplementasikan
+`create-reservation`.
 
 ## 4. Model data (SQLite)
 
