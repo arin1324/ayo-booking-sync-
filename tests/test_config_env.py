@@ -92,6 +92,49 @@ def test_write_enabled_defaults_false_and_can_be_enabled():
         load_config({**BASE_ENV, "AYO_WRITE_ENABLED": "mungkin"})
 
 
+def test_webhook_defaults_disabled():
+    cfg = load_config(BASE_ENV)
+    assert cfg.webhook_enabled is False
+    assert cfg.webhook_auth == "signature"
+    assert cfg.webhook_secret == ""
+    assert cfg.webhook_max_body_bytes == 65536
+    assert cfg.webhook_rate_limit == 120
+
+
+def test_webhook_enabled_requires_strong_url_safe_secret():
+    with pytest.raises(ConfigError):
+        load_config({**BASE_ENV, "AYO_WEBHOOK_ENABLED": "true"})
+    with pytest.raises(ConfigError):
+        load_config(
+            {
+                **BASE_ENV,
+                "AYO_WEBHOOK_ENABLED": "true",
+                "AYO_WEBHOOK_SECRET": "pendek",
+            }
+        )
+    with pytest.raises(ConfigError):
+        load_config(
+            {
+                **BASE_ENV,
+                "AYO_WEBHOOK_ENABLED": "true",
+                "AYO_WEBHOOK_SECRET": "x" * 31 + "+",
+            }
+        )
+    cfg = load_config(
+        {
+            **BASE_ENV,
+            "AYO_WEBHOOK_ENABLED": "true",
+            "AYO_WEBHOOK_SECRET": "x" * 32,
+        }
+    )
+    assert cfg.webhook_enabled is True
+
+
+def test_webhook_invalid_auth_mode_rejected():
+    with pytest.raises(ConfigError):
+        load_config({**BASE_ENV, "AYO_WEBHOOK_AUTH": "basic"})
+
+
 def test_mode_banner_shows_mode():
     cfg = load_config({**BASE_ENV, "AYO_ENV": "production"})
     assert "PRODUCTION" in mode_banner(cfg)
