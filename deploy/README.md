@@ -52,8 +52,30 @@ Validasi signature di sandbox (isi dulu kredensial sandbox asli di `.env`):
 ```bash
 cd /opt/ayo-sync
 .venv/bin/python -m app.ayo_openapi --list-fields
-.venv/bin/python -m app.ayo_openapi --list-bookings --date 2026-11-25
+.venv/bin/python -m app.ayo_openapi --list-bookings
+.venv/bin/python -m app.ayo_openapi --list-bookings --start-date 2026-10-26 --end-date 2026-11-25
 ```
+
+Catatan: filter `start_date`/`end_date` maksimal **31 hari** per permintaan
+(ditolak `error_true` bila lebih). Tanpa filter diperbolehkan, tetapi sandbox
+dapat mengembalikan `data: []` bila tidak ada booking.
+
+## 1c. Menandai layanan sebagai production (langkah manual pemilik)
+
+Saat deploy production, tambahkan penanda mode ke environment layanan
+(**bukan** ke `.env` dev/CLI):
+
+```bash
+sudo nano /etc/ayo-sync/env
+# tambahkan satu baris:
+AYO_ENV=production
+sudo chmod 600 /etc/ayo-sync/env
+sudo systemctl restart ayo-sync
+```
+
+Jangan menambahkan baris ini otomatis lewat skrip deploy. Penanda ini hanya
+memengaruhi banner mode dan pengaman `--confirm-production` untuk Open API;
+endpoint kalender lama tetap memakai `AYO_CALENDAR_BASE_URL` (default internal).
 
 ## 2. Token AYO (pemilik menulis sendiri, tidak lewat chat)
 

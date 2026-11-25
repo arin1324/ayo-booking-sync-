@@ -41,7 +41,9 @@ Dibaca dari environment (`EnvironmentFile=/etc/ayo-sync/env`). Aplikasi wajib ga
 Mode dev/CLI (`python -m app.sync`, `python -m app.ayo_openapi`) juga membaca
 `.env` dan `.env.<AYO_ENV>` (lihat `.env.sandbox` sebagai template). Presedensi:
 environment nyata > `.env` (berkas aktif yang diisi pemilik) > `.env.<AYO_ENV>`
-(template/bawaan). Layanan systemd tidak membaca `.env`.
+(template/bawaan). Layanan systemd tidak membaca `.env`. Pada deployment
+production, pemilik menambahkan `AYO_ENV=production` ke `/etc/ayo-sync/env`
+secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya.
 
 | Variabel | Bawaan | Keterangan |
 |---|---|---|

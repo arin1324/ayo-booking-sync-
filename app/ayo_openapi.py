@@ -233,11 +233,16 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         return asyncio.run(_probe(cfg, args))
-    except AuthError:
-        print("ERROR openapi AuthError (signature/token ditolak; periksa kredensial)")
+    except AuthError as exc:
+        print(
+            f"ERROR openapi AuthError: {exc} "
+            "(signature/token ditolak; periksa kredensial)"
+        )
         return 2
     except AyoError as exc:
-        print(f"ERROR openapi {type(exc).__name__}")
+        # Pesan exception hanya berisi kode aman (mis. http_422, invalid_body),
+        # tidak pernah URL/body/token.
+        print(f"ERROR openapi {type(exc).__name__}: {exc}")
         return 1
 
 
