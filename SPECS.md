@@ -226,9 +226,10 @@ dan `signature`):
 | `GET {AYO_BASE_URL}/list-bookings/{AYO_VENUE_CODE}` | Daftar booking (filter opsional: `date`, `booking_id`, `field_name`, `start_time`, `end_time`, `booking_source`, `status`, `start_date`, `end_date`) |
 
 Endpoint penulis (`create-reservation`, `cancel-reservation`) dan webhook
-**belum** diimplementasikan. Validasi signature dilakukan terhadap sandbox lebih
-dulu lewat `python -m app.ayo_openapi --list-fields` (dan `--list-bookings`);
-saat `AYO_ENV=production` perintah itu memerlukan `--confirm-production`.
+**belum** diimplementasikan di modul klien. Signature body bersarang sudah
+divalidasi lewat satu request `create-reservation` ke sandbox (data dummy,
+`booking_id MN/1330/261125/0000001`); `cancel-reservation` belum diuji.
+Pemakaian `create-reservation` di production memerlukan pengaman tambahan.
 
 Aturan §3.1 berlaku sama: URL, body, `token`, dan `signature` tidak pernah
 dicetak atau di-log. Data pelanggan (`booker_name`, `booker_phone`,
@@ -236,11 +237,12 @@ dicetak atau di-log. Data pelanggan (`booker_name`, `booker_phone`,
 `field_name`, dan `status`.
 
 Catatan: query string bersarang yang kita bentuk **sama persis** dengan
-langkah 2 dokumentasi. Namun signature contoh di dokumen (`87592e...`) tidak
-dapat direproduksi dengan kunci/query string yang sama; HMAC dari query string
-tersebut adalah `4f21e6...`. Kasus token-only cocok persis. Perbedaan ini
-harus dikonfirmasi ke AYO sebelum memakai endpoint tulis; `create-reservation`
-belum dijalankan.
+langkah 2 dokumentasi. Signature contoh di dokumen (`87592e...`) tidak dapat
+direproduksi dengan kunci/query string yang sama; HMAC dari query string
+tersebut adalah `4f21e6...`. Kasus token-only cocok persis. Namun
+`POST /create-reservation` dengan algoritma ini **berhasil** di sandbox
+(2026-11-25, data dummy, `booking_id MN/1330/261125/0000001`), sehingga
+algoritma tervalidasi dan contoh dokumen dianggap tidak konsisten.
 
 ## 4. Model data (SQLite)
 

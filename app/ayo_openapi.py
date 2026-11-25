@@ -6,7 +6,9 @@ Cakupan saat ini sengaja hanya endpoint baca yang berisiko rendah:
 - ``GET {base}/list-bookings/{venue_code}`` -> daftar booking venue
 
 ``create-reservation`` dan ``cancel-reservation`` **belum** diimplementasikan
-(endpoint penulis; menunggu validasi signature di sandbox).
+di modul ini. Signature body bersarang sudah divalidasi di sandbox lewat skrip
+sekali pakai (satu request ``create-reservation`` dengan data dummy); endpoint
+penulis production belum dipakai.
 
 Aturan rahasia (AGENTS §4.1): body permintaan memuat ``token`` dan
 ``signature``. URL, body, token, dan signature **tidak boleh** dicetak atau
