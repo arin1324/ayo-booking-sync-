@@ -1,0 +1,120 @@
+# Runbook Operasional AYO Booking Sync
+
+Panduan singkat untuk merawat layanan di VPS. **Tanpa rahasia.** Nilai rahasia
+hanya ada di `/etc/ayo-sync/` dan tidak pernah ditampilkan di sini.
+
+## Lokasi penting
+
+| Hal | Lokasi |
+| --- | --- |
+| Kode aplikasi | `/opt/ayo-sync` |
+| Database | `/var/lib/ayo-sync/bookings.db` |
+| Konfigurasi & rahasia | `/etc/ayo-sync/env`, `/etc/ayo-sync/mobile_token`, `/etc/ayo-sync/master.key` |
+| Service systemd | `ayo-sync` (bind `127.0.0.1:8000`) |
+| Virtualenv | `/opt/ayo-sync/.venv` |
+
+## Perintah harian
+
+```bash
+systemctl status ayo-sync --no-pager
+sudo journalctl -u ayo-sync -n 40 --no-pager
+curl -s http://127.0.0.1:8000/health
+```
+
+`/health` mengembalikan `status` (`ok`/`stale`/`auth_failed`), `auth_ok`,
+`last_success_at`, dan `baseline_done`. Status `auth_failed` berarti token AYO
+kedaluwarsa — ganti token, jangan menebak.
+
+## Backup database
+
+Cadangan rutin (aman walau layanan tetap jalan; memakai API backup SQLite):
+
+```bash
+sudo -u ayo /opt/ayo-sync/.venv/bin/python -c 'import sqlite3,time; s=sqlite3.connect("/var/lib/ayo-sync/bookings.db"); d=sqlite3.connect("/var/lib/ayo-sync/backup-%s.db"%time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())); s.backup(d); d.close(); s.close(); print("OK backup")'
+```
+
+Cadangan otomatis juga dibuat saat migrasi skema:
+`bookings.db.pre-tenant-<timestamp>.bak`.
+
+## Restore / rollback
+
+Hentikan layanan, simpan DB yang sekarang, pulihkan cadangan, lalu mulai lagi.
+
+```bash
+sudo systemctl stop ayo-sync
+sudo -u ayo cp -a /var/lib/ayo-sync/bookings.db /var/lib/ayo-sync/bookings.db.sebelum-restore-$(date +%Y%m%dT%H%M%SZ)
+sudo -u ayo cp -a /var/lib/ayo-sync/bookings.db.pre-tenant-<timestamp>.bak /var/lib/ayo-sync/bookings.db
+sudo rm -f /var/lib/ayo-sync/bookings.db-wal /var/lib/ayo-sync/bookings.db-shm
+sudo systemctl start ayo-sync
+```
+
+`rm` file `-wal`/`-shm` hanya dilakukan **setelah layanan berhenti** dan **hanya**
+saat mengganti file database. Data booking tidak pernah dihapus dari tabel; baris
+yang hilang dari AYO hanya ditandai `removed_at`.
+
+## Migrasi skema
+
+Migrasi berjalan **otomatis saat layanan start** (`db.init_schema`), idempoten,
+dan membuat cadangan `.pre-tenant-<timestamp>.bak` lebih dulu bila diperlukan.
+
+Cek dulu (hanya baca, aman walau layanan jalan):
+
+```bash
+sudo -u ayo sh -c 'cd /opt/ayo-sync && .venv/bin/python -m app.migrate --db-path /var/lib/ayo-sync/bookings.db --check'
+```
+
+> **Penting:** jangan jalankan `--apply` manual selagi versi **lama** masih
+> berjalan. Cukup restart layanan agar kode baru yang memigrasikan. Menjalankan
+> migrasi di bawah kode lama dapat memicu error `ON CONFLICT`.
+
+## Master key (untuk kredensial per-tenant, Langkah 2b)
+
+Buat **sekali**, jangan ditimpa. Helper tidak pernah mencetak nilai kunci dan
+menolak menimpa berkas yang sudah ada.
+
+```bash
+sudo -u ayo /opt/ayo-sync/.venv/bin/python -m app.secretbox --init /etc/ayo-sync/master.key
+sudo -u ayo /opt/ayo-sync/.venv/bin/python -m app.secretbox --check /etc/ayo-sync/master.key
+```
+
+Bila direktori tidak dapat ditulis user `ayo`, jalankan sebagai root lalu
+serahkan kepemilikannya:
+
+```bash
+sudo /opt/ayo-sync/.venv/bin/python -m app.secretbox --init /etc/ayo-sync/master.key
+sudo chown ayo:ayo /etc/ayo-sync/master.key
+sudo chmod 600 /etc/ayo-sync/master.key
+```
+
+**Jika master key hilang/diganti, kredensial yang sudah terenkripsi tidak dapat
+dibuka** — kredensial harus dimasukkan ulang. Simpan cadangan master key di
+tempat aman terpisah dari database.
+
+## Deploy perubahan
+
+```bash
+cd /opt/ayo-sync
+.venv/bin/python -m pytest          # wajib lulus semua
+sudo systemctl restart ayo-sync
+systemctl status ayo-sync --no-pager
+sudo journalctl -u ayo-sync -n 40 --no-pager
+curl -s http://127.0.0.1:8000/health
+```
+
+Bila `requirements.txt` berubah, pasang dulu di venv:
+`.venv/bin/pip install -r requirements.txt`.
+
+## Aturan yang tidak boleh dilanggar
+
+- Rahasia tidak pernah masuk git/log/chat/laporan. Jangan mencetak URL AYO lengkap.
+- Jangan menghapus data booking; jangan `DROP`/`DELETE` massal tanpa cadangan.
+- Respons AYO yang tidak valid tidak boleh membuat data dihapus/ditandai hilang.
+- Hanya port 22/80/443 terbuka; aplikasi bind ke `127.0.0.1`.
+- Uji dengan mock (`tests/mock_ayo.py`), bukan AYO asli, kecuali diminta pemilik.
+
+## Catatan kapasitas
+
+Uji lokal 30 hari × 6 lapangan × 17 slot (3.060 booking), 1 vCPU:
+`/schedule` (30 hari, ±1,1 MB) ±60 ms; endpoint lain < 15 ms. `/schedule` adalah
+endpoint terberat — pertimbangkan filter `field_id`/rentang lebih pendek bila
+aplikasi sering memanggilnya.
