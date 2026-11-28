@@ -73,15 +73,15 @@ Buat **sekali**, jangan ditimpa. Helper tidak pernah mencetak nilai kunci dan
 menolak menimpa berkas yang sudah ada.
 
 ```bash
-sudo -u ayo /opt/ayo-sync/.venv/bin/python -m app.secretbox --init /etc/ayo-sync/master.key
-sudo -u ayo /opt/ayo-sync/.venv/bin/python -m app.secretbox --check /etc/ayo-sync/master.key
+sudo -u ayo sh -c 'cd /opt/ayo-sync && .venv/bin/python -m app.secretbox --init /etc/ayo-sync/master.key'
+sudo -u ayo sh -c 'cd /opt/ayo-sync && .venv/bin/python -m app.secretbox --check /etc/ayo-sync/master.key'
 ```
 
 Bila direktori tidak dapat ditulis user `ayo`, jalankan sebagai root lalu
 serahkan kepemilikannya:
 
 ```bash
-sudo /opt/ayo-sync/.venv/bin/python -m app.secretbox --init /etc/ayo-sync/master.key
+sudo sh -c 'cd /opt/ayo-sync && .venv/bin/python -m app.secretbox --init /etc/ayo-sync/master.key'
 sudo chown ayo:ayo /etc/ayo-sync/master.key
 sudo chmod 600 /etc/ayo-sync/master.key
 ```
