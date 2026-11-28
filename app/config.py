@@ -82,6 +82,18 @@ class Config:
     webhook_rate_window: int = 60
     # Host AYO Open API (env: AYO_BASE_URL); diturunkan dari AYO_ENV.
     openapi_base_url: str = ""
+    # --- Pemilih sumber (internal sekarang, Open API resmi menyusul) ---
+    # Nilai hanya dibaca di modul ini; logika bisnis tidak bercabang.
+    calendar_source: str = "internal"
+    customer_source: str = "internal"
+    # --- Daftar pelanggan internal (SPECS §3.6, M6) ---
+    customer_base_url: str = "https://gateway.ayo.co.id/api/v1/venue-owner"
+    customer_owner_user_id: int = 0
+    customer_venue_id: int = 0
+    customer_token_file: str = "/etc/ayo-sync/customer_token"
+    customer_page_size: int = 50
+    customer_full_poll: int = 21600
+    customer_light_poll: int = 900
 
 
 def _as_int(env: Mapping[str, str], name: str, default: int) -> int:
@@ -308,6 +320,43 @@ def load_config(
     if webhook_rate_window < 1:
         raise ConfigError("AYO_WEBHOOK_RATE_WINDOW minimal 1.")
 
+    calendar_source = (e.get("AYO_CALENDAR_SOURCE") or "internal").strip().lower()
+    if calendar_source not in ("internal", "openapi"):
+        raise ConfigError("AYO_CALENDAR_SOURCE harus 'internal' atau 'openapi'.")
+    customer_source = (e.get("AYO_CUSTOMER_SOURCE") or "internal").strip().lower()
+    if customer_source not in ("internal", "openapi"):
+        raise ConfigError("AYO_CUSTOMER_SOURCE harus 'internal' atau 'openapi'.")
+    # Pemilih sumber disiapkan untuk migrasi ke Open API resmi (M7). Sampai
+    # implementasinya ada, nilai 'openapi' ditolak agar tidak diam-diam jatuh
+    # kembali ke sumber internal.
+    if calendar_source == "openapi":
+        raise ConfigError(
+            "AYO_CALENDAR_SOURCE=openapi belum tersedia; gunakan 'internal'."
+        )
+    if customer_source == "openapi":
+        raise ConfigError(
+            "AYO_CUSTOMER_SOURCE=openapi belum tersedia; gunakan 'internal'."
+        )
+
+    customer_enabled = _as_bool(e, "AYO_CUSTOMER_ENABLED", False)
+    customer_owner_user_id = _as_int(e, "AYO_CUSTOMER_OWNER_USER_ID", 0)
+    customer_venue_id = _as_int(e, "AYO_CUSTOMER_VENUE_ID", 0)
+    customer_page_size = _as_int(e, "AYO_CUSTOMER_PAGE_SIZE", 50)
+    if customer_page_size < 1:
+        raise ConfigError("AYO_CUSTOMER_PAGE_SIZE minimal 1.")
+    customer_full_poll = _as_int(e, "AYO_CUSTOMER_FULL_POLL", 21600)
+    customer_light_poll = _as_int(e, "AYO_CUSTOMER_LIGHT_POLL", 900)
+    if customer_enabled and customer_owner_user_id <= 0:
+        raise ConfigError(
+            "AYO_CUSTOMER_OWNER_USER_ID wajib diisi (> 0) bila sinkronisasi "
+            "pelanggan aktif."
+        )
+    if customer_enabled and customer_venue_id <= 0:
+        raise ConfigError(
+            "AYO_CUSTOMER_VENUE_ID wajib diisi (> 0) bila sinkronisasi pelanggan "
+            "aktif (production memakai ID venue nyata)."
+        )
+
     return Config(
         base_url=calendar_base_url,
         venue_id=_as_int(e, "AYO_VENUE_ID", 3749),
@@ -330,7 +379,7 @@ def load_config(
         avail_stale_limit=_as_int(e, "AVAIL_STALE_LIMIT", 600),
         expose_customer=_as_bool(e, "AYO_EXPOSE_CUSTOMER", True),
         expose_customer_contact=_as_bool(e, "AYO_EXPOSE_CUSTOMER_CONTACT", False),
-        customer_enabled=_as_bool(e, "AYO_CUSTOMER_ENABLED", False),
+        customer_enabled=customer_enabled,
         api_rate_limit=_as_int(e, "API_RATE_LIMIT", 60),
         api_rate_window=_as_int(e, "API_RATE_WINDOW", 60),
         bind_host=e.get("BIND_HOST", "127.0.0.1"),
@@ -348,4 +397,17 @@ def load_config(
         webhook_rate_limit=webhook_rate_limit,
         webhook_rate_window=webhook_rate_window,
         openapi_base_url=openapi_base_url,
+        calendar_source=calendar_source,
+        customer_source=customer_source,
+        customer_base_url=(
+            e.get("AYO_CUSTOMER_BASE_URL") or "https://gateway.ayo.co.id/api/v1/venue-owner"
+        ).strip(),
+        customer_owner_user_id=customer_owner_user_id,
+        customer_venue_id=customer_venue_id,
+        customer_token_file=e.get(
+            "AYO_CUSTOMER_TOKEN_FILE", "/etc/ayo-sync/customer_token"
+        ),
+        customer_page_size=customer_page_size,
+        customer_full_poll=customer_full_poll,
+        customer_light_poll=customer_light_poll,
     )
