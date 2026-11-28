@@ -90,3 +90,74 @@ def decrypt_secret(
         raise SecretError(
             "Ciphertext tidak dapat dibuka (master key berbeda atau data rusak)."
         ) from None
+
+
+def init_master_key(path: str | os.PathLike[str]) -> Path:
+    """Buat master key baru di ``path`` (izin 600) tanpa menimpa yang sudah ada.
+
+    Sengaja **tidak** menimpa: menimpa master key akan membuat kredensial yang
+    sudah terenkripsi tidak dapat dibuka. Nilai kunci tidak pernah dicetak.
+    """
+    target = Path(path)
+    try:
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise SecretError(
+            f"Master key sudah ada di {target}; tidak ditimpa."
+        ) from None
+    except OSError as exc:
+        raise SecretError(
+            f"Tidak dapat membuat berkas master key di {target} "
+            f"({type(exc).__name__})."
+        ) from None
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(generate_master_key() + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(target, 0o600)
+    except OSError as exc:
+        raise SecretError(
+            f"Gagal menulis master key di {target} ({type(exc).__name__})."
+        ) from None
+    return target
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI kecil: ``--init PATH`` / ``--check PATH`` (tidak mencetak rahasia)."""
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="app.secretbox")
+    parser.add_argument(
+        "--init",
+        metavar="PATH",
+        help="buat master key baru di PATH (izin 600, tidak menimpa)",
+    )
+    parser.add_argument(
+        "--check",
+        metavar="PATH",
+        help="periksa master key ada dan cukup panjang",
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        if args.init:
+            target = init_master_key(args.init)
+            print(f"OK master key dibuat di {target} (izin 600).")
+            return 0
+        if args.check:
+            if is_configured(args.check):
+                print(f"OK master key siap di {args.check}.")
+                return 0
+            print(f"ERROR master key tidak valid/kosong di {args.check}.")
+            return 1
+    except SecretError as exc:
+        print(f"ERROR {exc}")
+        return 1
+
+    parser.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

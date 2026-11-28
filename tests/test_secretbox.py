@@ -71,3 +71,31 @@ def test_openssl_style_hex_key_accepted(tmp_path):
     _write_key(key, "ab" * 32)
     token = secretbox.encrypt_secret("nilai", key_path=key)
     assert secretbox.decrypt_secret(token, key_path=key) == "nilai"
+
+
+def test_init_creates_600_and_never_overwrites(tmp_path):
+    key = tmp_path / "master.key"
+
+    created = secretbox.init_master_key(key)
+
+    assert created == key
+    assert key.stat().st_mode & 0o777 == 0o600
+    assert secretbox.is_configured(key) is True
+    first = key.read_text(encoding="utf-8")
+
+    with pytest.raises(secretbox.SecretError):
+        secretbox.init_master_key(key)
+    assert key.read_text(encoding="utf-8") == first
+
+
+def test_cli_init_and_check_never_prints_key(tmp_path, capsys):
+    key = tmp_path / "master.key"
+
+    assert secretbox.main(["--init", str(key)]) == 0
+    out = capsys.readouterr().out
+    assert "OK" in out
+    assert key.read_text(encoding="utf-8").strip() not in out
+
+    assert secretbox.main(["--check", str(key)]) == 0
+    assert secretbox.main(["--check", str(tmp_path / "tidak-ada")]) == 1
+    assert secretbox.main([]) == 2
