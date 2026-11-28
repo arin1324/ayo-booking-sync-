@@ -23,7 +23,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import __version__, clock, db
 from .availability import AvailabilityService, parse_hhmm
 from .ayo_client import AyoClient, TokenFile
+from .ayo_customer import CustomerClient
 from .config import Config
+from .customer_sync import customer_scheduler_loop
 from .rate_limit import RateLimiter
 from .sync import FetchCoordinator, scheduler_loop
 from .webhook import install_access_log_redaction, register_webhook_routes
@@ -65,6 +67,7 @@ def create_app(
     start_scheduler: bool = True,
     database: db.Database | None = None,
     client: AyoClient | None = None,
+    customer_client: CustomerClient | None = None,
 ) -> FastAPI:
     """Bangun aplikasi FastAPI. ``start_scheduler=False`` dipakai pada test.
 
@@ -110,17 +113,48 @@ def create_app(
                     coordinator=coordinator,
                 )
             )
+
+        # Sinkronisasi pelanggan (M6): tugas terpisah, hanya bila diaktifkan.
+        cust_client = customer_client
+        owns_customer_client = False
+        customer_task: asyncio.Task[None] | None = None
+        customer_token_file = TokenFile(cfg.customer_token_file)
+        if start_scheduler and cfg.customer_enabled and cfg.customer_source == "internal":
+            if cust_client is None:
+                cust_client = CustomerClient(
+                    base_url=cfg.customer_base_url,
+                    venue_id=cfg.customer_venue_id,
+                    owner_user_id=cfg.customer_owner_user_id,
+                    page_size=cfg.customer_page_size,
+                    timeout=cfg.http_timeout,
+                    token_provider=customer_token_file.read,
+                )
+                owns_customer_client = True
+            customer_task = asyncio.create_task(
+                customer_scheduler_loop(
+                    conn,
+                    cust_client,
+                    cfg,
+                    token_file=customer_token_file,
+                    stop_event=stop_event,
+                    db_lock=coordinator.db_lock if coordinator is not None else None,
+                )
+            )
+
         try:
             yield
         finally:
             stop_event.set()
-            if task is not None:
-                try:
-                    await asyncio.wait_for(task, timeout=5)
-                except asyncio.TimeoutError:
-                    task.cancel()
+            for background in (task, customer_task):
+                if background is not None:
+                    try:
+                        await asyncio.wait_for(background, timeout=5)
+                    except asyncio.TimeoutError:
+                        background.cancel()
             if ayo is not None:
                 await ayo.aclose()
+            if owns_customer_client and cust_client is not None:
+                await cust_client.aclose()
 
     app = FastAPI(
         lifespan=lifespan,
@@ -183,6 +217,8 @@ def create_app(
             baseline_done = db.get_state(conn, "baseline_done") == "1"
             last_webhook_at = db.get_state(conn, "last_webhook_at")
             last_webhook_count_raw = db.get_state(conn, "last_webhook_count", "0")
+            cust_auth_raw = db.get_state(conn, "customers_auth_ok")
+            cust_last_full = db.get_state(conn, "customers_last_full_at")
         except sqlite3.Error:
             return _error(503, "service_unavailable", "Database tidak dapat diakses.")
 
@@ -202,6 +238,17 @@ def create_app(
         else:
             status = "ok"
 
+        customers_block: dict[str, Any] = {
+            "enabled": app_cfg.customer_enabled,
+            "auth_ok": None,
+            "last_full_sync_at": None,
+        }
+        if app_cfg.customer_enabled:
+            customers_block["auth_ok"] = (
+                None if cust_auth_raw is None else (cust_auth_raw != "0")
+            )
+            customers_block["last_full_sync_at"] = cust_last_full
+
         return {
             "status": status,
             "auth_ok": auth_ok,
@@ -213,11 +260,7 @@ def create_app(
                 "last_received_at": last_webhook_at,
                 "last_count": last_webhook_count,
             },
-            "customers": {
-                "enabled": app_cfg.customer_enabled,
-                "auth_ok": None,
-                "last_full_sync_at": None,
-            },
+            "customers": customers_block,
         }
 
     # --- /fields ---------------------------------------------------------
