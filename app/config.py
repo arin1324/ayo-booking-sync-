@@ -88,6 +88,9 @@ class Config:
     tenant_id: int = 1
     # Batas jumlah pekerja threadpool untuk endpoint sinkron (SQLite baca).
     api_threads: int = 16
+    # Berkas master key untuk enkripsi kredensial per-tenant (Langkah 2b).
+    # Hanya path, bukan rahasia; nilainya dibaca modul ``secretbox``.
+    master_key_file: str = "/etc/ayo-sync/master.key"
     # --- Pemilih sumber (internal sekarang, Open API resmi menyusul) ---
     # Nilai hanya dibaca di modul ini; logika bisnis tidak bercabang.
     calendar_source: str = "internal"
@@ -304,6 +307,9 @@ def load_config(
     api_threads = _as_int(e, "AYO_API_THREADS", 16)
     if api_threads < 1:
         raise ConfigError("AYO_API_THREADS minimal 1.")
+    master_key_file = (
+        e.get("AYO_MASTER_KEY_FILE") or "/etc/ayo-sync/master.key"
+    ).strip()
 
     free_raw = e.get("AYO_FREE_STATUSES", "CANCELLED,CANCELED,EXPIRED")
     free_statuses = tuple(
@@ -415,6 +421,7 @@ def load_config(
         openapi_base_url=openapi_base_url,
         tenant_id=tenant_id,
         api_threads=api_threads,
+        master_key_file=master_key_file,
         calendar_source=calendar_source,
         customer_source=customer_source,
         customer_base_url=(

@@ -61,6 +61,19 @@ CREATE TABLE IF NOT EXISTS venue_credentials (
 );
 """
 
+TENANT_API_KEYS_TABLE = """
+CREATE TABLE IF NOT EXISTS tenant_api_keys (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id    INTEGER NOT NULL,
+  key_prefix   TEXT    NOT NULL,
+  key_hash     TEXT    NOT NULL UNIQUE,
+  label        TEXT    NOT NULL DEFAULT '',
+  created_at   TEXT    NOT NULL,
+  last_used_at TEXT,
+  revoked_at   TEXT
+);
+"""
+
 FIELDS_TABLE = """
 CREATE TABLE IF NOT EXISTS fields (
   tenant_id        INTEGER NOT NULL DEFAULT 1,
@@ -176,11 +189,16 @@ CREATE INDEX IF NOT EXISTS idx_fields_tenant
   ON fields (tenant_id, field_id);
 CREATE INDEX IF NOT EXISTS idx_date_sync_tenant
   ON date_sync (tenant_id, booking_date);
+CREATE INDEX IF NOT EXISTS idx_api_keys_prefix
+  ON tenant_api_keys (key_prefix);
+CREATE INDEX IF NOT EXISTS idx_api_keys_tenant
+  ON tenant_api_keys (tenant_id);
 """
 
 SCHEMA = (
     TENANTS_TABLE
     + VENUE_CREDENTIALS_TABLE
+    + TENANT_API_KEYS_TABLE
     + FIELDS_TABLE
     + BOOKINGS_TABLE
     + EVENTS_TABLE
