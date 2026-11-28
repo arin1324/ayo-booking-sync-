@@ -48,6 +48,8 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | Variabel | Bawaan | Keterangan |
 |---|---|---|
 | `AYO_ENV` | `sandbox` | Penanda lingkungan tunggal: `sandbox` atau `production`. Menentukan host Open API. Percabangan sandbox/production **hanya** ada di modul konfigurasi |
+| `AYO_CALENDAR_SOURCE` | `internal` | Sumber kalender: `internal` (endpoint `mobile_token`, yang dipakai sekarang). `openapi` disiapkan untuk M7 dan **ditolak** sampai implementasinya ada |
+| `AYO_CUSTOMER_SOURCE` | `internal` | Sumber daftar pelanggan: `internal` (`gateway.ayo.co.id`, M6). `openapi` disiapkan untuk M7 dan **ditolak** sampai implementasinya ada |
 | `AYO_BASE_URL` | host Open API sesuai `AYO_ENV` | Host AYO Open API. Sandbox `https://sandbox.ayodev.xyz/api/v2/third-party`, production `https://api.ayo.co.id/api/v2/third-party`. Boleh diarahkan ke mock saat test |
 | `AYO_CALENDAR_BASE_URL` | `https://api-new.ayo.co.id/api/v2/venue_booking/path` | Endpoint kalender lama (integrasi `mobile_token`). Nama lama `AYO_BASE_URL` tetap diterima bila path memuat `venue_booking` (kompatibilitas mundur) |
 | `AYO_VENUE_CODE` | (wajib bila memakai Open API) | Kode venue 10 karakter untuk Open API |
@@ -82,9 +84,9 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | `AYO_CUSTOMER_ENABLED` | `false` | Mengaktifkan sinkronisasi daftar pelanggan (§5.7). Jangan aktifkan sebelum OD-9 dan OD-10 terjawab |
 | `AYO_CUSTOMER_BASE_URL` | `https://gateway.ayo.co.id/api/v1/venue-owner` | |
 | `AYO_CUSTOMER_OWNER_USER_ID` | (wajib bila fitur aktif) | ID akun pemilik, parameter `user_id`. Dibaca dari konfigurasi, tidak ditulis di kode |
-| `AYO_CUSTOMER_VENUE_ID` | `0` | Dikirim di path dan query seperti aplikasi. Arti `0` belum dipastikan (OD-11) |
+| `AYO_CUSTOMER_VENUE_ID` | `0` | Wajib (> 0) bila fitur aktif. **Production memakai ID venue nyata (`3749`)** — koreksi observasi 2026-11-28; `0` tidak lagi diasumsikan benar (OD-11) |
 | `AYO_CUSTOMER_TOKEN_FILE` | `/etc/ayo-sync/customer_token` | Terpisah dari token kalender; hubungan keduanya belum diketahui (OD-10). Kredensial penanda tangan, bila diperlukan, memakai file terpisah di direktori yang sama (nama ditetapkan setelah OD-10) |
-| `AYO_CUSTOMER_PAGE_SIZE` | `50` | Batas maksimum yang diterima AYO belum diketahui (OD-11); mulai kecil |
+| `AYO_CUSTOMER_PAGE_SIZE` | `50` | Batas maksimum yang diterima AYO belum diketahui (OD-11). Aplikasi memakai `10` (observasi production); mulai kecil |
 | `AYO_CUSTOMER_FULL_POLL` | `21600` | Detik; sinkronisasi penuh |
 | `AYO_CUSTOMER_LIGHT_POLL` | `900` | Detik; pembaruan ringan (halaman pertama) |
 | `EVENT_RETENTION_DAYS` | `60` | |
@@ -174,7 +176,8 @@ GET https://gateway.ayo.co.id/api/v1/venue-owner/venue/{AYO_CUSTOMER_VENUE_ID}/c
 - `with_trashed=true` wajib agar akun yang dihapus tetap ada (`is_deleted_account`, `deleted_date`).
 - `sort_by=latest_desc` mengurutkan dari pelanggan dengan booking terbaru, sehingga pelanggan baru atau aktif muncul di halaman pertama.
 - `user_id` adalah ID akun pemilik (nilai teramati sama dengan `created_by` pada reservasi manual di kalender).
-- `venue_id`: aplikasi mengirim `0` di path dan query. Artinya belum dipastikan (kemungkinan "semua venue milik akun", OD-11). Kirim persis seperti aplikasi, kecuali AYO menyatakan lain. Jika akun memiliki lebih dari satu venue, daftar bisa memuat pelanggan venue lain; laporkan ke pemilik.
+- `venue_id`: **koreksi dari perilaku production (observasi 2026-11-28).** Aplikasi memakai **ID venue nyata (`3749`)** di path dan query, **bukan `0`** seperti dugaan awal. Nilai contoh yang teramati: `venue/3749`, `user_id` akun pemilik, `limit=10`. Kirim sesuai konfigurasi (`AYO_CUSTOMER_VENUE_ID`, `AYO_CUSTOMER_OWNER_USER_ID`, `AYO_CUSTOMER_PAGE_SIZE`), kecuali AYO menyatakan lain. Jika akun memiliki lebih dari satu venue, laporkan ke pemilik.
+- Endpoint ini **production, tanpa sandbox** (`gateway.ayo.co.id`). Setiap panggilan menyentuh data pribadi pelanggan; pengujian **hanya** lewat `tests/mock_ayo.py`. Tidak boleh ada panggilan ke host ini tanpa izin pemilik (OD-9) dan cara `signature` (OD-10).
 - `signature`: **algoritma dan masukannya belum diketahui (OD-10).** Agen dilarang menebak algoritma, membongkar (reverse engineering) aplikasi AYO, atau memakai ulang `signature` yang disalin dari aplikasi. Implementasi menunggu jawaban resmi AYO. Siapkan sebagai fungsi terpisah (`sign(params) -> str`) agar mudah dilengkapi.
 - Token fitur ini dibaca dari `AYO_CUSTOMER_TOKEN_FILE`. Aturan §3.1 berlaku sama: URL, token, dan `signature` tidak boleh di-log, dan hanya metode GET.
 
@@ -185,7 +188,9 @@ Bentuk respons yang diketahui:
   "signature": null, "status_code": 200, "total": 529 }
 ```
 
-Objek pelanggan: `id`, `combined_name`, `first_name`, `username`, `email`, `phone`, `latest_booking_date`, `total_booking_success`, `total_booking_cancelled`, `is_deleted_account`, `deleted_date`, `credit_balance`, `avatar`.
+Objek pelanggan: `id`, `combined_name`, `first_name`, `last_name`, `username`, `email`, `phone`, `latest_booking_date`, `total_booking_success`, `total_booking_cancelled`, `is_deleted_account`, `deleted_date`, `credit_balance`, `avatar`.
+
+Catatan (observasi 2026-11-28): field `last_name` ada pada respons production tetapi **tidak** dipetakan ke kolom `customers` — hanya disimpan di `raw`. `id` pelanggan dapat bernilai 7 digit (mis. >1.000.000).
 
 Validasi respons: HTTP 200, objek JSON, `error` bukan `true`, `status_code` 200, `data` berupa array, `total` bilangan bulat. Klasifikasi error sama dengan §3.4 (`AuthError` dan `FetchError`).
 
