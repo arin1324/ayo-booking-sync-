@@ -5,9 +5,12 @@ Aturan rahasia §3.1 berlaku sama: URL (memuat ``token`` dan ``signature``),
 token, signature, telepon, dan email **tidak boleh** pernah dicetak atau
 di-log. Hanya metode GET yang boleh dipakai.
 
-``signature`` belum diketahui algoritmanya (OD-10). Karena itu penanda tangan
-bawaan, :func:`sign_unsupported`, **menolak** dan request tidak pernah dikirim
-ke AYO. Jangan menebak algoritma atau memakai ulang signature dari aplikasi.
+``signature`` mengikuti pola Open API resmi (lihat :mod:`app.customer_signature`
+dan :mod:`app.ayo_signature`): query string ter-urlencode, ``HMAC_SHA512`` hex,
+dihitung ulang tiap halaman karena ``start_from``/``limit`` ikut ditandatangani
+(dikonfirmasi pemilik 2026-11-28). Penanda tangan **bawaan** tetap
+:func:`sign_unsupported` yang menolak, sebagai pengaman agar klien tanpa
+penanda tangan resmi tidak pernah mengirim request.
 """
 
 from __future__ import annotations
@@ -31,10 +34,11 @@ MAX_PAGES = 500
 
 
 def sign_unsupported(params: Mapping[str, str]) -> str:
-    """Penanda tangan cadangan saat algoritma resmi (OD-10) belum ada.
+    """Penanda tangan cadangan yang **selalu menolak**.
 
-    Selalu menolak supaya request **tidak pernah** dikirim ke AYO. Ganti
-    fungsi ini setelah AYO memberi cara menghitung ``signature``.
+    Dipakai bila tidak ada penanda tangan resmi yang dipasang; memastikan
+    request tidak pernah dikirim ke AYO tanpa signature. Implementasi sebenarnya
+    ada di :func:`app.customer_signature.sign_customer`.
     """
     raise FetchError("signature_not_configured")
 

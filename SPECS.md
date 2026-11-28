@@ -32,7 +32,7 @@ Alasan **satu proses**: scheduler latar belakang dan permintaan `/schedule/avail
 
 Seluruh logika memakai `clock.now()` (waktu UTC, dapat diganti saat test) dan `clock.venue_now()` (waktu lokal venue memakai `AYO_TZ`).
 
-Sumber data kedua (opsional, milestone M6): daftar pelanggan dari `gateway.ayo.co.id` (§3.6, §5.7). Fitur ini **dimatikan** secara bawaan dan tidak boleh dikerjakan sebelum izin dan cara `signature`-nya dikonfirmasi AYO (PRD OD-9 dan OD-10).
+Sumber data kedua (opsional, milestone M6): daftar pelanggan dari `gateway.ayo.co.id` (§3.6, §5.7). Fitur ini **dimatikan** secara bawaan; pola `signature` dan izin dikonfirmasi pemilik 2026-11-28, dan aktivasi production menunggu validasi terkontrol (PRD OD-9 dan OD-10).
 
 ## 2. Konfigurasi
 
@@ -85,8 +85,9 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | `AYO_CUSTOMER_BASE_URL` | `https://gateway.ayo.co.id/api/v1/venue-owner` | |
 | `AYO_CUSTOMER_OWNER_USER_ID` | (wajib bila fitur aktif) | ID akun pemilik, parameter `user_id`. Dibaca dari konfigurasi, tidak ditulis di kode |
 | `AYO_CUSTOMER_VENUE_ID` | `0` | Wajib (> 0) bila fitur aktif. **Production memakai ID venue nyata (`3749`)** — koreksi observasi 2026-11-28; `0` tidak lagi diasumsikan benar (OD-11) |
-| `AYO_CUSTOMER_TOKEN_FILE` | `/etc/ayo-sync/customer_token` | Terpisah dari token kalender; hubungan keduanya belum diketahui (OD-10). Kredensial penanda tangan, bila diperlukan, memakai file terpisah di direktori yang sama (nama ditetapkan setelah OD-10) |
-| `AYO_CUSTOMER_PAGE_SIZE` | `50` | Batas maksimum yang diterima AYO belum diketahui (OD-11). Aplikasi memakai `10` (observasi production); mulai kecil |
+| `AYO_CUSTOMER_TOKEN_FILE` | `/etc/ayo-sync/mobile_token` | **Sama dengan token kalender internal** (`mobile_token`, dikonfirmasi pemilik 2026-11-28). Boleh diarahkan ke berkas lain; izin 600 tetap |
+| `AYO_CUSTOMER_SIGNATURE_KEY_FILE` | `/etc/ayo-sync/customer_private_key` | Kunci HMAC-SHA512 untuk signature pelanggan. Bila kosong/tidak ada, dipakai `AYO_PRIVATE_KEY`. Rahasia; izin 600 |
+| `AYO_CUSTOMER_PAGE_SIZE` | `10` | `limit` per halaman. Observasi production: selalu `10`; signature berubah bila `limit` berubah (OD-11) |
 | `AYO_CUSTOMER_FULL_POLL` | `21600` | Detik; sinkronisasi penuh |
 | `AYO_CUSTOMER_LIGHT_POLL` | `900` | Detik; pembaruan ringan (halaman pertama) |
 | `EVENT_RETENTION_DAYS` | `60` | |
@@ -156,7 +157,7 @@ Aturan pesan berisi `unauth`/`token` adalah heuristik; periksa dengan respons ny
 
 ### 3.6 Daftar pelanggan (opsional, milestone M6)
 
-Sumber data kedua dengan host, versi API, dan autentikasi yang **berbeda** dari kalender. Fitur ini **dimatikan** secara bawaan (`AYO_CUSTOMER_ENABLED=false`) dan **tidak boleh dikerjakan** sebelum OD-9 (izin) dan OD-10 (cara `signature` dan hubungan token) terjawab. Tanpa fitur ini, `GET /customer` tetap berfungsi dalam mode turunan dari data booking (§7.7).
+Sumber data kedua dengan host, versi API, dan autentikasi yang **berbeda** dari kalender. Fitur ini **dimatikan** secara bawaan (`AYO_CUSTOMER_ENABLED=false`). Izin AYO (OD-9) dan pola `signature` (OD-10) dikonfirmasi pemilik pada 2026-11-28; **aktivasi production masih menunggu validasi terkontrol**. Tanpa fitur ini, `GET /customer` tetap berfungsi dalam mode turunan dari data booking (§7.7).
 
 Bentuk request yang teramati dari aplikasi pemilik:
 
@@ -177,9 +178,9 @@ GET https://gateway.ayo.co.id/api/v1/venue-owner/venue/{AYO_CUSTOMER_VENUE_ID}/c
 - `sort_by=latest_desc` mengurutkan dari pelanggan dengan booking terbaru, sehingga pelanggan baru atau aktif muncul di halaman pertama.
 - `user_id` adalah ID akun pemilik (nilai teramati sama dengan `created_by` pada reservasi manual di kalender).
 - `venue_id`: **koreksi dari perilaku production (observasi 2026-11-28).** Aplikasi memakai **ID venue nyata (`3749`)** di path dan query, **bukan `0`** seperti dugaan awal. Nilai contoh yang teramati: `venue/3749`, `user_id` akun pemilik, `limit=10`. Kirim sesuai konfigurasi (`AYO_CUSTOMER_VENUE_ID`, `AYO_CUSTOMER_OWNER_USER_ID`, `AYO_CUSTOMER_PAGE_SIZE`), kecuali AYO menyatakan lain. Jika akun memiliki lebih dari satu venue, laporkan ke pemilik.
-- Endpoint ini **production, tanpa sandbox** (`gateway.ayo.co.id`). Setiap panggilan menyentuh data pribadi pelanggan; pengujian **hanya** lewat `tests/mock_ayo.py`. Tidak boleh ada panggilan ke host ini tanpa izin pemilik (OD-9) dan cara `signature` (OD-10).
-- `signature`: **algoritma dan masukannya belum diketahui (OD-10).** Agen dilarang menebak algoritma, membongkar (reverse engineering) aplikasi AYO, atau memakai ulang `signature` yang disalin dari aplikasi. Implementasi menunggu jawaban resmi AYO. Siapkan sebagai fungsi terpisah (`sign(params) -> str`) agar mudah dilengkapi.
-- Token fitur ini dibaca dari `AYO_CUSTOMER_TOKEN_FILE`. Aturan §3.1 berlaku sama: URL, token, dan `signature` tidak boleh di-log, dan hanya metode GET.
+- Endpoint ini **production, tanpa sandbox** (`gateway.ayo.co.id`). Setiap panggilan menyentuh data pribadi pelanggan; pengujian **hanya** lewat `tests/mock_ayo.py` sampai pemilik meminta uji production terkontrol.
+- `signature`: **pola dikonfirmasi pemilik (2026-11-28): sama dengan Open API resmi** — query string ter-urlencode, key top-level diurutkan, `HMAC_SHA512(query_string, key)` hex; field `signature` tidak ikut ditandatangani. Parameter yang ikut ditandatangani mencakup `token`, `user_id`, `venue_id`, `start_from`, `limit`, `with_trashed`, `sort_by`, sehingga **setiap halaman harus ditandatangani ulang** (perubahan `start_from`/`limit` mengubah signature). Kunci diambil dari `AYO_CUSTOMER_SIGNATURE_KEY_FILE` bila ada, selain itu `AYO_PRIVATE_KEY`. **Validasi terhadap AYO production belum dilakukan**; jangan menganggap terverifikasi sebelum ada satu panggilan terkontrol. Dilarang membongkar aplikasi AYO atau memakai ulang signature hasil sadapan.
+- Token fitur ini **sama dengan `mobile_token` kalender internal** (dikonfirmasi pemilik 2026-11-28), dibaca dari `AYO_CUSTOMER_TOKEN_FILE` (bawaan: berkas `AYO_TOKEN_FILE`). Aturan §3.1 berlaku sama: URL, token, dan `signature` tidak boleh di-log, dan hanya metode GET.
 
 Bentuk respons yang diketahui:
 
@@ -749,7 +750,7 @@ menulis log akses).
 - Logger `httpx`, `httpcore`, `urllib3` diset ke WARNING. Ada test yang memastikan token uji tidak muncul di log.
 - Nama dan ID pelanggan hanya di `/schedule`, `/changes`, dan `/customer` (bila `AYO_EXPOSE_CUSTOMER=true`). `/schedule/availability` dan `/schedule/availability/day` tidak pernah memuatnya.
 - Telepon dan email pelanggan hanya tampil bila `AYO_EXPOSE_CUSTOMER_CONTACT=true` (bawaan `false`). Keduanya tidak pernah masuk log, `/health`, atau `booking_events`.
-- Token pelanggan di `/etc/ayo-sync/customer_token` (izin 600, milik `ayo`). Kredensial penanda tangan, bila ada, memakai file terpisah dengan aturan yang sama.
+- Token pelanggan **memakai berkas yang sama** dengan kalender, `/etc/ayo-sync/mobile_token` (izin 600, milik `ayo`). Kredensial penanda tangan (`customer_private_key`) memakai file terpisah dengan aturan yang sama.
 - Database dan berkas backup berisi data pribadi bila fitur pelanggan aktif: direktori backup berizin 700 milik `ayo`, dan backup tidak boleh disalin ke layanan pihak ketiga tanpa persetujuan pemilik.
 
 ## 9. Deploy

@@ -22,9 +22,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__, clock, db
 from .availability import AvailabilityService, parse_hhmm
-from .ayo_client import AyoClient, TokenFile
+from .ayo_client import AyoClient, FetchError, TokenFile
 from .ayo_customer import CustomerClient
 from .config import Config
+from .customer_signature import make_signer
 from .customer_sync import customer_scheduler_loop
 from .rate_limit import RateLimiter
 from .sync import FetchCoordinator, scheduler_loop
@@ -119,6 +120,16 @@ def create_app(
         owns_customer_client = False
         customer_task: asyncio.Task[None] | None = None
         customer_token_file = TokenFile(cfg.customer_token_file)
+        customer_key_file = TokenFile(cfg.customer_signature_key_file)
+
+        def _customer_key() -> str:
+            """Kunci tanda tangan: berkas khusus bila ada, selain itu AYO_PRIVATE_KEY."""
+            try:
+                key = customer_key_file.read()
+            except FetchError:
+                key = ""
+            return key or cfg.private_key
+
         if start_scheduler and cfg.customer_enabled and cfg.customer_source == "internal":
             if cust_client is None:
                 cust_client = CustomerClient(
@@ -128,6 +139,7 @@ def create_app(
                     page_size=cfg.customer_page_size,
                     timeout=cfg.http_timeout,
                     token_provider=customer_token_file.read,
+                    signer=make_signer(_customer_key),
                 )
                 owns_customer_client = True
             customer_task = asyncio.create_task(

@@ -90,8 +90,11 @@ class Config:
     customer_base_url: str = "https://gateway.ayo.co.id/api/v1/venue-owner"
     customer_owner_user_id: int = 0
     customer_venue_id: int = 0
-    customer_token_file: str = "/etc/ayo-sync/customer_token"
-    customer_page_size: int = 50
+    # Token pelanggan = ``mobile_token`` yang sama dengan kalender internal
+    # (dikonfirmasi pemilik 2026-11-28). Boleh diarahkan ke berkas lain.
+    customer_token_file: str = "/etc/ayo-sync/mobile_token"
+    customer_signature_key_file: str = "/etc/ayo-sync/customer_private_key"
+    customer_page_size: int = 10
     customer_full_poll: int = 21600
     customer_light_poll: int = 900
 
@@ -341,7 +344,7 @@ def load_config(
     customer_enabled = _as_bool(e, "AYO_CUSTOMER_ENABLED", False)
     customer_owner_user_id = _as_int(e, "AYO_CUSTOMER_OWNER_USER_ID", 0)
     customer_venue_id = _as_int(e, "AYO_CUSTOMER_VENUE_ID", 0)
-    customer_page_size = _as_int(e, "AYO_CUSTOMER_PAGE_SIZE", 50)
+    customer_page_size = _as_int(e, "AYO_CUSTOMER_PAGE_SIZE", 10)
     if customer_page_size < 1:
         raise ConfigError("AYO_CUSTOMER_PAGE_SIZE minimal 1.")
     customer_full_poll = _as_int(e, "AYO_CUSTOMER_FULL_POLL", 21600)
@@ -404,8 +407,13 @@ def load_config(
         ).strip(),
         customer_owner_user_id=customer_owner_user_id,
         customer_venue_id=customer_venue_id,
-        customer_token_file=e.get(
-            "AYO_CUSTOMER_TOKEN_FILE", "/etc/ayo-sync/customer_token"
+        customer_token_file=(
+            e.get("AYO_CUSTOMER_TOKEN_FILE")
+            or e.get("AYO_TOKEN_FILE")
+            or "/etc/ayo-sync/mobile_token"
+        ),
+        customer_signature_key_file=e.get(
+            "AYO_CUSTOMER_SIGNATURE_KEY_FILE", "/etc/ayo-sync/customer_private_key"
         ),
         customer_page_size=customer_page_size,
         customer_full_poll=customer_full_poll,

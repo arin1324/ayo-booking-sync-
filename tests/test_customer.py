@@ -403,6 +403,94 @@ def test_config_requires_customer_ids_when_enabled():
 
 
 # --------------------------------------------------------------------------
+# Signature (pola Open API resmi, dihitung ulang per halaman)
+# --------------------------------------------------------------------------
+
+
+def test_config_customer_token_defaults_to_calendar_token():
+    from app.config import load_config
+
+    base = {"AYO_API_KEY": "a" * 40}
+    # Tanpa penimpaan: memakai berkas token kalender (mobile_token).
+    assert load_config(base).customer_token_file == "/etc/ayo-sync/mobile_token"
+    assert (
+        load_config({**base, "AYO_TOKEN_FILE": "/tmp/mobile_token"}).customer_token_file
+        == "/tmp/mobile_token"
+    )
+    # Penimpaan khusus pelanggan tetap dihormati.
+    assert (
+        load_config(
+            {
+                **base,
+                "AYO_TOKEN_FILE": "/tmp/mobile_token",
+                "AYO_CUSTOMER_TOKEN_FILE": "/tmp/customer_token",
+            }
+        ).customer_token_file
+        == "/tmp/customer_token"
+    )
+
+
+def test_customer_signature_follows_openapi_pattern():
+    from app import ayo_signature
+    from app.customer_signature import sign_customer
+
+    params = {
+        "token": "tok",
+        "user_id": "1506075",
+        "venue_id": "3749",
+        "start_from": "0",
+        "limit": "10",
+        "with_trashed": "true",
+        "sort_by": "latest_desc",
+    }
+    assert sign_customer(params, "kunci-uji") == ayo_signature.sign(params, "kunci-uji")
+
+
+def test_customer_signature_changes_with_start_from_and_limit():
+    from app.customer_signature import sign_customer
+
+    base = {
+        "token": "tok",
+        "user_id": "1506075",
+        "venue_id": "3749",
+        "start_from": "0",
+        "limit": "10",
+        "with_trashed": "true",
+        "sort_by": "latest_desc",
+    }
+    s0 = sign_customer(base, "kunci-uji")
+    s_start = sign_customer({**base, "start_from": "10"}, "kunci-uji")
+    s_limit = sign_customer({**base, "limit": "20"}, "kunci-uji")
+    assert len({s0, s_start, s_limit}) == 3
+
+
+def test_customer_signature_missing_key_fails_closed():
+    from app.customer_signature import sign_customer
+
+    with pytest.raises(FetchError):
+        sign_customer({"a": "1"}, "")
+
+
+def test_customer_client_resigns_each_page_and_uses_limit_10():
+    from app.customer_signature import make_signer
+
+    rows = [_customer(cid, f"Pelanggan {cid}") for cid in range(1, 13)]
+    with MockAyo() as mock:
+        mock.set_responder(_paged_responder(rows, page_len=10))
+        signer = make_signer(lambda: "KUNCIUJI")
+        fetched, total = run_coro(mock, 10, lambda c: c.fetch_all(), signer=signer)
+
+    assert total == 12 and len(fetched) == 12
+    queries = [parse_qs(urlparse(p).query) for p in mock.requests]
+    assert len(queries) == 2
+    assert all(q["limit"][0] == "10" for q in queries)
+    assert queries[0]["start_from"][0] == "0"
+    assert queries[1]["start_from"][0] == "10"
+    # Signature berbeda karena start_from berbeda.
+    assert queries[0]["signature"][0] != queries[1]["signature"][0]
+
+
+# --------------------------------------------------------------------------
 # T30 — /customer gabungan + flag kontak
 # --------------------------------------------------------------------------
 
