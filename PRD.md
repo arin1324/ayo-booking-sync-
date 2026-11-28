@@ -66,7 +66,7 @@ Prioritas: **P0** wajib, **P1** penting, **P2** opsional.
 | FR-15 | Backup database harian dengan retensi 7 hari. | P1 |
 | FR-16 | Ekspor jadwal ke Excel untuk pemilik. | P2 |
 | FR-17 | Endpoint `GET /customer` mengembalikan daftar pelanggan: akun AYO dan tamu (reservasi manual). Tanpa sinkronisasi pelanggan, daftar diturunkan dari data booking (SPECS §7.7). | P1 |
-| FR-18 | Sinkronisasi daftar pelanggan dari AYO (`customer-lists`): penuh tiap 6 jam dan ringan tiap 15 menit, terpisah dari sinkronisasi kalender, **dimatikan secara bawaan** dan hanya diaktifkan setelah OD-9 dan OD-10 terjawab (SPECS §3.6, §5.7). | P1 |
+| FR-18 | Sinkronisasi daftar pelanggan dari AYO (`customer-lists`): penuh tiap 6 jam dan ringan tiap 15 menit, terpisah dari sinkronisasi kalender, **dimatikan secara bawaan**. OD-9 dan OD-10 sudah dijawab pemilik (2026-11-28); aktivasi production menunggu validasi terkontrol (SPECS §3.6, §5.7). | P1 |
 | FR-19 | Telepon dan email pelanggan tidak tampil di API kecuali `AYO_EXPOSE_CUSTOMER_CONTACT=true`; tidak pernah masuk log, `/health`, atau log perubahan. | P0 |
 
 ## 6. Kebutuhan non-fungsional
@@ -92,8 +92,8 @@ Prioritas: **P0** wajib, **P1** penting, **P2** opsional.
 | M3 | API baca (`/schedule`, `/fields`, `/changes`, `/health`) + kunci API | Test API lulus |
 | M4 | `/schedule/availability` dan `/schedule/availability/day` + pembagian pengambilan + cache | Test ketersediaan dan konkurensi lulus |
 | M5 | Deploy: systemd, Caddy HTTPS, backup, pengamatan | Layanan hidup sendiri setelah reboot; HTTPS jalan |
-| M6 (bergantung OD-9 dan OD-10) | Sinkronisasi daftar pelanggan dari AYO (`customer-lists`) dan pengayaan `GET /customer` (telepon dan email hanya bila diizinkan) | Test T23 sampai T31 lulus; sinkronisasi penuh berhasil terhadap AYO asli |
-| M7 (opsional) | API resmi AYO: penerima notifikasi (Notify Booking) dan Create Reservation; ekspor Excel; migrasi ke PostgreSQL bila perlu | Ditentukan setelah M5 |
+| M6 | Sinkronisasi daftar pelanggan dari AYO (`customer-lists`) dan pengayaan `GET /customer` (telepon dan email hanya bila diizinkan) | Test T23 sampai T31 lulus (selesai); sinkronisasi penuh terhadap AYO asli menunggu kunci tanda tangan dan persetujuan pemilik |
+| M7 (opsional) | **Migrasi sumber internal → Open API resmi AYO untuk production.** Sandbox Open API sudah teruji untuk booking (2026-11-28); Open API production belum (secret dan key belum diminta ke AYO). Customer belum tersedia di sandbox. Ditambah: penerima notifikasi (Notify Booking), Create Reservation, ekspor Excel, migrasi ke PostgreSQL bila perlu | Ditentukan setelah M5 |
 
 Setiap milestone berakhir dengan laporan ke pemilik dan persetujuan sebelum lanjut.
 
@@ -107,9 +107,10 @@ Asumsi:
 
 Ketergantungan:
 
-- Endpoint internal AYO yang tidak terdokumentasi resmi.
-- `mobile_token` pemilik.
-- (Opsional, M6) Endpoint daftar pelanggan di `gateway.ayo.co.id`, beserta token dan `signature`-nya.
+- Endpoint internal AYO (kalender dan daftar pelanggan) yang tidak terdokumentasi resmi; rencananya digantikan Open API resmi untuk production (M7).
+- `mobile_token` pemilik. Token ini dipakai bersama oleh kalender dan daftar pelanggan.
+- (Opsional, M6) Endpoint daftar pelanggan di `gateway.ayo.co.id`. `signature` memakai pola Open API resmi; endpoint ini **tidak punya sandbox**.
+- Open API resmi: **sandbox sudah teruji untuk booking (2026-11-28)**; production belum (secret dan key belum diminta ke AYO). Customer belum tersedia di sandbox.
 - Domain `api.fitcitypadel.com` untuk HTTPS. A record harus mengarah ke IP VPS sebelum Caddy dijalankan.
 
 Risiko:
@@ -121,7 +122,7 @@ Risiko:
 | Pemesanan di AYO terjadi di antara pengecekan dan konfirmasi | Bentrok jadwal | Pengecekan ulang saat konfirmasi; jangka panjang: kirim pesanan ke AYO lewat API resmi (M7) |
 | Status booking batal belum diketahui | Slot batal terhitung terisi | Konfigurasi `AYO_FREE_STATUSES`, catat status yang terlihat, validasi dengan data nyata |
 | VPS kecil kehabisan memori | Layanan mati | Satu proses, tanpa dependency berat, systemd `Restart=always`, pantau RAM |
-| Endpoint `customer-lists` memerlukan `signature` yang algoritmanya belum diketahui | Fitur pelanggan tidak dapat diaktifkan | Tanyakan ke AYO (OD-10); jangan menebak atau membongkar aplikasi; fallback: `/customer` diturunkan dari booking |
+| `signature` `customer-lists` belum divalidasi terhadap production (polanya sama dengan Open API, tetapi belum diuji) | Fitur pelanggan sementara gagal (401/403) | Klien gagal tertutup dan tidak menulis data; uji satu request terkontrol dengan izin pemilik; fallback: `/customer` diturunkan dari booking |
 | Menyimpan telepon dan email pelanggan | Tanggung jawab atas data pribadi (di Indonesia diatur UU PDP; ini bukan nasihat hukum) | Simpan seperlunya, jangan di log atau fixture, ekspos hanya dengan flag, batasi dengan kunci API, izin file dan backup ketat |
 
 ## 9. Pertanyaan terbuka (perlu keputusan pemilik)
@@ -133,17 +134,24 @@ Risiko:
 | OD-3 | Domain untuk HTTPS | **Ditetapkan: `api.fitcitypadel.com`.** Tinggal memastikan DNS (A record) mengarah ke IP VPS | M5 |
 | OD-4 | Nilai status booking batal di AYO yang sebenarnya | `CANCELLED,CANCELED,EXPIRED` (ditebak) | Akurasi M4 |
 | OD-5 | Masa berlaku `mobile_token` dan apakah ada cara memperbarui otomatis atau token khusus server | Tidak diketahui; tanyakan ke AYO | Keandalan jangka panjang |
-| OD-6 | Apakah pesanan dari aplikasi pemilik nanti dikirim ke AYO lewat API resmi (butuh email ke support@ayo.co.id untuk token resmi) | Belum | M7 |
+| OD-6 | Apakah pesanan dari aplikasi pemilik nanti dikirim ke AYO lewat API resmi (butuh secret dan key dari AYO) | Belum. Sandbox Open API sudah teruji untuk booking; production belum | M7 |
 | OD-7 | Contoh respons nyata dengan variasi status (batal, tertunda, dsb.) | Hanya `MANUAL` dan `FINISHED` yang terlihat | Akurasi M4 |
 | OD-8 | Data kontak pelanggan (telepon, email) yang boleh dilihat aplikasi pemilik lewat `/customer` | Tidak diekspos (`AYO_EXPOSE_CUSTOMER_CONTACT=false`) sampai pemilik memutuskan | M6 |
-| OD-9 | Izin AYO memakai endpoint `customer-lists` (memuat data pribadi pelanggan) dari server venue sendiri | Belum dikonfirmasi; fitur dimatikan | M6 (penghalang) |
-| OD-10 | Cara menghitung `signature` pada request `customer-lists`, hubungan `token`-nya dengan `mobile_token`, dan masa berlakunya | Tidak diketahui; tidak boleh ditebak | M6 (penghalang) |
-| OD-11 | Arti `venue_id=0` (semua venue atau bawaan aplikasi) dan batas maksimum `limit` | Kirim seperti aplikasi; `limit` 50 | M6 |
+| OD-9 | Izin AYO memakai endpoint `customer-lists` (memuat data pribadi pelanggan) dari server venue sendiri | **Dikonfirmasi pemilik (2026-11-28): izin ada.** Fitur tetap mati sampai validasi terkontrol | Selesai |
+| OD-10 | Cara menghitung `signature` pada request `customer-lists`, hubungan `token`-nya dengan `mobile_token`, dan masa berlakunya | **Dijawab pemilik (2026-11-28): pola sama Open API resmi (HMAC-SHA512, dihitung ulang per halaman), token = `mobile_token` kalender, `limit` selalu 10.** Validasi production belum | M6 (validasi) |
+| OD-11 | Batas maksimum `limit`, dan arti `venue_id` | `venue_id` = **ID venue nyata (`3749`)**; `limit` **selalu 10** (observasi 2026-11-28) | M6 |
 
 Catatan observasi (2026-11-23, sinkronisasi nyata pertama):
 
 - Jam operasional venue dari respons AYO: **08:00–23:00**, sesi 60 menit (catatan lama 07:00–22:00 tidak dipakai lagi).
 - Status booking yang terlihat pada `/schedule`: `MANUAL`. Status batal belum terlihat; OD-4 dan OD-7 tetap terbuka.
+
+Catatan observasi (2026-11-28, klarifikasi pemilik soal sumber data):
+
+- **Open API resmi**: sandbox (`sandbox.ayodev.xyz`) sudah diuji untuk booking dan berjalan; production (`api.ayo.co.id`) **belum** — secret dan key belum diminta ke AYO. **Customer belum tersedia di sandbox.**
+- **Internal app AYO**: kalender (`reservations-calendar`, `mobile_token`) dan daftar pelanggan (`customer-lists`). Keduanya production, tanpa sandbox.
+- Rencana: sumber internal **digantikan Open API resmi untuk production** setelah secret dan key dari AYO tersedia (M7). Pemilih sumber (`AYO_CALENDAR_SOURCE` / `AYO_CUSTOMER_SOURCE`) sudah disiapkan.
+- Daftar pelanggan `customer-lists`: `signature` memakai pola Open API resmi, **token sama dengan `mobile_token` kalender**, `limit` selalu `10`, `venue_id` = ID venue nyata (`3749`).
 
 ## 10. Kriteria keberhasilan
 

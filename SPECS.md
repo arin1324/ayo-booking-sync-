@@ -265,6 +265,15 @@ tersebut adalah `4f21e6...`. Kasus token-only cocok persis. Namun
 (2026-11-25, data dummy, `booking_id MN/1330/261125/0000001`), sehingga
 algoritma tervalidasi dan contoh dokumen dianggap tidak konsisten.
 
+**Status sumber (2026-11-28).** Open API resmi sandbox sudah teruji untuk
+booking; production **belum** (secret dan key belum diminta ke AYO), dan
+customer **belum tersedia** di sandbox. Karena itu operasi layanan saat ini
+masih memakai sumber internal (§3.1 kalender, §3.6 pelanggan). Peralihan ke
+Open API resmi untuk production adalah **M7**; pemilih `AYO_CALENDAR_SOURCE` /
+`AYO_CUSTOMER_SOURCE` menjadi saklar migrasinya. Endpoint pelanggan internal
+(`customer-lists`) memakai signature dengan **pola yang sama** dengan modul ini
+(dihitung ulang tiap halaman) dan token `mobile_token` kalender.
+
 ## 4. Model data (SQLite)
 
 Pragma saat membuka koneksi: `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=30000`, `foreign_keys=ON`.
