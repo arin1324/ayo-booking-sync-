@@ -226,10 +226,13 @@ def apply_webhook_rows(
     *,
     ts: str,
     emit_events: bool | None = None,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> dict[str, int]:
     """Terapkan baris webhook yang sudah tervalidasi dalam satu transaksi."""
     if emit_events is None:
-        emit_events = db.get_state(conn, "baseline_done") == "1"
+        emit_events = (
+            db.get_state(conn, "baseline_done", tenant_id=tenant_id) == "1"
+        )
 
     counts = {
         "received": len(rows),
@@ -241,22 +244,25 @@ def apply_webhook_rows(
     with conn:
         for row in rows:
             existing = conn.execute(
-                "SELECT * FROM bookings WHERE source = ? AND booking_id = ?",
-                (row["source"], row["booking_id"]),
+                "SELECT * FROM bookings "
+                "WHERE tenant_id = ? AND source = ? AND booking_id = ?",
+                (tenant_id, row["source"], row["booking_id"]),
             ).fetchone()
             if existing is not None:
                 _merge_existing(row, existing)
             outcome = apply_booking_update(
-                conn, row, ts, emit_events=emit_events
+                conn, row, ts, emit_events=emit_events, tenant_id=tenant_id
             )
             if outcome is None:
                 counts["unchanged"] += 1
             else:
                 counts[outcome] += 1
 
-        db.set_state(conn, "last_webhook_at", ts)
-        db.set_state(conn, "last_webhook_count", str(len(rows)))
-        db.set_state(conn, "last_webhook_error", "")
+        db.set_state(conn, "last_webhook_at", ts, tenant_id=tenant_id)
+        db.set_state(
+            conn, "last_webhook_count", str(len(rows)), tenant_id=tenant_id
+        )
+        db.set_state(conn, "last_webhook_error", "", tenant_id=tenant_id)
 
     return counts
 
@@ -267,19 +273,22 @@ def apply_webhook_batch(
     *,
     ts: str,
     emit_events: bool | None = None,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> dict[str, int]:
     """Validasi seluruh batch lalu terapkan (all-or-nothing)."""
     rows = normalize_webhook_items(items)
-    return apply_webhook_rows(conn, rows, ts=ts, emit_events=emit_events)
+    return apply_webhook_rows(
+        conn, rows, ts=ts, emit_events=emit_events, tenant_id=tenant_id
+    )
 
 
 def _apply_rows_in_new_connection(
-    db_path: str, rows: list[dict[str, Any]], ts: str
+    db_path: str, rows: list[dict[str, Any]], ts: str, tenant_id: int
 ) -> dict[str, int]:
     """Buka koneksi SQLite di thread pekerja, terapkan, lalu tutup."""
     conn = db.connect(db_path)
     try:
-        return apply_webhook_rows(conn, rows, ts=ts)
+        return apply_webhook_rows(conn, rows, ts=ts, tenant_id=tenant_id)
     finally:
         conn.close()
 
@@ -401,11 +410,14 @@ def register_webhook_routes(app: FastAPI) -> None:
             return _error(422, exc.code, exc.message)
 
         try:
+            write_lock = getattr(request.app.state, "write_lock", None)
             counts = await db.run_blocking(
                 _apply_rows_in_new_connection,
                 cfg.db_path,
                 rows,
                 clock.utc_iso(),
+                cfg.tenant_id,
+                lock=write_lock,
             )
         except sqlite3.Error:
             logger.error("webhook storage_failed")

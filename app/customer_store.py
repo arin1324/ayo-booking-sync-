@@ -58,21 +58,26 @@ def normalize_customer(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _upsert_customer(
-    conn: sqlite3.Connection, norm: dict[str, Any], now: str
+    conn: sqlite3.Connection,
+    norm: dict[str, Any],
+    now: str,
+    tenant_id: int,
 ) -> str:
     """Upsert satu baris; kembalikan jenis perubahan untuk penghitungan."""
     cid = norm["customer_id"]
     row = conn.execute(
-        "SELECT * FROM customers WHERE customer_id = ?", (cid,)
+        "SELECT * FROM customers WHERE tenant_id = ? AND customer_id = ?",
+        (tenant_id, cid),
     ).fetchone()
     if row is None:
         conn.execute(
-            "INSERT INTO customers (customer_id, name, first_name, username, email, "
-            "phone, latest_booking_date, total_booking_success, "
+            "INSERT INTO customers (tenant_id, customer_id, name, first_name, "
+            "username, email, phone, latest_booking_date, total_booking_success, "
             "total_booking_cancelled, is_deleted_account, deleted_date, raw, "
             "first_seen_at, updated_at, missed_syncs, removed_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,NULL)",
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,NULL)",
             (
+                tenant_id,
                 cid,
                 norm["name"],
                 norm["first_name"],
@@ -102,7 +107,7 @@ def _upsert_customer(
         "UPDATE customers SET name=?, first_name=?, username=?, email=?, phone=?, "
         "latest_booking_date=?, total_booking_success=?, total_booking_cancelled=?, "
         "is_deleted_account=?, deleted_date=?, raw=?, updated_at=?, missed_syncs=0, "
-        "removed_at=NULL WHERE customer_id=?",
+        "removed_at=NULL WHERE tenant_id=? AND customer_id=?",
         (
             norm["name"],
             norm["first_name"],
@@ -116,6 +121,7 @@ def _upsert_customer(
             norm["deleted_date"],
             norm["raw"],
             updated_at,
+            tenant_id,
             cid,
         ),
     )
@@ -131,6 +137,7 @@ def apply_customers(
     now: str,
     mark_missing: bool,
     total: int | None = None,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> dict[str, int]:
     """Terapkan satu hasil sinkronisasi pelanggan dalam satu transaksi.
 
@@ -152,11 +159,13 @@ def apply_customers(
         seen: set[int] = set()
         for norm in norms:
             seen.add(norm["customer_id"])
-            stats[_upsert_customer(conn, norm, now)] += 1
+            stats[_upsert_customer(conn, norm, now, tenant_id)] += 1
 
         if mark_missing:
             for row in conn.execute(
-                "SELECT customer_id, missed_syncs, removed_at FROM customers"
+                "SELECT customer_id, missed_syncs, removed_at FROM customers "
+                "WHERE tenant_id = ?",
+                (tenant_id,),
             ).fetchall():
                 if row["customer_id"] in seen:
                     continue
@@ -169,17 +178,23 @@ def apply_customers(
                     stats["missed"] += 1
                 conn.execute(
                     "UPDATE customers SET missed_syncs=?, removed_at=? "
-                    "WHERE customer_id=?",
-                    (missed, removed_at, row["customer_id"]),
+                    "WHERE tenant_id=? AND customer_id=?",
+                    (missed, removed_at, tenant_id, row["customer_id"]),
                 )
 
-        db.set_state(conn, "customers_auth_ok", "1")
-        db.set_state(conn, "customers_last_error", "")
+        db.set_state(conn, "customers_auth_ok", "1", tenant_id=tenant_id)
+        db.set_state(conn, "customers_last_error", "", tenant_id=tenant_id)
         if mark_missing:
-            db.set_state(conn, "customers_last_full_at", now)
+            db.set_state(
+                conn, "customers_last_full_at", now, tenant_id=tenant_id
+            )
             if total is not None:
-                db.set_state(conn, "customers_total", str(total))
+                db.set_state(
+                    conn, "customers_total", str(total), tenant_id=tenant_id
+                )
         else:
-            db.set_state(conn, "customers_last_light_at", now)
+            db.set_state(
+                conn, "customers_last_light_at", now, tenant_id=tenant_id
+            )
 
     return stats

@@ -93,14 +93,19 @@ def normalize_booking(
 
 
 def _upsert_field(
-    conn: sqlite3.Connection, field: dict[str, Any], field_id: int, ts: str
+    conn: sqlite3.Connection,
+    field: dict[str, Any],
+    field_id: int,
+    ts: str,
+    tenant_id: int,
 ) -> None:
     conn.execute(
         """
         INSERT INTO fields
-            (field_id, name, sport, session_duration, open_time, close_time, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(field_id) DO UPDATE SET
+            (tenant_id, field_id, name, sport, session_duration, open_time,
+             close_time, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(tenant_id, field_id) DO UPDATE SET
             name = excluded.name,
             sport = excluded.sport,
             session_duration = excluded.session_duration,
@@ -109,6 +114,7 @@ def _upsert_field(
             updated_at = excluded.updated_at
         """,
         (
+            tenant_id,
             field_id,
             str(field.get("field_name") or ""),
             field.get("sport_name"),
@@ -121,16 +127,21 @@ def _upsert_field(
 
 
 def _emit(
-    conn: sqlite3.Connection, ts: str, event: str, row: dict[str, Any]
+    conn: sqlite3.Connection,
+    ts: str,
+    event: str,
+    row: dict[str, Any],
+    tenant_id: int,
 ) -> None:
     conn.execute(
         """
         INSERT INTO booking_events
-            (ts, event, source, booking_id, booking_date, field_id,
+            (tenant_id, ts, event, source, booking_id, booking_date, field_id,
              start_time, end_time, customer, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
+            tenant_id,
             ts,
             event,
             row["source"],
@@ -146,17 +157,19 @@ def _emit(
 
 
 def _insert_booking(
-    conn: sqlite3.Connection, row: dict[str, Any], ts: str
+    conn: sqlite3.Connection, row: dict[str, Any], ts: str, tenant_id: int
 ) -> None:
     conn.execute(
         """
         INSERT INTO bookings
-            (source, booking_id, booking_date, field_id, start_time, end_time,
-             customer, customer_id, status, price, payment_method, payment_rule,
-             addons, created_at, raw, first_seen_at, updated_at, removed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+            (tenant_id, source, booking_id, booking_date, field_id, start_time,
+             end_time, customer, customer_id, status, price, payment_method,
+             payment_rule, addons, created_at, raw, first_seen_at, updated_at,
+             removed_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
         """,
         (
+            tenant_id,
             row["source"],
             row["booking_id"],
             row["booking_date"],
@@ -184,6 +197,7 @@ def _update_booking(
     ts: str,
     *,
     clear_removed: bool,
+    tenant_id: int,
 ) -> None:
     assignments = ", ".join(f"{col} = ?" for col in TRACKED_COLUMNS)
     params = [row[col] for col in TRACKED_COLUMNS]
@@ -191,8 +205,8 @@ def _update_booking(
         assignments += ", removed_at = NULL"
     conn.execute(
         f"UPDATE bookings SET {assignments}, raw = ?, updated_at = ? "
-        "WHERE source = ? AND booking_id = ?",
-        (*params, row["raw"], ts, row["source"], row["booking_id"]),
+        "WHERE tenant_id = ? AND source = ? AND booking_id = ?",
+        (*params, row["raw"], ts, tenant_id, row["source"], row["booking_id"]),
     )
 
 
@@ -201,28 +215,33 @@ def _apply_booking(
     row: dict[str, Any],
     ts: str,
     emit_events: bool,
+    tenant_id: int,
 ) -> str | None:
     existing = conn.execute(
-        "SELECT * FROM bookings WHERE source = ? AND booking_id = ?",
-        (row["source"], row["booking_id"]),
+        "SELECT * FROM bookings WHERE tenant_id = ? AND source = ? AND booking_id = ?",
+        (tenant_id, row["source"], row["booking_id"]),
     ).fetchone()
 
     if existing is None:
-        _insert_booking(conn, row, ts)
+        _insert_booking(conn, row, ts, tenant_id)
         if emit_events:
-            _emit(conn, ts, "created", row)
+            _emit(conn, ts, "created", row, tenant_id)
         return "created"
 
     if existing["removed_at"] is not None:
-        _update_booking(conn, row, ts, clear_removed=True)
+        _update_booking(
+            conn, row, ts, clear_removed=True, tenant_id=tenant_id
+        )
         if emit_events:
-            _emit(conn, ts, "restored", row)
+            _emit(conn, ts, "restored", row, tenant_id)
         return "restored"
 
     if any(existing[col] != row[col] for col in TRACKED_COLUMNS):
-        _update_booking(conn, row, ts, clear_removed=False)
+        _update_booking(
+            conn, row, ts, clear_removed=False, tenant_id=tenant_id
+        )
         if emit_events:
-            _emit(conn, ts, "updated", row)
+            _emit(conn, ts, "updated", row, tenant_id)
         return "updated"
 
     return None
@@ -234,13 +253,14 @@ def apply_booking_update(
     ts: str,
     *,
     emit_events: bool,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> str | None:
     """Terapkan satu baris booking dari webhook (publik, dipakai ``webhook``).
 
     Semantik sama dengan penerapan snapshot kalender: insert/update/restore,
     idempoten, dan tidak menghapus data.
     """
-    return _apply_booking(conn, row, ts, emit_events)
+    return _apply_booking(conn, row, ts, emit_events, tenant_id)
 
 
 def _mark_missing(
@@ -250,12 +270,14 @@ def _mark_missing(
     present: set[tuple[str, int]],
     ts: str,
     emit_events: bool,
+    tenant_id: int,
 ) -> int:
     rows = conn.execute(
         "SELECT source, booking_id, booking_date, field_id, start_time, end_time, "
         "customer, status FROM bookings "
-        "WHERE booking_date = ? AND field_id = ? AND removed_at IS NULL",
-        (date, field_id),
+        "WHERE tenant_id = ? AND booking_date = ? AND field_id = ? "
+        "AND removed_at IS NULL",
+        (tenant_id, date, field_id),
     ).fetchall()
     marked = 0
     for existing in rows:
@@ -263,27 +285,34 @@ def _mark_missing(
         if key in present:
             continue
         conn.execute(
-            "UPDATE bookings SET removed_at = ? WHERE source = ? AND booking_id = ?",
-            (ts, existing["source"], existing["booking_id"]),
+            "UPDATE bookings SET removed_at = ? "
+            "WHERE tenant_id = ? AND source = ? AND booking_id = ?",
+            (ts, tenant_id, existing["source"], existing["booking_id"]),
         )
         if emit_events:
-            _emit(conn, ts, "removed", dict(existing))
+            _emit(conn, ts, "removed", dict(existing), tenant_id)
         marked += 1
     return marked
 
 
-def _record_statuses(conn: sqlite3.Connection, statuses: Iterable[str]) -> None:
+def _record_statuses(
+    conn: sqlite3.Connection, statuses: Iterable[str], tenant_id: int
+) -> None:
     fresh = {s for s in statuses if s}
     if not fresh:
         return
-    current_raw = db.get_state(conn, "seen_statuses", "[]") or "[]"
+    current_raw = db.get_state(
+        conn, "seen_statuses", "[]", tenant_id=tenant_id
+    ) or "[]"
     try:
         current = set(json.loads(current_raw))
     except (TypeError, ValueError):
         current = set()
     merged = sorted(current | fresh)
     if merged != sorted(current):
-        db.set_state(conn, "seen_statuses", json.dumps(merged))
+        db.set_state(
+            conn, "seen_statuses", json.dumps(merged), tenant_id=tenant_id
+        )
 
 
 def apply_snapshot(
@@ -293,6 +322,7 @@ def apply_snapshot(
     *,
     emit_events: bool,
     ts: str,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> dict[str, int]:
     """Terapkan satu snapshot tanggal (SPECS §5.6). Satu transaksi.
 
@@ -316,7 +346,7 @@ def apply_snapshot(
             if field_id is None:
                 continue
             field_id = int(field_id)
-            _upsert_field(conn, field, field_id, ts)
+            _upsert_field(conn, field, field_id, ts, tenant_id)
             fields_seen.append(field_id)
             counts["fields"] += 1
             for booking in field.get("data") or []:
@@ -324,7 +354,9 @@ def apply_snapshot(
                 present.add((row["source"], row["booking_id"]))
                 if row["status"]:
                     statuses.add(row["status"])
-                outcome = _apply_booking(conn, row, ts, emit_events)
+                outcome = _apply_booking(
+                    conn, row, ts, emit_events, tenant_id
+                )
                 if outcome is None:
                     counts["unchanged"] += 1
                 else:
@@ -332,25 +364,26 @@ def apply_snapshot(
 
         for field_id in fields_seen:
             counts["removed"] += _mark_missing(
-                conn, date, field_id, present, ts, emit_events
+                conn, date, field_id, present, ts, emit_events, tenant_id
             )
 
-        _record_statuses(conn, statuses)
+        _record_statuses(conn, statuses, tenant_id)
         conn.execute(
             """
             INSERT INTO date_sync
-                (booking_date, last_ok_at, last_attempt_at, fail_count, last_error)
-            VALUES (?, ?, ?, 0, '')
-            ON CONFLICT(booking_date) DO UPDATE SET
+                (tenant_id, booking_date, last_ok_at, last_attempt_at,
+                 fail_count, last_error)
+            VALUES (?, ?, ?, ?, 0, '')
+            ON CONFLICT(tenant_id, booking_date) DO UPDATE SET
                 last_ok_at = excluded.last_ok_at,
                 last_attempt_at = excluded.last_attempt_at,
                 fail_count = 0,
                 last_error = ''
             """,
-            (date, ts, ts),
+            (tenant_id, date, ts, ts),
         )
-        db.set_state(conn, "last_success_at", ts)
-        db.set_state(conn, "auth_ok", "1")
+        db.set_state(conn, "last_success_at", ts, tenant_id=tenant_id)
+        db.set_state(conn, "auth_ok", "1", tenant_id=tenant_id)
 
     return counts
 
@@ -363,6 +396,7 @@ async def fetch_and_apply(
     emit_events: bool,
     ts: str,
     db_lock: threading.Lock | None = None,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> dict[str, int]:
     """Ambil satu tanggal dari AYO lalu terapkan. Dipakai scheduler dan API.
 
@@ -377,6 +411,7 @@ async def fetch_and_apply(
         data,
         emit_events=emit_events,
         ts=ts,
+        tenant_id=tenant_id,
         lock=db_lock,
     )
 
@@ -432,6 +467,7 @@ class FetchCoordinator:
                     emit_events=emit_events,
                     ts=clock.utc_iso(),
                     db_lock=self.db_lock,
+                    tenant_id=self.cfg.tenant_id,
                 )
 
     def start(self, date: str, *, emit_events: bool) -> asyncio.Task[Any]:
@@ -449,28 +485,51 @@ class FetchCoordinator:
         return task
 
     def auth_allows(self, now: datetime) -> bool:
-        return _auth_allows_poll(self.conn, self.token_file, now)
+        return _auth_allows_poll(
+            self.conn, self.token_file, now, self.cfg.tenant_id
+        )
 
     def mark_fetch_failure(self, date: str, now: datetime, code: str) -> None:
-        _mark_fetch_failure(self.conn, date, now, code)
+        _mark_fetch_failure(
+            self.conn, date, now, code, self.cfg.tenant_id
+        )
 
     def mark_auth_failed(self, now: datetime, code: str) -> None:
-        _mark_auth_failed(self.conn, self.token_file, now, code)
+        _mark_auth_failed(
+            self.conn, self.token_file, now, code, self.cfg.tenant_id
+        )
 
     # --- versi async (memindahkan SQLite ke thread) ----------------------
     async def auth_allows_async(self, now: datetime) -> bool:
         return await db.run_blocking(
-            _auth_allows_poll, self.conn, self.token_file, now, lock=self.db_lock
+            _auth_allows_poll,
+            self.conn,
+            self.token_file,
+            now,
+            self.cfg.tenant_id,
+            lock=self.db_lock,
         )
 
     async def mark_fetch_failure_async(self, date: str, now: datetime, code: str) -> None:
         await db.run_blocking(
-            _mark_fetch_failure, self.conn, date, now, code, lock=self.db_lock
+            _mark_fetch_failure,
+            self.conn,
+            date,
+            now,
+            code,
+            self.cfg.tenant_id,
+            lock=self.db_lock,
         )
 
     async def mark_auth_failed_async(self, now: datetime, code: str) -> None:
         await db.run_blocking(
-            _mark_auth_failed, self.conn, self.token_file, now, code, lock=self.db_lock
+            _mark_auth_failed,
+            self.conn,
+            self.token_file,
+            now,
+            code,
+            self.cfg.tenant_id,
+            lock=self.db_lock,
         )
 
 
@@ -549,6 +608,7 @@ def due_dates(
     today: date,
     now: datetime,
     cfg: Config,
+    tenant_id: int,
     rng: random.Random | None = None,
 ) -> list[str]:
     """Tanggal jatuh tempo, urut dari offset terkecil (SPECS §5.3)."""
@@ -556,8 +616,8 @@ def due_dates(
     for date_str in window_dates(today, cfg.window_days):
         row = conn.execute(
             "SELECT last_ok_at, last_attempt_at, fail_count FROM date_sync "
-            "WHERE booking_date = ?",
-            (date_str,),
+            "WHERE tenant_id = ? AND booking_date = ?",
+            (tenant_id, date_str),
         ).fetchone()
         interval = interval_for_offset(offset_of(date_str, today), cfg)
         if _is_due(row, interval, now, rng):
@@ -566,16 +626,23 @@ def due_dates(
 
 
 def _auth_allows_poll(
-    conn: sqlite3.Connection, token_file: TokenFile | None, now: datetime
+    conn: sqlite3.Connection,
+    token_file: TokenFile | None,
+    now: datetime,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> bool:
-    if db.get_state(conn, "auth_ok", "1") != "0":
+    if db.get_state(conn, "auth_ok", "1", tenant_id=tenant_id) != "0":
         return True
     if token_file is not None:
-        stored = db.get_state(conn, "auth_failed_token_mtime")
+        stored = db.get_state(
+            conn, "auth_failed_token_mtime", tenant_id=tenant_id
+        )
         current = token_file.mtime_ns()
         if current is not None and str(current) != (stored or ""):
             return True
-    last_attempt = _parse_ts(db.get_state(conn, "auth_last_attempt_at"))
+    last_attempt = _parse_ts(
+        db.get_state(conn, "auth_last_attempt_at", tenant_id=tenant_id)
+    )
     if last_attempt is None:
         return True
     return (now - last_attempt).total_seconds() >= 600
@@ -586,63 +653,91 @@ def _mark_auth_failed(
     token_file: TokenFile | None,
     now: datetime,
     code: str,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> None:
     with conn:
-        db.set_state(conn, "auth_ok", "0")
-        db.set_state(conn, "last_error", code)
-        db.set_state(conn, "auth_last_attempt_at", clock.utc_iso(now))
+        db.set_state(conn, "auth_ok", "0", tenant_id=tenant_id)
+        db.set_state(conn, "last_error", code, tenant_id=tenant_id)
+        db.set_state(
+            conn, "auth_last_attempt_at", clock.utc_iso(now), tenant_id=tenant_id
+        )
         if token_file is not None:
             mtime = token_file.mtime_ns()
             if mtime is not None:
-                db.set_state(conn, "auth_failed_token_mtime", str(mtime))
+                db.set_state(
+                    conn,
+                    "auth_failed_token_mtime",
+                    str(mtime),
+                    tenant_id=tenant_id,
+                )
 
 
 def _mark_fetch_failure(
-    conn: sqlite3.Connection, date_str: str, now: datetime, code: str
+    conn: sqlite3.Connection,
+    date_str: str,
+    now: datetime,
+    code: str,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> None:
     with conn:
         conn.execute(
-            "INSERT INTO date_sync (booking_date, last_attempt_at, fail_count, last_error) "
-            "VALUES (?, ?, 1, ?) "
-            "ON CONFLICT(booking_date) DO UPDATE SET "
+            "INSERT INTO date_sync "
+            "(tenant_id, booking_date, last_attempt_at, fail_count, last_error) "
+            "VALUES (?, ?, ?, 1, ?) "
+            "ON CONFLICT(tenant_id, booking_date) DO UPDATE SET "
             "  last_attempt_at = excluded.last_attempt_at, "
             "  fail_count = date_sync.fail_count + 1, "
             "  last_error = excluded.last_error",
-            (date_str, clock.utc_iso(now), code),
+            (tenant_id, date_str, clock.utc_iso(now), code),
         )
-        db.set_state(conn, "last_error", code)
+        db.set_state(conn, "last_error", code, tenant_id=tenant_id)
 
 
 def check_baseline(
-    conn: sqlite3.Connection, cfg: Config, today: date, now: datetime
+    conn: sqlite3.Connection,
+    cfg: Config,
+    today: date,
+    now: datetime,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> bool:
     """Set ``baseline_done`` bila seluruh jendela pernah berhasil (FR-6)."""
-    if db.get_state(conn, "baseline_done") == "1":
+    if db.get_state(conn, "baseline_done", tenant_id=tenant_id) == "1":
         return True
     dates = window_dates(today, cfg.window_days)
     placeholders = ",".join("?" * len(dates))
     row = conn.execute(
         f"SELECT COUNT(*) AS n FROM date_sync "
-        f"WHERE last_ok_at IS NOT NULL AND booking_date IN ({placeholders})",
-        dates,
+        f"WHERE tenant_id = ? AND last_ok_at IS NOT NULL "
+        f"AND booking_date IN ({placeholders})",
+        (tenant_id, *dates),
     ).fetchone()
     if row["n"] == len(dates):
         with conn:
-            db.set_state(conn, "baseline_done", "1")
+            db.set_state(conn, "baseline_done", "1", tenant_id=tenant_id)
         return True
     return False
 
 
 def _maybe_cleanup_events(
-    conn: sqlite3.Connection, now: datetime, retention_days: int
+    conn: sqlite3.Connection,
+    now: datetime,
+    retention_days: int,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> None:
-    last = _parse_ts(db.get_state(conn, "last_event_cleanup_at"))
+    last = _parse_ts(
+        db.get_state(conn, "last_event_cleanup_at", tenant_id=tenant_id)
+    )
     if last is not None and (now - last).total_seconds() < 86400:
         return
     cutoff = clock.utc_iso(now - timedelta(days=retention_days))
     with conn:
-        conn.execute("DELETE FROM booking_events WHERE ts < ?", (cutoff,))
-        db.set_state(conn, "last_event_cleanup_at", clock.utc_iso(now))
+        conn.execute(
+            "DELETE FROM booking_events WHERE tenant_id = ? AND ts < ?",
+            (tenant_id, cutoff),
+        )
+        db.set_state(
+            conn, "last_event_cleanup_at", clock.utc_iso(now), tenant_id=tenant_id
+        )
 
 
 async def run_tick(
@@ -663,6 +758,7 @@ async def run_tick(
     """
     now = clock.now()
     today = clock.venue_now().date()
+    tenant_id = cfg.tenant_id
     db_lock = coordinator.db_lock if coordinator is not None else None
 
     if state is not None and state.pause_until is not None and now < state.pause_until:
@@ -670,15 +766,25 @@ async def run_tick(
     if coordinator is not None:
         allowed = await coordinator.auth_allows_async(now)
     else:
-        allowed = await db.run_blocking(_auth_allows_poll, conn, token_file, now)
+        allowed = await db.run_blocking(
+            _auth_allows_poll, conn, token_file, now, tenant_id
+        )
     if not allowed:
         return []
 
     emit_events = (
-        await db.run_blocking(db.get_state, conn, "baseline_done", lock=db_lock)
+        await db.run_blocking(
+            db.get_state,
+            conn,
+            "baseline_done",
+            tenant_id=tenant_id,
+            lock=db_lock,
+        )
     ) == "1"
     results: list[dict[str, Any]] = []
-    dates = await db.run_blocking(due_dates, conn, today, now, cfg, rng, lock=db_lock)
+    dates = await db.run_blocking(
+        due_dates, conn, today, now, cfg, tenant_id, rng, lock=db_lock
+    )
 
     for index, date_str in enumerate(dates):
         if index > 0 and delay:
@@ -694,13 +800,16 @@ async def run_tick(
                     emit_events=emit_events,
                     ts=clock.utc_iso(),
                     db_lock=db_lock,
+                    tenant_id=tenant_id,
                 )
         except AuthError as exc:
             code = type(exc).__name__
             if coordinator is not None:
                 await coordinator.mark_auth_failed_async(now, code)
             else:
-                await db.run_blocking(_mark_auth_failed, conn, token_file, now, code)
+                await db.run_blocking(
+                    _mark_auth_failed, conn, token_file, now, code, tenant_id
+                )
             logger.error("auth state=auth_failed reason=%s", code)
             results.append({"date": date_str, "error": code})
             break
@@ -709,7 +818,9 @@ async def run_tick(
             if coordinator is not None:
                 await coordinator.mark_fetch_failure_async(date_str, now, code)
             else:
-                await db.run_blocking(_mark_fetch_failure, conn, date_str, now, code)
+                await db.run_blocking(
+                    _mark_fetch_failure, conn, date_str, now, code, tenant_id
+                )
             if state is not None:
                 state.consecutive_failures += 1
                 if state.consecutive_failures >= 3:
@@ -722,7 +833,9 @@ async def run_tick(
         if state is not None:
             state.consecutive_failures = 0
             state.pause_until = None
-        await db.run_blocking(db.set_state, conn, "last_error", "", lock=db_lock)
+        await db.run_blocking(
+            db.set_state, conn, "last_error", "", tenant_id=tenant_id, lock=db_lock
+        )
         logger.info(
             "sync date=%s created=%d updated=%d removed=%d restored=%d",
             date_str,
@@ -733,9 +846,16 @@ async def run_tick(
         )
         results.append({"date": date_str, **counts})
 
-    await db.run_blocking(check_baseline, conn, cfg, today, now, lock=db_lock)
     await db.run_blocking(
-        _maybe_cleanup_events, conn, now, cfg.event_retention_days, lock=db_lock
+        check_baseline, conn, cfg, today, now, tenant_id, lock=db_lock
+    )
+    await db.run_blocking(
+        _maybe_cleanup_events,
+        conn,
+        now,
+        cfg.event_retention_days,
+        tenant_id,
+        lock=db_lock,
     )
     return results
 
@@ -789,6 +909,18 @@ async def run_once(cfg: Config) -> int:
     conn = db.connect(cfg.db_path)
     try:
         db.init_schema(conn)
+        db.ensure_tenant(
+            conn,
+            tenant_id=cfg.tenant_id,
+            slug=f"venue-{cfg.venue_id}",
+            name=f"Venue {cfg.venue_id}",
+            venue_id=cfg.venue_id,
+            venue_code=cfg.venue_code,
+            timezone=cfg.tz,
+            field_ids=",".join(str(fid) for fid in cfg.field_ids),
+            window_days=cfg.window_days,
+            ts=clock.utc_iso(),
+        )
         token_file = TokenFile(cfg.token_file)
         client = AyoClient(
             base_url=cfg.base_url,
@@ -799,7 +931,9 @@ async def run_once(cfg: Config) -> int:
         )
         try:
             today = clock.venue_today()
-            emit_events = db.get_state(conn, "baseline_done") == "1"
+            emit_events = (
+                db.get_state(conn, "baseline_done", tenant_id=cfg.tenant_id) == "1"
+            )
             dates = window_dates(today, cfg.window_days)
             ok = failed = written = 0
             for date_str in dates:
@@ -810,6 +944,7 @@ async def run_once(cfg: Config) -> int:
                         date_str,
                         emit_events=emit_events,
                         ts=clock.utc_iso(),
+                        tenant_id=cfg.tenant_id,
                     )
                 except AuthError:
                     print(f"ERROR once date={date_str} error=AuthError")
@@ -825,7 +960,9 @@ async def run_once(cfg: Config) -> int:
                     f"created={counts['created']} updated={counts['updated']} "
                     f"removed={counts['removed']} restored={counts['restored']}"
                 )
-            baseline = check_baseline(conn, cfg, today, clock.now())
+            baseline = check_baseline(
+                conn, cfg, today, clock.now(), cfg.tenant_id
+            )
             print(
                 f"INFO once summary dates={len(dates)} ok={ok} failed={failed} "
                 f"written={written} baseline_done={int(baseline)}"

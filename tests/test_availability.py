@@ -63,11 +63,12 @@ def _mark_fresh(db_path: str, *, age_seconds: int = 0) -> None:
     with conn:
         ts = clock.utc_iso(NOW - timedelta(seconds=age_seconds))
         conn.execute(
-            "INSERT INTO date_sync (booking_date, last_ok_at, last_attempt_at, fail_count, "
-            "last_error) VALUES (?, ?, ?, 0, '') "
-            "ON CONFLICT(booking_date) DO UPDATE SET last_ok_at = excluded.last_ok_at, "
+            "INSERT INTO date_sync (tenant_id, booking_date, last_ok_at, "
+            "last_attempt_at, fail_count, last_error) VALUES (?, ?, ?, ?, 0, '') "
+            "ON CONFLICT(tenant_id, booking_date) DO UPDATE SET "
+            "last_ok_at = excluded.last_ok_at, "
             "last_attempt_at = excluded.last_attempt_at, fail_count = 0",
-            (TODAY, ts, ts),
+            (db.DEFAULT_TENANT_ID, TODAY, ts, ts),
         )
     conn.close()
 

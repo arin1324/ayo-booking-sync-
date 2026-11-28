@@ -126,8 +126,9 @@ class AvailabilityService:
     # --- akses data ------------------------------------------------------
     def _sync_row(self, date: str) -> sqlite3.Row | None:
         return self.conn.execute(
-            "SELECT last_ok_at, last_attempt_at FROM date_sync WHERE booking_date = ?",
-            (date,),
+            "SELECT last_ok_at, last_attempt_at FROM date_sync "
+            "WHERE tenant_id = ? AND booking_date = ?",
+            (self.cfg.tenant_id, date),
         ).fetchone()
 
     def age_seconds(self, date: str, now: datetime) -> float | None:
@@ -142,7 +143,8 @@ class AvailabilityService:
     ) -> list[tuple[int, sqlite3.Row | None]]:
         rows = self.conn.execute(
             "SELECT field_id, name, sport, session_duration, open_time, close_time "
-            "FROM fields ORDER BY field_id"
+            "FROM fields WHERE tenant_id = ? ORDER BY field_id",
+            (self.cfg.tenant_id,),
         ).fetchall()
         by_id = {row["field_id"]: row for row in rows}
         if field_ids:
@@ -159,8 +161,9 @@ class AvailabilityService:
     def _busy(self, date: str, field_id: int) -> list[tuple[int, int]]:
         rows = self.conn.execute(
             "SELECT start_time, end_time, status FROM bookings "
-            "WHERE booking_date = ? AND field_id = ? AND removed_at IS NULL",
-            (date, field_id),
+            "WHERE tenant_id = ? AND booking_date = ? AND field_id = ? "
+            "AND removed_at IS NULL",
+            (self.cfg.tenant_id, date, field_id),
         ).fetchall()
         busy: list[tuple[int, int]] = []
         for row in rows:
@@ -210,7 +213,11 @@ class AvailabilityService:
 
         emit_events = (
             await db.run_blocking(
-                db.get_state, self.conn, "baseline_done", lock=self.db_lock
+                db.get_state,
+                self.conn,
+                "baseline_done",
+                tenant_id=self.cfg.tenant_id,
+                lock=self.db_lock,
             )
         ) == "1"
         task = self.coordinator.start(date, emit_events=emit_events)

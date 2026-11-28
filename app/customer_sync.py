@@ -43,17 +43,24 @@ def _backoff_seconds(fail_count: int) -> int:
 
 
 def _auth_allows(
-    conn: sqlite3.Connection, token_file: TokenFile | None, now: datetime
+    conn: sqlite3.Connection,
+    token_file: TokenFile | None,
+    now: datetime,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> bool:
     """Apakah pemanggilan pelanggan boleh dicoba sekarang (SPECS §5.7)."""
-    if db.get_state(conn, "customers_auth_ok", "1") != "0":
+    if db.get_state(conn, "customers_auth_ok", "1", tenant_id=tenant_id) != "0":
         return True
     if token_file is not None:
-        stored = db.get_state(conn, "customers_auth_failed_token_mtime")
+        stored = db.get_state(
+            conn, "customers_auth_failed_token_mtime", tenant_id=tenant_id
+        )
         current = token_file.mtime_ns()
         if current is not None and str(current) != (stored or ""):
             return True
-    last_attempt = _parse_ts(db.get_state(conn, "customers_auth_last_attempt_at"))
+    last_attempt = _parse_ts(
+        db.get_state(conn, "customers_auth_last_attempt_at", tenant_id=tenant_id)
+    )
     if last_attempt is None:
         return True
     return (now - last_attempt).total_seconds() >= RETRY_AUTH_SECONDS
@@ -66,28 +73,38 @@ def decide_action(
     token_file: TokenFile | None,
 ) -> str | None:
     """Tentukan aksi jatuh tempo: ``"full"``, ``"light"``, atau ``None``."""
-    if not _auth_allows(conn, token_file, now):
+    tenant_id = cfg.tenant_id
+    if not _auth_allows(conn, token_file, now, tenant_id):
         return None
 
     fail_count = 0
     try:
-        fail_count = int(db.get_state(conn, "customers_fail_count", "0") or 0)
+        fail_count = int(
+            db.get_state(conn, "customers_fail_count", "0", tenant_id=tenant_id)
+            or 0
+        )
     except ValueError:
         fail_count = 0
     if fail_count > 0:
-        last_attempt = _parse_ts(db.get_state(conn, "customers_last_attempt_at"))
+        last_attempt = _parse_ts(
+            db.get_state(conn, "customers_last_attempt_at", tenant_id=tenant_id)
+        )
         if last_attempt is not None and (
             now - last_attempt
         ).total_seconds() < _backoff_seconds(fail_count):
             return None
 
-    last_full = _parse_ts(db.get_state(conn, "customers_last_full_at"))
+    last_full = _parse_ts(
+        db.get_state(conn, "customers_last_full_at", tenant_id=tenant_id)
+    )
     if last_full is None or (
         now - last_full
     ).total_seconds() >= cfg.customer_full_poll:
         return "full"
 
-    last_light = _parse_ts(db.get_state(conn, "customers_last_light_at"))
+    last_light = _parse_ts(
+        db.get_state(conn, "customers_last_light_at", tenant_id=tenant_id)
+    )
     if last_light is None or (
         now - last_light
     ).total_seconds() >= cfg.customer_light_poll:
@@ -100,30 +117,59 @@ def mark_auth_failed(
     token_file: TokenFile | None,
     now: datetime,
     code: str,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> None:
     """Tandai autentikasi pelanggan gagal (tidak menyentuh status kalender)."""
     with conn:
-        db.set_state(conn, "customers_auth_ok", "0")
-        db.set_state(conn, "customers_last_error", code)
-        db.set_state(conn, "customers_auth_last_attempt_at", clock.utc_iso(now))
+        db.set_state(conn, "customers_auth_ok", "0", tenant_id=tenant_id)
+        db.set_state(conn, "customers_last_error", code, tenant_id=tenant_id)
+        db.set_state(
+            conn,
+            "customers_auth_last_attempt_at",
+            clock.utc_iso(now),
+            tenant_id=tenant_id,
+        )
         if token_file is not None:
             mtime = token_file.mtime_ns()
             if mtime is not None:
-                db.set_state(conn, "customers_auth_failed_token_mtime", str(mtime))
+                db.set_state(
+                    conn,
+                    "customers_auth_failed_token_mtime",
+                    str(mtime),
+                    tenant_id=tenant_id,
+                )
 
 
 def mark_fetch_failure(
-    conn: sqlite3.Connection, now: datetime, code: str
+    conn: sqlite3.Connection,
+    now: datetime,
+    code: str,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> None:
     with conn:
         fail_count = 0
         try:
-            fail_count = int(db.get_state(conn, "customers_fail_count", "0") or 0)
+            fail_count = int(
+                db.get_state(
+                    conn, "customers_fail_count", "0", tenant_id=tenant_id
+                )
+                or 0
+            )
         except ValueError:
             fail_count = 0
-        db.set_state(conn, "customers_fail_count", str(fail_count + 1))
-        db.set_state(conn, "customers_last_attempt_at", clock.utc_iso(now))
-        db.set_state(conn, "customers_last_error", code)
+        db.set_state(
+            conn,
+            "customers_fail_count",
+            str(fail_count + 1),
+            tenant_id=tenant_id,
+        )
+        db.set_state(
+            conn,
+            "customers_last_attempt_at",
+            clock.utc_iso(now),
+            tenant_id=tenant_id,
+        )
+        db.set_state(conn, "customers_last_error", code, tenant_id=tenant_id)
 
 
 def _apply(
@@ -133,13 +179,19 @@ def _apply(
     *,
     full: bool,
     total: int,
+    tenant_id: int = db.DEFAULT_TENANT_ID,
 ) -> dict[str, int]:
     stats = apply_customers(
-        conn, rows, now=now, mark_missing=full, total=total if full else None
+        conn,
+        rows,
+        now=now,
+        mark_missing=full,
+        total=total if full else None,
+        tenant_id=tenant_id,
     )
     with conn:
-        db.set_state(conn, "customers_fail_count", "0")
-        db.set_state(conn, "customers_last_attempt_at", now)
+        db.set_state(conn, "customers_fail_count", "0", tenant_id=tenant_id)
+        db.set_state(conn, "customers_last_attempt_at", now, tenant_id=tenant_id)
     return stats
 
 
@@ -165,7 +217,13 @@ async def sync_once(
             rows, total = await client.fetch_page(0)
     except AuthError as exc:
         await db.run_blocking(
-            mark_auth_failed, conn, token_file, now, type(exc).__name__, lock=db_lock
+            mark_auth_failed,
+            conn,
+            token_file,
+            now,
+            type(exc).__name__,
+            cfg.tenant_id,
+            lock=db_lock,
         )
         return {"error": 1, "auth": 1}
 
@@ -176,6 +234,7 @@ async def sync_once(
         clock.utc_iso(now),
         full=full,
         total=total,
+        tenant_id=cfg.tenant_id,
         lock=db_lock,
     )
 
@@ -227,7 +286,12 @@ async def customer_scheduler_loop(
                     )
             except FetchError as exc:
                 await db.run_blocking(
-                    mark_fetch_failure, conn, clock.now(), type(exc).__name__, lock=db_lock
+                    mark_fetch_failure,
+                    conn,
+                    clock.now(),
+                    type(exc).__name__,
+                    cfg.tenant_id,
+                    lock=db_lock,
                 )
                 logger.warning("customer sync error=%s", type(exc).__name__)
             except Exception as exc:  # noqa: BLE001

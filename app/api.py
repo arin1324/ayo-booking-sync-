@@ -10,11 +10,13 @@ import asyncio
 import hmac
 import logging
 import sqlite3
+import threading
 from contextlib import asynccontextmanager
 from datetime import date as date_cls
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from anyio import to_thread as anyio_to_thread
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -81,8 +83,26 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         clock.configure(cfg.tz)
+        try:
+            anyio_to_thread.current_default_thread_limiter().total_tokens = (
+                cfg.api_threads
+            )
+        except Exception:  # noqa: BLE001 - pembatasan bersifat best-effort
+            logger.warning("threadpool limit tidak dapat disetel")
         conn = provider.conn()
         db.init_schema(conn)
+        db.ensure_tenant(
+            conn,
+            tenant_id=cfg.tenant_id,
+            slug=f"venue-{cfg.venue_id}",
+            name=f"Venue {cfg.venue_id}",
+            venue_id=cfg.venue_id,
+            venue_code=cfg.venue_code,
+            timezone=cfg.tz,
+            field_ids=",".join(str(fid) for fid in cfg.field_ids),
+            window_days=cfg.window_days,
+            ts=clock.utc_iso(),
+        )
         stop_event = asyncio.Event()
         task: asyncio.Task[None] | None = None
         token_file = TokenFile(cfg.token_file)
@@ -99,6 +119,9 @@ def create_app(
             FetchCoordinator(conn, ayo, cfg, token_file=token_file)
             if ayo is not None
             else None
+        )
+        app.state.write_lock = (
+            coordinator.db_lock if coordinator is not None else threading.Lock()
         )
         app.state.avail = AvailabilityService(
             conn, cfg, coordinator=coordinator, token_file=token_file
@@ -177,6 +200,9 @@ def create_app(
     )
     app.state.cfg = cfg
     app.state.db = provider
+    # Satu jalur tulis: scheduler, availability, dan webhook memakai kunci ini
+    # agar penulisan SQLite tidak saling berebut (satu penulis pada satu waktu).
+    app.state.write_lock = threading.Lock()
     limiter = RateLimiter(cfg.api_rate_limit, cfg.api_rate_window)
     app.state.limiter = limiter
     app.state.webhook_limiter = RateLimiter(
@@ -223,14 +249,27 @@ def create_app(
     def health(request: Request) -> Any:
         app_cfg: Config = request.app.state.cfg
         conn = request.app.state.db.conn()
+        tenant = app_cfg.tenant_id
         try:
-            auth_ok = db.get_state(conn, "auth_ok", "1") != "0"
-            last_success_raw = db.get_state(conn, "last_success_at")
-            baseline_done = db.get_state(conn, "baseline_done") == "1"
-            last_webhook_at = db.get_state(conn, "last_webhook_at")
-            last_webhook_count_raw = db.get_state(conn, "last_webhook_count", "0")
-            cust_auth_raw = db.get_state(conn, "customers_auth_ok")
-            cust_last_full = db.get_state(conn, "customers_last_full_at")
+            auth_ok = db.get_state(conn, "auth_ok", "1", tenant_id=tenant) != "0"
+            last_success_raw = db.get_state(
+                conn, "last_success_at", tenant_id=tenant
+            )
+            baseline_done = (
+                db.get_state(conn, "baseline_done", tenant_id=tenant) == "1"
+            )
+            last_webhook_at = db.get_state(
+                conn, "last_webhook_at", tenant_id=tenant
+            )
+            last_webhook_count_raw = db.get_state(
+                conn, "last_webhook_count", "0", tenant_id=tenant
+            )
+            cust_auth_raw = db.get_state(
+                conn, "customers_auth_ok", tenant_id=tenant
+            )
+            cust_last_full = db.get_state(
+                conn, "customers_last_full_at", tenant_id=tenant
+            )
         except sqlite3.Error:
             return _error(503, "service_unavailable", "Database tidak dapat diakses.")
 
@@ -278,10 +317,12 @@ def create_app(
     # --- /fields ---------------------------------------------------------
     @app.get("/fields", dependencies=[Depends(require_api_key)])
     def fields(request: Request) -> Any:
+        app_cfg: Config = request.app.state.cfg
         conn = request.app.state.db.conn()
         rows = conn.execute(
             "SELECT field_id, name, sport, session_duration, open_time, close_time "
-            "FROM fields ORDER BY field_id"
+            "FROM fields WHERE tenant_id = ? ORDER BY field_id",
+            (app_cfg.tenant_id,),
         ).fetchall()
         return {
             "fields": [
@@ -327,9 +368,9 @@ def create_app(
             "SELECT source, booking_id, booking_date, field_id, start_time, end_time, "
             "customer, customer_id, status, price, payment_method, payment_rule, addons, "
             "created_at, updated_at, removed_at FROM bookings "
-            "WHERE booking_date >= ? AND booking_date <= ?"
+            "WHERE tenant_id = ? AND booking_date >= ? AND booking_date <= ?"
         )
-        params: list[Any] = [d_from.isoformat(), d_to.isoformat()]
+        params: list[Any] = [cfg_now.tenant_id, d_from.isoformat(), d_to.isoformat()]
         if field_id:
             placeholders = ",".join("?" * len(field_id))
             sql += f" AND field_id IN ({placeholders})"
@@ -340,7 +381,10 @@ def create_app(
 
         field_names = {
             row["field_id"]: row["name"]
-            for row in conn.execute("SELECT field_id, name FROM fields")
+            for row in conn.execute(
+                "SELECT field_id, name FROM fields WHERE tenant_id = ?",
+                (cfg_now.tenant_id,),
+            )
         }
         bookings = []
         for row in conn.execute(sql, params):
@@ -385,11 +429,13 @@ def create_app(
         limit: int = Query(default=500, ge=1, le=1000),
     ) -> Any:
         conn = request.app.state.db.conn()
+        app_cfg: Config = request.app.state.cfg
+        tenant = app_cfg.tenant_id
         rows = conn.execute(
             "SELECT id, ts, event, source, booking_id, booking_date, field_id, "
             "start_time, end_time, status FROM booking_events "
-            "WHERE id > ? ORDER BY id LIMIT ?",
-            (since, limit),
+            "WHERE tenant_id = ? AND id > ? ORDER BY id LIMIT ?",
+            (tenant, since, limit),
         ).fetchall()
         events = [
             {
@@ -407,10 +453,16 @@ def create_app(
             for row in rows
         ]
         next_since = events[-1]["id"] if events else since
-        latest_row = conn.execute("SELECT MAX(id) AS m FROM booking_events").fetchone()
+        latest_row = conn.execute(
+            "SELECT MAX(id) AS m FROM booking_events WHERE tenant_id = ?",
+            (tenant,),
+        ).fetchone()
         latest_event_id = latest_row["m"] or 0
         has_more = (
-            conn.execute("SELECT 1 FROM booking_events WHERE id > ? LIMIT 1", (next_since,)).fetchone()
+            conn.execute(
+                "SELECT 1 FROM booking_events WHERE tenant_id = ? AND id > ? LIMIT 1",
+                (tenant, next_since),
+            ).fetchone()
             is not None
         )
         return {
@@ -615,12 +667,12 @@ def _collect_customers(
     """Gabungan (a) akun dari tabel customers, (b) akun dari booking, (c) tamu."""
     sql = (
         "SELECT customer_id, customer, booking_date, source, removed_at, "
-        "updated_at, created_at FROM bookings"
+        "updated_at, created_at FROM bookings WHERE tenant_id = ?"
     )
-    params: list[Any] = []
+    params: list[Any] = [cfg.tenant_id]
     if d_from and d_to:
-        sql += " WHERE booking_date >= ? AND booking_date <= ?"
-        params = [d_from, d_to]
+        sql += " AND booking_date >= ? AND booking_date <= ?"
+        params.extend([d_from, d_to])
 
     accounts: dict[int, dict[str, Any]] = {}
     guests: dict[str, dict[str, Any]] = {}
@@ -665,7 +717,9 @@ def _collect_customers(
             entry["updated"] = row["updated_at"] or ""
 
     profiles: dict[int, sqlite3.Row] = {}
-    for row in conn.execute("SELECT * FROM customers"):
+    for row in conn.execute(
+        "SELECT * FROM customers WHERE tenant_id = ?", (cfg.tenant_id,)
+    ):
         if row["removed_at"] is None:
             profiles[row["customer_id"]] = row
 

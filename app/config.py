@@ -82,6 +82,12 @@ class Config:
     webhook_rate_window: int = 60
     # Host AYO Open API (env: AYO_BASE_URL); diturunkan dari AYO_ENV.
     openapi_base_url: str = ""
+    # --- Kesiapan multi-tenant (SaaS) ---
+    # Venue pemilik = tenant 1. Nilai ini hanya dipakai untuk menandai baris
+    # data milik venue ini; menambah venue lain nanti tidak mengubah kode.
+    tenant_id: int = 1
+    # Batas jumlah pekerja threadpool untuk endpoint sinkron (SQLite baca).
+    api_threads: int = 16
     # --- Pemilih sumber (internal sekarang, Open API resmi menyusul) ---
     # Nilai hanya dibaca di modul ini; logika bisnis tidak bercabang.
     calendar_source: str = "internal"
@@ -292,6 +298,13 @@ def load_config(
     if window_days < 1:
         raise ConfigError("AYO_WINDOW_DAYS minimal 1.")
 
+    tenant_id = _as_int(e, "AYO_TENANT_ID", 1)
+    if tenant_id < 1:
+        raise ConfigError("AYO_TENANT_ID minimal 1.")
+    api_threads = _as_int(e, "AYO_API_THREADS", 16)
+    if api_threads < 1:
+        raise ConfigError("AYO_API_THREADS minimal 1.")
+
     free_raw = e.get("AYO_FREE_STATUSES", "CANCELLED,CANCELED,EXPIRED")
     free_statuses = tuple(
         s.strip().upper() for s in free_raw.split(",") if s.strip()
@@ -400,6 +413,8 @@ def load_config(
         webhook_rate_limit=webhook_rate_limit,
         webhook_rate_window=webhook_rate_window,
         openapi_base_url=openapi_base_url,
+        tenant_id=tenant_id,
+        api_threads=api_threads,
         calendar_source=calendar_source,
         customer_source=customer_source,
         customer_base_url=(
