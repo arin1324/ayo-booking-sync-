@@ -126,16 +126,18 @@ Booking (field yang dipakai): `id`, `user_name`, `start_time`, `end_time`, `crea
 
 ### 3.3 Validasi respons (gerbang sebelum menyimpan)
 
-Respons dianggap valid bila: HTTP 200, badan berupa objek JSON, `error` bukan `true`, `status_code` (jika ada) bernilai 200, dan `data` berupa array. Lapangan yang diminta tetapi tidak ada di `data` dianggap **tidak ada informasi** untuk lapangan itu (tidak boleh memicu penandaan `removed`, lihat §5.6).
+Respons dianggap valid bila: HTTP 200, badan berupa objek JSON, `error` bukan `true`, `status_code` (jika ada) bernilai 200 (int atau string numerik), dan `data` berupa array. Lapangan yang diminta tetapi tidak ada di `data` dianggap **tidak ada informasi** untuk lapangan itu (tidak boleh memicu penandaan `removed`, lihat §5.6).
 
 ### 3.4 Klasifikasi error
 
 | Kondisi | Jenis | Tindakan |
 |---|---|---|
-| HTTP 401/403; atau `status_code` badan 401/403; atau `error: true` dengan pesan berisi `unauth` atau `token` (tanpa peka huruf besar/kecil) | `AuthError` | §5.4 |
+| HTTP 401/403; atau `status_code` badan 401/403 (int maupun string); atau `error: true` dengan pesan berisi salah satu dari `unauth`, `invalid credential`, `credential`, `token`, `expired`, `forbidden`, `signature` (tanpa peka huruf besar/kecil) | `AuthError` | §5.4 |
 | Timeout, koneksi gagal, HTTP 5xx, HTTP 4xx lain, bukan JSON, bentuk tidak valid | `FetchError` | Backoff §5.4 |
 
-Aturan pesan berisi `unauth`/`token` adalah heuristik; periksa dengan respons nyata saat M2 dan laporkan ke pemilik.
+**Temuan 2026-11-30:** AYO membalas **HTTP 200** untuk kredensial salah, dengan badan `{"error": true, "status_code": 403, "message": "Invalid Credential", "data": null}`. Karena itu `status_code` di badan wajib diperiksa sebelum `data`, dan hanya HTTP status yang 200 tidak cukup untuk menyatakan sukses. Pesan `Invalid Credential` tidak memuat kata `unauth`/`token`, sehingga daftar kata kunci diperluas seperti tabel di atas.
+
+Aturan pesan adalah heuristik; `status_code` badan adalah sinyal utama. Periksa kembali bila AYO mengubah bentuk respons dan laporkan ke pemilik.
 
 ### 3.5 Pemetaan ke database
 

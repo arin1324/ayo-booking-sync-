@@ -104,6 +104,29 @@ def test_invalid_responses_raise_expected_errors():
         mock.set_json({"error": False, "status_code": 403, "data": []})
         assert _fetch_error(mock) is ayo_client.AuthError
 
+        # Kasus nyata 2026-11-30: HTTP 200 + body 403 "Invalid Credential".
+        mock.set_json(
+            {
+                "error": True,
+                "message": "Invalid Credential",
+                "data": None,
+                "status_code": 403,
+                "signature": None,
+            }
+        )
+        assert _fetch_error(mock) is ayo_client.AuthError
+
+        # status_code bisa dikirim sebagai string.
+        mock.set_json(
+            {
+                "error": True,
+                "message": "Invalid Credential",
+                "data": None,
+                "status_code": "403",
+            }
+        )
+        assert _fetch_error(mock) is ayo_client.AuthError
+
 
 def test_invalid_response_leaves_data_untouched(conn, lampiran_a):
     sync.apply_snapshot(conn, DATE, lampiran_a["data"], emit_events=False, ts="2026-11-23T00:00:00Z")

@@ -21,7 +21,7 @@ from typing import Any, Callable, Mapping
 
 import httpx
 
-from .ayo_client import AuthError, FetchError
+from .ayo_client import AuthError, FetchError, raise_for_body
 
 # URL memuat token/signature; logger httpx/httpcore mencetak URL pada INFO.
 for _noisy in ("httpx", "httpcore", "urllib3"):
@@ -146,18 +146,7 @@ class CustomerClient:
         if not isinstance(body, dict):
             raise FetchError("invalid_body")
 
-        body_status = body.get("status_code")
-        if body_status in (401, 403):
-            raise AuthError(f"body_{body_status}")
-
-        is_error = bool(body.get("error"))
-        message = str(body.get("message") or "").lower()
-        if is_error and ("unauth" in message or "token" in message):
-            raise AuthError("token_rejected")
-        if is_error:
-            raise FetchError("error_true")
-        if body_status is not None and body_status != 200:
-            raise FetchError(f"body_status_{body_status}")
+        raise_for_body(body)
 
         data = body.get("data")
         if not isinstance(data, list):

@@ -30,7 +30,7 @@ from typing import Any, Mapping
 
 import httpx
 
-from .ayo_client import AuthError, AyoError, FetchError
+from .ayo_client import AuthError, AyoError, FetchError, body_status_code, raise_for_body
 from .ayo_signature import sign, signing_string
 from .config import ConfigError, load_config, mode_banner
 
@@ -199,11 +199,7 @@ class OpenApiClient:
         if not isinstance(body, dict):
             raise FetchError("invalid_body")
 
-        if body.get("error") is True:
-            message = str(body.get("message") or "").lower()
-            if "signature" in message or "unauth" in message or "token" in message:
-                raise AuthError("signature_rejected")
-            raise FetchError("error_true")
+        raise_for_body(body)
 
         data = body.get("data")
         if not isinstance(data, list):
@@ -231,6 +227,11 @@ class OpenApiClient:
 
         if not isinstance(body, dict):
             raise FetchError("invalid_body")
+        # Untuk endpoint tulis, pesan error non-auth dikembalikan apa adanya
+        # agar bisa ditampilkan pemanggil. Hanya status kredensial yang diangkat.
+        body_status = body_status_code(body)
+        if body_status in (401, 403):
+            raise AuthError(f"body_{body_status}")
         return status, body
 
 

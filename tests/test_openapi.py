@@ -127,6 +127,31 @@ def test_list_fields_sends_signed_body():
     assert "signature" not in ayo_signature.signing_string(body).split("&")[0]
 
 
+def test_http_200_with_body_403_is_auth_error():
+    """AYO membalas HTTP 200 untuk kredensial salah; body 403 harus AuthError."""
+    with MockOpenApi() as mock:
+        mock.set_json(
+            {
+                "error": True,
+                "message": "Invalid Credential",
+                "data": None,
+                "status_code": 403,
+            }
+        )
+        client = _client(mock)
+
+        async def run():
+            try:
+                await client.list_fields()
+            except AuthError:
+                return "AuthError"
+            finally:
+                await client.aclose()
+            return None
+
+        assert asyncio.run(run()) == "AuthError"
+
+
 def test_list_bookings_path_and_filters():
     with MockOpenApi() as mock:
         mock.set_json({"error": False, "data": [{"booking_id": "BK/1"}]})

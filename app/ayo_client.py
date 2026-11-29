@@ -34,6 +34,64 @@ class FetchError(AyoError):
     """Gagal mengambil atau respons tidak valid."""
 
 
+# AYO membalas HTTP 200 untuk kredensial salah. Pesan seperti "Invalid
+# Credential" tidak memuat kata "unauth"/"token", jadi dicocokkan eksplisit.
+_AUTH_MESSAGE_HINTS = (
+    "unauth",
+    "invalid credential",
+    "credential",
+    "token",
+    "expired",
+    "forbidden",
+    "signature",
+)
+
+
+def _int_or_none(value: Any) -> int | None:
+    """``status_code`` bisa datang sebagai int atau string."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text.lstrip("-").isdigit():
+            return int(text)
+    return None
+
+
+def body_status_code(body: dict[str, Any]) -> int | None:
+    return _int_or_none(body.get("status_code"))
+
+
+def auth_error_from_body(body: dict[str, Any]) -> AuthError | None:
+    """``AuthError`` bila body menandakan token/kredensial ditolak.
+
+    Kasus nyata (2026-11-30): HTTP 200, body
+    ``{"error": true, "status_code": 403, "message": "Invalid Credential"}``.
+    """
+    status = body_status_code(body)
+    if status in (401, 403):
+        return AuthError(f"body_{status}")
+    if body.get("error") is True:
+        message = str(body.get("message") or "").lower()
+        if any(hint in message for hint in _AUTH_MESSAGE_HINTS):
+            return AuthError("token_rejected")
+    return None
+
+
+def raise_for_body(body: dict[str, Any]) -> None:
+    """Angkat error dari body respons yang HTTP status-nya 200."""
+    error = auth_error_from_body(body)
+    if error is not None:
+        raise error
+    status = body_status_code(body)
+    if body.get("error") is True:
+        raise FetchError("error_true")
+    if status is not None and status != 200:
+        raise FetchError(f"body_status_{status}")
+
+
 class TokenFile:
     """Membaca token dari file, dengan cache berdasarkan mtime.
 
@@ -133,18 +191,7 @@ class AyoClient:
         if not isinstance(body, dict):
             raise FetchError("invalid_body")
 
-        body_status = body.get("status_code")
-        if body_status in (401, 403):
-            raise AuthError(f"body_{body_status}")
-
-        is_error = bool(body.get("error"))
-        message = str(body.get("message") or "").lower()
-        if is_error and ("unauth" in message or "token" in message):
-            raise AuthError("token_rejected")
-        if is_error:
-            raise FetchError("error_true")
-        if body_status is not None and body_status != 200:
-            raise FetchError(f"body_status_{body_status}")
+        raise_for_body(body)
 
         data = body.get("data")
         if not isinstance(data, list):

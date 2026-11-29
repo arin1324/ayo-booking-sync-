@@ -12,10 +12,11 @@ import logging
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+import httpx
 from fastapi.testclient import TestClient
 
 from app import api, clock, db
-from app.ayo_client import FetchError
+from app.ayo_client import AuthError, FetchError
 from app.ayo_customer import CustomerClient, sign_unsupported
 from app.customer_store import apply_customers, normalize_customer
 from app.customer_sync import (
@@ -542,3 +543,18 @@ def test_t30_customer_merged_and_contact_flag(tmp_path, make_config):
     by_id = {c["customer_id"]: c for c in body["customers"]}
     assert by_id[555]["phone"] == "6281200000555"
     assert by_id[555]["email"] == "pelanggan.555@example.com"
+
+
+def test_customer_http_200_body_403_is_auth_error():
+    """AYO membalas HTTP 200 untuk kredensial salah; body 403 harus AuthError."""
+    response = httpx.Response(
+        200,
+        json={
+            "error": True,
+            "message": "Invalid Credential",
+            "data": None,
+            "status_code": 403,
+        },
+    )
+    with pytest.raises(AuthError):
+        CustomerClient._parse(response)
