@@ -1632,6 +1632,8 @@ Basis: `https://api-new.ayo.co.id/api/v2`. `{mobile_token}` dibaca dari `AYO_TOK
 
 Contoh (Lapangan A): `base_price=250000`, `strike_price=300000`, `duration_per_session=60`, `sports[0]={id:12, name:"Padel"}`, `desc_points[0]={title:"Jenis lapangan", content:"indoor"}`. **Tidak ada** kunci jam buka/tutup, sehingga jam operasional venue tidak dapat diambil dari endpoint ini.
 
+Catatan pemetaan (1 Des 2026): layanan mengambil olahraga dari `sports[]` (`id` → `sport_ids`, `name` → `sport`) dan jenis lapangan/alas dari `desc_points` (judul `"Jenis lapangan"` → `field_type`, `"Jenis Alas"` → `field_mat_type`), karena tidak ada kunci top-level `sport_ids`/`field_type`/`field_mat_type`. Tanpa pemetaan ini, update dari dashboard berpotensi mengosongkan nilai tersebut.
+
 ### 14.2 Sumber pelanggan (M6, `gateway.ayo.co.id`)
 
 Host, versi API, dan autentikasi berbeda dari kalender (SPECS §3.6):
@@ -1665,7 +1667,8 @@ Status (30 Nov 2026): **teruji di AVM sandbox** (`beta-1.ayodev.xyz`). **Update 
 - Jebakan: `sport_ids` harus `[12]` (bukan `sport_ids[]=12`); `description` wajib; tanpa `ordered_network_images[id]` → `"Wajib Upload Gambar"`; body salah → `"Terjadi kesalahan dengan sistem"`.
 - **Create** (tanpa `field_id`): kirim `multipart/form-data` dengan file gambar valid sebagai part **`images[0]`** (mis. PNG 16×16). Tanpa file → `"Wajib Upload Gambar"`; file tidak bisa didekode → `"Failed to decode data from file ..."`. Terbukti membuat lapangan baru (`field_id` baru + gambar baru).
 - **Sinkronisasi lokal (1 Des 2026, teruji mock):** `POST /fields/sync` (butuh `X-API-Key`) memanggil `field-list` AVM lalu meng-upsert tabel `fields` lokal (nama, harga, status, gambar, dll). Tabel `fields` ditambah kolom manajemen lewat migrasi idempoten (`ALTER TABLE ADD COLUMN`). `GET /fields?detail=true` menampilkan kolom tersebut; tanpa `detail` bentuk lamanya dipertahankan.
-- **Endpoint kelola lapangan di layanan ini (1 Des 2026, teruji mock):**
+- **Uji integrasi AYO sandbox (1 Des 2026, venue 1330):** lewat endpoint layanan — `POST /fields/sync` → 8 lapangan; `PATCH /fields/1686` **no-op** → `200 {"action":"updated","message":"Berhasil menyimpan Data"}` dan nilai lapangan tidak berubah; `POST /fields` create → `200 {"action":"created"}` dengan `field_id` baru `1688` tertebak benar dari selisih `field-list`. Token tidak muncul di log/respons (diperiksa). Lapangan uji `1688` ditinggal di sandbox (belum dihapus).
+- **Endpoint kelola lapangan di layanan ini (1 Des 2026, teruji mock + AYO sandbox):**
   - `POST /fields` — tambah lapangan. Body `multipart/form-data` (file `image`, atau `image_id` gambar yang sudah ada) atau JSON (`image_id`). Butuh `AVM_WRITE_ENABLED=true`.
   - `PATCH /fields/{field_id}` — ubah lapangan (JSON/form; gambar opsional). Field yang tidak dikirim memakai nilai baris lokal.
   - Gate tulis: `403 write_disabled` bila `AVM_WRITE_ENABLED=false`.

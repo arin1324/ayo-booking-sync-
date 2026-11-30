@@ -296,6 +296,11 @@ Klien: `app/ayo_avm.py`. Ini **satu-satunya jalur tulis** ke AYO di layanan ini
 | `POST` | `/api/v2/venue-owner/venue-field?signature=` | Simpan lapangan (create/update). Autentikasi cukup `mobile_token`; `signature` dikirim kosong |
 | `GET` | `/api/v2/venue_booking/path?url_path=venue/{venue_id}/field-list&mobile_token=...` | Daftar lapangan (baca, untuk sinkronisasi lokal) |
 
+`field-list` tidak memuat kunci top-level `sport_ids`/`field_type`/`field_mat_type`.
+Pemetaan ke tabel lokal: `sports[].id` → `sport_ids`, `sports[].name` → `sport`,
+`desc_points` judul `"Jenis lapangan"` → `field_type` dan `"Jenis Alas"` →
+`field_mat_type` (§14.1 `docs/API_CRM.md`).
+
 **Bentuk request simpan:**
 
 - Update: `application/x-www-form-urlencoded`, body memuat `field_id`.
