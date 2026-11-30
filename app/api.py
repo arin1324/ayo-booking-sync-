@@ -166,7 +166,7 @@ def _save_field_blocking(
             client,
             field,
             image=image,
-            venue_id=cfg.venue_id,
+            venue_id=cfg.avm_venue_id,
             ts=clock.utc_iso(),
             tenant_id=cfg.tenant_id,
             is_create=is_create,
@@ -538,7 +538,7 @@ def create_app(
             summary = sync_fields(
                 conn,
                 client,
-                app_cfg.venue_id,
+                app_cfg.avm_venue_id,
                 ts=clock.utc_iso(),
                 tenant_id=app_cfg.tenant_id,
                 lock=request.app.state.write_lock,
@@ -601,7 +601,7 @@ def create_app(
         app_cfg: Config = request.app.state.cfg
         _require_write(app_cfg)
         data, image = await _read_field_payload(request)
-        field = build_field_payload(data, venue_id=app_cfg.venue_id)
+        field = build_field_payload(data, venue_id=app_cfg.avm_venue_id)
         if not field["name"]:
             raise HTTPException(
                 status_code=422,
@@ -652,7 +652,7 @@ def create_app(
         data, image = await _read_field_payload(request)
         field = build_field_payload(
             data,
-            venue_id=app_cfg.venue_id,
+            venue_id=app_cfg.avm_venue_id,
             field_id=field_id,
             base=_row_to_base(row),
         )

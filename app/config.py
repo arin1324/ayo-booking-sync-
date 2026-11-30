@@ -38,6 +38,14 @@ AVM_TOKEN_FILES = {
     "production": "/etc/ayo-sync/avm_mobile_token.production",
 }
 
+# Venue AVM (numerik) per lingkungan. Berbeda dari venue kalender AYO
+# (AYO_VENUE_ID, selalu venue nyata milik pemilik). Dapat ditimpa lewat
+# AYO_AVM_VENUE_ID. Sandbox memakai venue uji 1330.
+AVM_VENUE_IDS = {
+    "sandbox": 1330,
+    "production": 3749,
+}
+
 # Akar repo (untuk menemukan .env / .env.<AYO_ENV> pada mode dev/CLI).
 REPO_DIR = Path(__file__).resolve().parent.parent
 
@@ -102,6 +110,9 @@ class Config:
     avm_base_url: str = ""
     # Berkas token sesi AVM (mobile_token). Dipisah per lingkungan.
     avm_token_file: str = ""
+    # Venue AVM (numerik), diturunkan dari AYO_ENV (lihat AVM_VENUE_IDS).
+    # Bisa berbeda dari venue kalender (AYO_VENUE_ID).
+    avm_venue_id: int = 0
     # Pengaman endpoint tulis lapangan. Bawaan mati.
     avm_write_enabled: bool = False
     # Pengaman ganda: tulis AVM di production wajib disetujui eksplisit.
@@ -289,7 +300,8 @@ def avm_banner(cfg: Config) -> str:
         return f"[AVM] kelola lapangan: MATI (env={cfg.env})"
     return (
         f"[AVM] kelola lapangan: AKTIF env={cfg.env.upper()} "
-        f"host={cfg.avm_base_url} token_file={cfg.avm_token_file}"
+        f"host={cfg.avm_base_url} venue={cfg.avm_venue_id} "
+        f"token_file={cfg.avm_token_file}"
     )
 
 
@@ -332,6 +344,9 @@ def load_config(
     avm_token_file = (
         e.get("AYO_AVM_TOKEN_FILE") or AVM_TOKEN_FILES[env_name]
     ).strip()
+    avm_venue_id = _as_int(e, "AYO_AVM_VENUE_ID", AVM_VENUE_IDS[env_name])
+    if avm_venue_id < 1:
+        raise ConfigError("AYO_AVM_VENUE_ID minimal 1.")
     avm_write_enabled = _as_bool(e, "AVM_WRITE_ENABLED", False)
     avm_allow_production = _as_bool(e, "AVM_ALLOW_PRODUCTION", False)
     if avm_write_enabled and env_name == "production" and not avm_allow_production:
@@ -474,6 +489,7 @@ def load_config(
         openapi_base_url=openapi_base_url,
         avm_base_url=avm_base_url,
         avm_token_file=avm_token_file,
+        avm_venue_id=avm_venue_id,
         avm_write_enabled=avm_write_enabled,
         avm_allow_production=avm_allow_production,
         tenant_id=tenant_id,

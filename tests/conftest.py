@@ -50,6 +50,7 @@ def make_config():
         values: dict[str, Any] = dict(
             base_url=mock.base_url if mock is not None else "http://127.0.0.1:9/api",
             venue_id=3749,
+            avm_venue_id=3749,
             field_ids=(10479, 10480),
             tz="Asia/Makassar",
             token_file="/tmp/ayo-sync-token-tidak-ada",

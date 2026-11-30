@@ -62,6 +62,7 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | `AVM_ALLOW_PRODUCTION` | `false` | Pengaman ganda: menyetujui tulis AVM di `AYO_ENV=production` |
 | `AYO_AVM_BASE_URL` | host AVM sesuai `AYO_ENV` | Akar host AVM internal (tanpa path). Sandbox `https://beta-1.ayodev.xyz`, production `https://api-new.ayo.co.id` |
 | `AYO_AVM_TOKEN_FILE` | `/etc/ayo-sync/avm_mobile_token.<env>` | Berkas token sesi AVM (satu baris), **terpisah per lingkungan**. Izin 600, milik `ayo`. Tidak pernah di-log |
+| `AYO_AVM_VENUE_ID` | venue AVM sesuai `AYO_ENV` (`1330` sandbox, `3749` production) | ID venue numerik untuk AVM, **terpisah dari** `AYO_VENUE_ID` (kalender). Artinya memilih `AYO_ENV` otomatis memilih venue AVM yang benar, tanpa mengubah venue kalender |
 | `AYO_WEBHOOK_ENABLED` | `false` | Mengaktifkan penerima webhook "Notify Booking" dari AYO (§7.8). Bawaan mati sampai URL didaftarkan ke AYO |
 | `AYO_WEBHOOK_AUTH` | `signature` | Mode autentikasi webhook: `signature` (header `X-AYO-Signature`) atau `path` (secret di URL). Lihat §7.8 |
 | `AYO_WEBHOOK_SECRET` | (wajib bila webhook aktif) | Minimal 32 karakter, hanya `A-Za-z0-9_-` (aman untuk URL). Rahasia; jangan di-commit |
@@ -295,6 +296,9 @@ Klien: `app/ayo_avm.py`. Ini **satu-satunya jalur tulis** ke AYO di layanan ini
 |---|---|---|
 | `POST` | `/api/v2/venue-owner/venue-field?signature=` | Simpan lapangan (create/update). Autentikasi cukup `mobile_token`; `signature` dikirim kosong |
 | `GET` | `/api/v2/venue_booking/path?url_path=venue/{venue_id}/field-list&mobile_token=...` | Daftar lapangan (baca, untuk sinkronisasi lokal) |
+
+`{venue_id}` di sini adalah **venue AVM** (`AYO_AVM_VENUE_ID`, diturunkan dari
+`AYO_ENV`: `1330` sandbox, `3749` production), bukan `AYO_VENUE_ID` kalender.
 
 `field-list` tidak memuat kunci top-level `sport_ids`/`field_type`/`field_mat_type`.
 Pemetaan ke tabel lokal: `sports[].id` → `sport_ids`, `sports[].name` → `sport`,

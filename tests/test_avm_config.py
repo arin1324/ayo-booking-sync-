@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import pytest
 
-from app.config import AVM_HOSTS, AVM_TOKEN_FILES, ConfigError, avm_banner, load_config
+from app.config import (
+    AVM_HOSTS,
+    AVM_TOKEN_FILES,
+    AVM_VENUE_IDS,
+    ConfigError,
+    avm_banner,
+    load_config,
+)
 
 BASE_ENV = {"AYO_API_KEY": "z" * 32, "AYO_DB_PATH": "/tmp/x.db"}
 
@@ -21,6 +28,26 @@ def test_avm_follows_production_env():
     cfg = load_config({**BASE_ENV, "AYO_ENV": "production"})
     assert cfg.avm_base_url == AVM_HOSTS["production"]
     assert cfg.avm_token_file == AVM_TOKEN_FILES["production"]
+
+
+def test_avm_venue_follows_env_not_calendar_venue():
+    """Venue AVM mengikuti AYO_ENV; venue kalender (AYO_VENUE_ID) tetap sendiri."""
+
+    sandbox = load_config({**BASE_ENV, "AYO_VENUE_ID": "3749"})
+    assert sandbox.venue_id == 3749  # kalender tetap production
+    assert sandbox.avm_venue_id == AVM_VENUE_IDS["sandbox"] == 1330
+
+    production = load_config(
+        {**BASE_ENV, "AYO_ENV": "production", "AYO_VENUE_ID": "3749"}
+    )
+    assert production.avm_venue_id == AVM_VENUE_IDS["production"] == 3749
+
+
+def test_avm_venue_can_be_overridden():
+    cfg = load_config({**BASE_ENV, "AYO_AVM_VENUE_ID": "2001"})
+    assert cfg.avm_venue_id == 2001
+    with pytest.raises(ConfigError):
+        load_config({**BASE_ENV, "AYO_AVM_VENUE_ID": "0"})
 
 
 def test_avm_host_can_be_overridden():
