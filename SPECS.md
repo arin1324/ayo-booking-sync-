@@ -73,7 +73,7 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | `AYO_FIELD_IDS` | `10479,10480,10481,10482,10483,10484` | Pisahkan koma |
 | `AYO_TZ` | `Asia/Makassar` | Zona waktu venue (OD-2) |
 | `AYO_TOKEN_FILE` | `/etc/ayo-sync/mobile_token` | Isi: satu baris token. Dibaca saat dipakai (cache berdasarkan mtime) |
-| `AYO_DB_PATH` | `/var/lib/ayo-sync/bookings.db` | |
+| `AYO_DB_PATH` | mengikuti `AYO_ENV` (`sandbox` → `/var/lib/ayo-sync/sandbox.db`, `production` → `/var/lib/ayo-sync/bookings.db`) | Boleh ditimpa eksplisit; bawaan mengikuti `AYO_ENV` agar mode sandbox tidak mencampur data ke DB produksi |
 | `AYO_API_KEY` | (wajib) | Minimal 32 karakter. Jika kosong atau pendek, aplikasi tidak boleh start |
 | `AYO_WINDOW_DAYS` | `30` | Hari ini sampai hari ke-29 |
 | `AYO_POLL_YESTERDAY` | `3600` | Detik |

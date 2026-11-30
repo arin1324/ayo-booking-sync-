@@ -38,6 +38,15 @@ AVM_TOKEN_FILES = {
     "production": "/etc/ayo-sync/avm_mobile_token.production",
 }
 
+# Berkas database per lingkungan. Dipakai sebagai bawaan AYO_DB_PATH agar
+# memilih AYO_ENV otomatis memilih database yang benar; instance sandbox tidak
+# mencampur data lapangan (16xx) ke database produksi. Dapat ditimpa lewat
+# AYO_DB_PATH.
+DB_PATHS = {
+    "sandbox": "/var/lib/ayo-sync/sandbox.db",
+    "production": "/var/lib/ayo-sync/bookings.db",
+}
+
 # Venue AVM (numerik) per lingkungan. Berbeda dari venue kalender AYO
 # (AYO_VENUE_ID, selalu venue nyata milik pemilik). Dapat ditimpa lewat
 # AYO_AVM_VENUE_ID. Sandbox memakai venue uji 1330.
@@ -301,7 +310,7 @@ def avm_banner(cfg: Config) -> str:
     return (
         f"[AVM] kelola lapangan: AKTIF env={cfg.env.upper()} "
         f"host={cfg.avm_base_url} venue={cfg.avm_venue_id} "
-        f"token_file={cfg.avm_token_file}"
+        f"token_file={cfg.avm_token_file} db={cfg.db_path}"
     )
 
 
@@ -453,7 +462,7 @@ def load_config(
         field_ids=field_ids,
         tz=(e.get("AYO_TZ") or "Asia/Makassar").strip(),
         token_file=e.get("AYO_TOKEN_FILE", "/etc/ayo-sync/mobile_token"),
-        db_path=e.get("AYO_DB_PATH", "/var/lib/ayo-sync/bookings.db"),
+        db_path=(e.get("AYO_DB_PATH") or DB_PATHS[env_name]).strip(),
         api_key=api_key,
         window_days=window_days,
         http_timeout=_as_float(e, "AYO_HTTP_TIMEOUT", 15.0),

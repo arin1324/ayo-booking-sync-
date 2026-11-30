@@ -62,10 +62,7 @@ ayo-booking-sync/
     mock_ayo.py      # server AYO tiruan
     test_*.py
   deploy/
-    ayo-sync.service  Caddyfile
-    env.example              # penunjuk; pilih salah satu profil di bawah
-    env.production.example   # setelan lengkap PRODUCTION (siap isi)
-    env.sandbox.example      # setelan lengkap SANDBOX (siap isi)
+    ayo-sync.service  Caddyfile  env.example   # setelan lengkap; ganti AYO_ENV = pindah mode
   requirements.txt
   .gitignore         # wajib memuat: .env, *.db, *.db-wal, *.db-shm, token, __pycache__
 ```

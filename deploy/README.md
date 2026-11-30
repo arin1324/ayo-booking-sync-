@@ -11,41 +11,54 @@ dig +short api.fitcitypadel.com          # harus = IP VPS 202.155.16.141
 sudo ufw status                          # 22, 80, 443 dibuka; SSH tetap aktif
 ```
 
-## 1. Kunci API dan konfigurasi
+## 1. Kunci API dan konfigurasi (satu berkas, satu saklar)
+
+`deploy/env.example` sudah memuat SEMUA variabel dengan nilai bawaan. Kamu
+cukup mengisi satu rahasia (`AYO_API_KEY`) dan memilih mode (`AYO_ENV`).
 
 ```bash
-sudo install -m 600 -o root -g root /dev/null /etc/ayo-sync/env
-echo "AYO_API_KEY=$(openssl rand -hex 32)" | sudo tee -a /etc/ayo-sync/env
-printf 'AYO_TZ=Asia/Makassar\nAYO_DB_PATH=/var/lib/ayo-sync/bookings.db\nAYO_TOKEN_FILE=/etc/ayo-sync/mobile_token\nLOG_LEVEL=INFO\n' | sudo tee -a /etc/ayo-sync/env
-sudo chmod 600 /etc/ayo-sync/env
-sudo cat /etc/ayo-sync/env    # JANGAN bagikan isinya
-```
+# 1) salin template ke tempat resmi
+sudo install -m 600 -o ayo -g ayo /opt/ayo-sync/deploy/env.example /etc/ayo-sync/env
 
-## 1a. Cara tercepat: salin profil lengkap siap isi
-
-Dua template sudah memuat **semua** variabel dengan nilai bawaan, sehingga kamu
-cukup mengisi baris bertanda `ISI:`:
-
-- `deploy/env.production.example` — `AYO_ENV=production`, DB produksi, tulis
-  lapangan production aktif (menuntut `AVM_ALLOW_PRODUCTION=true`).
-- `deploy/env.sandbox.example` — `AYO_ENV=sandbox`, DB terpisah
-  (`sandbox.db`), tulis lapangan ke sandbox (venue 1330).
-
-```bash
-# pilih salah satu, salin ke tempat resmi
-sudo install -m 600 -o ayo -g ayo /opt/ayo-sync/deploy/env.production.example /etc/ayo-sync/env
-# lalu isi rahasia (jangan lewat chat)
+# 2) buat kunci API acak (jangan lewat chat), lalu tempel
+openssl rand -hex 32
 sudo nano /etc/ayo-sync/env
-sudo chmod 600 /etc/ayo-sync/env
+#   ganti  AYO_API_KEY=ISI_openssl_rand_hex_32  dengan hasil perintah di atas
+#   (biarkan AYO_ENV=sandbox untuk mode latihan)
+
+# 3) jalankan
 sudo systemctl restart ayo-sync
 sudo journalctl -u ayo-sync -n 30 --no-pager | grep -E "\[AYO\]|\[AVM\]"
 ```
 
-Perbedaan kedua profil hanya 3 baris: `AYO_ENV`, `AYO_DB_PATH`,
-`AVM_ALLOW_PRODUCTION`. **Kalender selalu production** (host internal AYO,
-`AYO_CALENDAR_BASE_URL`); yang mengikuti `AYO_ENV` hanya host/venue/token
-**lapangan (AVM)**. Daftar variabel lengkap ada di SPECS §2; prosedur token AVM
-di `docs/RUNBOOK.md`.
+Cek kunci sudah terpasang tanpa menampilkan isinya:
+
+```bash
+sudo grep -c '^AYO_API_KEY=.\{32,\}' /etc/ayo-sync/env   # harus 1
+```
+
+Bila `openssl` tidak ada: `sudo apt-get install -y openssl` (minta izin pemilik).
+
+## 1a. Berpindah mode: ganti satu baris `AYO_ENV`
+
+`AYO_ENV` menentukan sekaligus host/venue/token lapangan, berkas database, dan
+izin tulis. **Kalender tetap production** (`AYO_CALENDAR_BASE_URL`); hanya
+lapangan (AVM) yang berpindah.
+
+| `AYO_ENV` | Lapangan (AVM) | Database |
+| --- | --- | --- |
+| `sandbox` | `beta-1.ayodev.xyz`, venue `1330`, `avm_mobile_token.sandbox` | `/var/lib/ayo-sync/sandbox.db` |
+| `production` | `api-new.ayo.co.id`, venue `3749`, `avm_mobile_token.production` | `/var/lib/ayo-sync/bookings.db` |
+
+```bash
+sudo nano /etc/ayo-sync/env       # ubah AYO_ENV=sandbox <-> AYO_ENV=production
+sudo systemctl restart ayo-sync
+sudo journalctl -u ayo-sync -n 30 --no-pager | grep -E "\[AYO\]|\[AVM\]"
+```
+
+`AYO_DB_PATH`, `AYO_AVM_BASE_URL`, `AYO_AVM_VENUE_ID`, `AYO_AVM_TOKEN_FILE`
+hanya untuk menimpa (opsional). Daftar variabel lengkap ada di SPECS §2;
+prosedur token AVM di `docs/RUNBOOK.md`.
 
 ## 1b. Berpindah sandbox ↔ production (tanpa ubah kode)
 

@@ -86,6 +86,19 @@ def test_avm_write_rejects_invalid_bool():
         load_config({**BASE_ENV, "AVM_WRITE_ENABLED": "mungkin"})
 
 
+def test_db_path_follows_env_by_default():
+    """Tanpa AYO_DB_PATH, database mengikuti AYO_ENV (sandbox vs production)."""
+
+    base = {"AYO_API_KEY": "z" * 32}
+    assert load_config(base).db_path == "/var/lib/ayo-sync/sandbox.db"
+    assert (
+        load_config({**base, "AYO_ENV": "production"}).db_path
+        == "/var/lib/ayo-sync/bookings.db"
+    )
+    # Nilai eksplisit tetap menang.
+    assert load_config({**base, "AYO_DB_PATH": "/tmp/lain.db"}).db_path == "/tmp/lain.db"
+
+
 def test_avm_banner_mati_and_aktif_without_secret():
     cfg_off = load_config(BASE_ENV)
     assert "MATI" in avm_banner(cfg_off)
