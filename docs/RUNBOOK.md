@@ -9,7 +9,7 @@ hanya ada di `/etc/ayo-sync/` dan tidak pernah ditampilkan di sini.
 | --- | --- |
 | Kode aplikasi | `/opt/ayo-sync` |
 | Database | `/var/lib/ayo-sync/bookings.db` |
-| Konfigurasi & rahasia | `/etc/ayo-sync/env`, `/etc/ayo-sync/mobile_token`, `/etc/ayo-sync/master.key` |
+| Konfigurasi & rahasia | `/etc/ayo-sync/env`, `/etc/ayo-sync/mobile_token`, `/etc/ayo-sync/avm_mobile_token.<env>`, `/etc/ayo-sync/master.key` |
 | Service systemd | `ayo-sync` (bind `127.0.0.1:8000`) |
 | Virtualenv | `/opt/ayo-sync/.venv` |
 
@@ -90,6 +90,37 @@ sudo chmod 600 /etc/ayo-sync/master.key
 dibuka** — kredensial harus dimasukkan ulang. Simpan cadangan master key di
 tempat aman terpisah dari database.
 
+## Kelola lapangan (AVM) — token & pengaman
+
+Menambah/mengubah lapangan lewat layanan ini adalah **satu-satunya jalur tulis**
+ke AYO; dimatikan secara bawaan. Booking tetap hanya dibaca.
+
+Aktifkan (contoh sandbox). **Pemilik sendiri yang menaruh token, jangan lewat chat:**
+
+```bash
+# 1) taruh token sesi AVM (salin dari aplikasi AYO), izin 600 milik ayo
+sudo install -m 600 -o ayo -g ayo /path/ke/token /etc/ayo-sync/avm_mobile_token.sandbox
+
+# 2) aktifkan tulis lapangan di /etc/ayo-sync/env (edit manual, izin 600):
+#    AVM_WRITE_ENABLED=true
+#    (production tambahan: AVM_ALLOW_PRODUCTION=true)
+
+# 3) restart, lalu lihat banner AVM di log (token TIDAK pernah ditampilkan)
+sudo systemctl restart ayo-sync
+sudo journalctl -u ayo-sync -n 20 --no-pager | grep "\[AVM\]"
+```
+
+Verifikasi baca (tidak menulis apa pun ke AYO):
+
+```bash
+curl -s -X POST -H "X-API-Key: $AYO_API_KEY" http://127.0.0.1:8000/fields/sync
+```
+
+Bila log memuat `AVM_WRITE_ENABLED=true di AYO_ENV=production ditolak tanpa
+AVM_ALLOW_PRODUCTION=true`, layanan sengaja gagal start — set variabel itu hanya
+setelah pemilik menyetujui (PRD OD-12). Kode error tulis: `403 write_disabled`,
+`422 image_required`, `422 ayo_rejected`, `502 ayo_auth_failed`, `403 ayo_no_access`.
+
 ## Deploy perubahan
 
 ```bash
@@ -111,6 +142,8 @@ Bila `requirements.txt` berubah, pasang dulu di venv:
 - Respons AYO yang tidak valid tidak boleh membuat data dihapus/ditandai hilang.
 - Hanya port 22/80/443 terbuka; aplikasi bind ke `127.0.0.1`.
 - Uji dengan mock (`tests/mock_ayo.py`), bukan AYO asli, kecuali diminta pemilik.
+- Tulis ke AYO **hanya** data lapangan (`venue-owner/venue-field`), mati secara
+  bawaan. Booking tidak pernah ditulis. Production menunggu persetujuan (OD-12).
 
 ## Catatan kapasitas
 
