@@ -1,6 +1,6 @@
 # PRD: AYO Booking Sync
 
-Versi: 1.0 (23 November 2026)
+Versi: 1.1 (1 Desember 2026)
 Pemilik produk: pemilik venue (pengguna proyek ini)
 Dokumen terkait: `AGENTS.md` (aturan kerja agen), `SPECS.md` (spesifikasi teknis)
 
@@ -18,10 +18,12 @@ Kalender booking AYO tersedia lewat endpoint internal aplikasi AYO (dipakai deng
 2. Mendeteksi dan mencatat setiap perubahan booking (baru, berubah, hilang, muncul lagi).
 3. Menyimpan data dalam tabel database yang rapi dan bisa dikueri.
 4. Menyediakan REST API agar aplikasi pemilik di server lain dapat membaca jadwal dan mengecek ketersediaan lapangan per tanggal dan jam.
+5. Menyediakan REST API agar dashboard pemilik dapat menambah dan mengubah **data lapangan** (nama, harga, status, gambar) yang diteruskan ke AYO, dengan salinan lokal di tabel `fields`.
 
 ## 3. Non-tujuan (di luar cakupan saat ini)
 
-- Membuat, mengubah, atau membatalkan booking di AYO. Fitur itu butuh API resmi dan token resmi (lihat fase opsional M7).
+- Membuat, mengubah, atau membatalkan **booking** lewat layanan ini. Endpoint tulis `create-reservation`/`cancel-reservation` hanya lewat CLI dengan pengaman (SPECS §3.7); lewat API layanan ini belum ada. Untuk aplikasi pemilik, fitur itu butuh API resmi dan token resmi (M7).
+- Mengelola hal di luar venue milik pemilik sendiri. Layanan hanya menyentuh venue ID di konfigurasi.
 - Antarmuka pengguna (web atau mobile). Layanan ini hanya API.
 - Pembayaran, penagihan, dan laporan keuangan.
 - Banyak venue sekaligus. Rancangan boleh memudahkan perluasan nanti, tetapi tidak dikerjakan sekarang.
@@ -42,6 +44,7 @@ User stories utama:
 - US-3: Sebagai pemilik, saya tahu dalam hitungan menit jika sinkronisasi berhenti karena token kedaluwarsa, dan saya bisa memperbaikinya dengan mengganti satu file.
 - US-4: Sebagai pemilik, saya dapat menelusuri kapan sebuah booking dibuat, diubah, atau hilang.
 - US-5: Sebagai aplikasi pemilik, saya dapat mengambil daftar pelanggan yang pernah melakukan booking di venue (nama dan ringkasan jumlah slot; bila sinkronisasi pelanggan aktif, juga profil dari AYO) lewat `GET /customer`.
+- US-6: Sebagai pemilik lewat dashboard, saya dapat menambah lapangan baru dan mengubah data lapangan (nama, harga, status, gambar) yang langsung tersimpan di AYO; data lapangan juga bisa disegarkan dari AYO dengan satu tombol.
 
 ## 5. Kebutuhan fungsional
 
@@ -68,6 +71,9 @@ Prioritas: **P0** wajib, **P1** penting, **P2** opsional.
 | FR-17 | Endpoint `GET /customer` mengembalikan daftar pelanggan: akun AYO dan tamu (reservasi manual). Tanpa sinkronisasi pelanggan, daftar diturunkan dari data booking (SPECS §7.7). | P1 |
 | FR-18 | Sinkronisasi daftar pelanggan dari AYO (`customer-lists`): penuh tiap 6 jam dan ringan tiap 15 menit, terpisah dari sinkronisasi kalender, **dimatikan secara bawaan**. OD-9 dan OD-10 sudah dijawab pemilik (2026-11-28); aktivasi production menunggu validasi terkontrol (SPECS §3.6, §5.7). | P1 |
 | FR-19 | Telepon dan email pelanggan tidak tampil di API kecuali `AYO_EXPOSE_CUSTOMER_CONTACT=true`; tidak pernah masuk log, `/health`, atau log perubahan. | P0 |
+| FR-20 | Dashboard pemilik dapat **menambah** lapangan (`POST /fields`) dan **mengubah** lapangan (`PATCH /fields/{field_id}`) lewat layanan ini, diteruskan ke AYO. Wajib gambar untuk lapangan baru. Dimatikan secara bawaan (`AVM_WRITE_ENABLED=false`); production juga menuntut `AVM_ALLOW_PRODUCTION=true`. | P1 |
+| FR-21 | `POST /fields/sync` menyegarkan salinan lokal tabel `fields` dari AYO (`field-list`). `GET /fields?detail=true` menampilkan kolom manajemen. Sesudah create/update, baris lokal disegarkan; bila penyegaran gagal, penulisan tetap dilaporkan berhasil (`synced:false`). | P1 |
+| FR-22 | Data lapangan yang tidak lagi muncul di AYO **tidak dihapus** dan tidak dinonaktifkan otomatis; hanya tidak diperbarui. | P0 |
 
 ## 6. Kebutuhan non-fungsional
 
@@ -94,6 +100,7 @@ Prioritas: **P0** wajib, **P1** penting, **P2** opsional.
 | M5 | Deploy: systemd, Caddy HTTPS, backup, pengamatan | Layanan hidup sendiri setelah reboot; HTTPS jalan |
 | M6 | Sinkronisasi daftar pelanggan dari AYO (`customer-lists`) dan pengayaan `GET /customer` (telepon dan email hanya bila diizinkan) | Test T23 sampai T31 lulus (selesai); sinkronisasi penuh terhadap AYO asli menunggu kunci tanda tangan dan persetujuan pemilik |
 | M7 (opsional) | **Migrasi sumber internal → Open API resmi AYO untuk production.** Sandbox Open API sudah teruji untuk booking (2026-11-28); Open API production belum (secret dan key belum diminta ke AYO). Customer belum tersedia di sandbox. Ditambah: penerima notifikasi (Notify Booking), Create Reservation, ekspor Excel, migrasi ke PostgreSQL bila perlu | Ditentukan setelah M5 |
+| M8 | **Kelola data lapangan dari dashboard** lewat layanan ini (endpoint internal AYO `venue-owner/venue-field` + `field-list`), tabel `fields` lokal, gate tulis `AVM_*`. Diteruskan dari CRM/dashboard pemilik (lihat `docs/API_CRM.md`) | Test endpoint lulus (mock); uji terkontrol di sandbox AYO; production menunggu OD-12 |
 
 Setiap milestone berakhir dengan laporan ke pemilik dan persetujuan sebelum lanjut.
 
@@ -140,6 +147,7 @@ Risiko:
 | OD-9 | Izin AYO memakai endpoint `customer-lists` (memuat data pribadi pelanggan) dari server venue sendiri | **Dikonfirmasi pemilik (2026-11-28): izin ada.** Fitur tetap mati sampai validasi terkontrol | Selesai |
 | OD-10 | Cara menghitung `signature` pada request `customer-lists`, hubungan `token`-nya dengan `mobile_token`, dan masa berlakunya | **Dijawab pemilik (2026-11-28): pola sama Open API resmi (HMAC-SHA512, dihitung ulang per halaman), token = `mobile_token` kalender, `limit` selalu 10.** Validasi production belum | M6 (validasi) |
 | OD-11 | Batas maksimum `limit`, dan arti `venue_id` | `venue_id` = **ID venue nyata (`3749`)**; `limit` **selalu 10** (observasi 2026-11-28) | M6 |
+| OD-12 | Bolehkah layanan ini **menulis data lapangan** ke AYO production (bukan sekadar sandbox), dan sejak kapan? | Sandbox diizinkan untuk uji terkontrol; production **belum** diaktifkan (`AVM_ALLOW_PRODUCTION=false`) sampai pemilik menyetujui | M8 production |
 
 Catatan observasi (2026-11-23, sinkronisasi nyata pertama):
 

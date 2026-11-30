@@ -1,6 +1,6 @@
 # SPECS: AYO Booking Sync
 
-Versi: 1.0 (23 November 2026)
+Versi: 1.1 (1 Desember 2026)
 Dokumen terkait: `AGENTS.md` (aturan kerja agen), `PRD.md` (kebutuhan produk)
 
 Kata "wajib" (MUST), "dilarang" (MUST NOT), dan "sebaiknya" (SHOULD) dipakai dengan arti baku. Nilai bawaan boleh diubah lewat konfigurasi (§2), tidak lewat kode.
@@ -34,6 +34,8 @@ Seluruh logika memakai `clock.now()` (waktu UTC, dapat diganti saat test) dan `c
 
 Sumber data kedua (opsional, milestone M6): daftar pelanggan dari `gateway.ayo.co.id` (§3.6, §5.7). Fitur ini **dimatikan** secara bawaan; pola `signature` dan izin dikonfirmasi pemilik 2026-11-28, dan aktivasi production menunggu validasi terkontrol (PRD OD-9 dan OD-10).
 
+Sumber data ketiga (milestone M8): **kelola data lapangan** lewat aplikasi internal AVM (`venue-owner/venue-field` dan `field-list`, §3.8). Ini satu-satunya jalur **tulis** ke AYO di layanan ini; dimatikan secara bawaan (`AVM_WRITE_ENABLED=false`) dan production menuntut `AVM_ALLOW_PRODUCTION=true`. Booking tetap hanya dibaca.
+
 ## 2. Konfigurasi
 
 Dibaca dari environment (`EnvironmentFile=/etc/ayo-sync/env`). Aplikasi wajib gagal start dengan pesan jelas bila nilai wajib kosong atau tidak valid.
@@ -56,6 +58,10 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | `AYO_PRIVATE_KEY` | (wajib bila memakai Open API) | Kunci penanda tangan HMAC-SHA512. Rahasia; jangan di-commit |
 | `AYO_API_TOKEN` | (wajib bila memakai Open API) | Token API Open API. Rahasia; jangan di-commit |
 | `AYO_WRITE_ENABLED` | `false` | Pengaman tambahan endpoint tulis (`create-reservation`, `cancel-reservation`). Harus `true` **dan** `--confirm-write` (dan `--confirm-production` saat production) sebelum request tulis dikirim |
+| `AVM_WRITE_ENABLED` | `false` | Mengaktifkan **kelola lapangan** (tulis `venue-owner/venue-field`, §3.8, §7.9). Saat `AYO_ENV=production` juga wajib `AVM_ALLOW_PRODUCTION=true`, jika tidak aplikasi menolak start |
+| `AVM_ALLOW_PRODUCTION` | `false` | Pengaman ganda: menyetujui tulis AVM di `AYO_ENV=production` |
+| `AYO_AVM_BASE_URL` | host AVM sesuai `AYO_ENV` | Akar host AVM internal (tanpa path). Sandbox `https://beta-1.ayodev.xyz`, production `https://api-new.ayo.co.id` |
+| `AYO_AVM_TOKEN_FILE` | `/etc/ayo-sync/avm_mobile_token.<env>` | Berkas token sesi AVM (satu baris), **terpisah per lingkungan**. Izin 600, milik `ayo`. Tidak pernah di-log |
 | `AYO_WEBHOOK_ENABLED` | `false` | Mengaktifkan penerima webhook "Notify Booking" dari AYO (§7.8). Bawaan mati sampai URL didaftarkan ke AYO |
 | `AYO_WEBHOOK_AUTH` | `signature` | Mode autentikasi webhook: `signature` (header `X-AYO-Signature`) atau `path` (secret di URL). Lihat §7.8 |
 | `AYO_WEBHOOK_SECRET` | (wajib bila webhook aktif) | Minimal 32 karakter, hanya `A-Za-z0-9_-` (aman untuk URL). Rahasia; jangan di-commit |
@@ -276,6 +282,49 @@ Open API resmi untuk production adalah **M7**; pemilih `AYO_CALENDAR_SOURCE` /
 (`customer-lists`) memakai signature dengan **pola yang sama** dengan modul ini
 (dihitung ulang tiap halaman) dan token `mobile_token` kalender.
 
+### 3.8 Kelola lapangan (AVM internal, tulis)
+
+Klien: `app/ayo_avm.py`. Ini **satu-satunya jalur tulis** ke AYO di layanan ini
+(selain CLI Open API di §3.7, yang terpisah). Teruji **sandbox** 2026-11-30
+(venue `1330`); production **belum** (menunggu OD-12). Bukti lengkap ada di
+`docs/API_CRM.md` §14.3.
+
+**Endpoint** (host dari `AYO_AVM_BASE_URL`):
+
+| Metode | Path | Fungsi |
+|---|---|---|
+| `POST` | `/api/v2/venue-owner/venue-field?signature=` | Simpan lapangan (create/update). Autentikasi cukup `mobile_token`; `signature` dikirim kosong |
+| `GET` | `/api/v2/venue_booking/path?url_path=venue/{venue_id}/field-list&mobile_token=...` | Daftar lapangan (baca, untuk sinkronisasi lokal) |
+
+**Bentuk request simpan:**
+
+- Update: `application/x-www-form-urlencoded`, body memuat `field_id`.
+- Create: `multipart/form-data`, wajib satu file gambar pada part
+  `images[0]` (PNG/JPEG valid).
+
+Pasangan form (urutan penting) dibangun oleh `build_field_form`: `field_id`
+(hanya update), `venue_id`, `name`, `description`, `sport_ids` (**string JSON**
+mis. `[12]`), `field_type`, `field_mat_type`, `duration_per_session`,
+`base_price`, `strike_price`, `specific_prices` (string JSON), `is_active`
+(0/1), `is_duplicate`, `is_web` (`true`/`false`), `holiday_prices[i][...]`,
+`ordered_network_images[0][order]`, `ordered_network_images[0][id]`,
+`mobile_token`, `special_notes`.
+
+**Klasifikasi respons** (`AvmClient._parse`): HTTP 401/403 atau body
+`status_code` 401/403 → `AvmAuthError`; pesan "Hak Akses" → `AvmAccessError`
+(token sah, tanpa akses venue); `error:true` **atau** `status_code` bukan 200 →
+`AvmPayloadError` (pesan AYO aman ditampilkan). Sukses **hanya** bila `error`
+bukan `true` **dan** `status_code` 200. Respons create tidak memuat `field_id`
+baru; ID baru ditebak dengan membandingkan `field-list` sebelum/sesudah simpan.
+
+**Pengaman tulis:** `AVM_WRITE_ENABLED=false` (bawaan) → `POST /fields` dan
+`PATCH /fields/{field_id}` menjawab `403 write_disabled` tanpa memanggil AYO.
+Di `AYO_ENV=production`, `AVM_WRITE_ENABLED=true` tanpa `AVM_ALLOW_PRODUCTION=true`
+membuat aplikasi **menolak start**.
+
+Aturan §3.1 berlaku sama: URL, body, dan `mobile_token` tidak boleh dicetak atau
+di-log (logger httpx/httpcore/urllib3 diset WARNING+).
+
 ## 4. Model data (SQLite)
 
 Pragma saat membuka koneksi: `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=30000`, `foreign_keys=ON`.
@@ -288,7 +337,18 @@ CREATE TABLE IF NOT EXISTS fields (
   session_duration INTEGER NOT NULL DEFAULT 60,   -- menit
   open_time        TEXT    NOT NULL,              -- 'HH:MM'
   close_time       TEXT    NOT NULL,              -- 'HH:MM'
-  updated_at       TEXT    NOT NULL               -- UTC ISO 8601 'Z'
+  updated_at       TEXT    NOT NULL,              -- UTC ISO 8601 'Z'
+  -- Kolom manajemen (M8), diisi dari field-list AVM; ditambah lewat migrasi
+  -- idempoten ALTER TABLE ADD COLUMN agar DB lama aman (tidak menghapus data).
+  description      TEXT,
+  base_price       INTEGER,
+  strike_price     INTEGER,
+  is_active        INTEGER,
+  field_type       TEXT,
+  field_mat_type   TEXT,
+  sport_ids        TEXT,                          -- JSON array, mis. '[12]'
+  image_id         INTEGER,
+  managed_at       TEXT                           -- UTC ISO 8601 'Z'
 );
 
 CREATE TABLE IF NOT EXISTS bookings (
@@ -427,7 +487,7 @@ Tugas latar belakang yang dimulai di `lifespan` aplikasi dan berhenti bersih saa
 
 Satu transaksi per pemanggilan. Hanya dipanggil setelah respons lolos §3.3.
 
-1. Untuk tiap lapangan `f` di `data`: upsert `fields` (nama, olahraga, durasi sesi, `open_time`/`close_time` dari `f.start_time`/`f.end_time`). Catat `fields_seen`.
+1. Untuk tiap lapangan `f` di `data`: upsert `fields` (nama, olahraga, durasi sesi, `open_time`/`close_time` dari `f.start_time`/`f.end_time`). Catat `fields_seen`. Sinkron kalender **tidak** menyentuh kolom manajemen (M8, §3.8); sebaliknya, sinkron `field-list` (§7.9) **tidak** menimpa `open_time`/`close_time`.
 2. Untuk tiap booking `b` pada `f.data`: normalisasi (§3.5), tambahkan kunci ke `present`, lalu:
    - Tidak ada di DB → `INSERT`; event `created`.
    - Ada, dan `removed_at` terisi → `UPDATE`, kosongkan `removed_at`; event `restored`.
@@ -523,13 +583,16 @@ Dasar: JSON, UTF-8. Seluruh endpoint kecuali `/health` dan webhook (§7.8) memer
 | Method | Path | Fungsi | Bagian |
 |---|---|---|---|
 | GET | `/health` | Status sinkronisasi: `ok`, `stale`, `auth_failed` (tanpa kunci) | 7.1 |
-| GET | `/fields` | Daftar lapangan | 7.2 |
+| GET | `/fields` | Daftar lapangan (opsional `detail=true`) | 7.2 |
 | GET | `/schedule` | Jadwal per rentang tanggal | 7.3 |
 | GET | `/changes?since=` | Sinkronisasi inkremental memakai nomor urut event | 7.4 |
 | GET | `/schedule/availability` | Status tiap lapangan untuk tanggal, jam, dan durasi; mengambil ulang tanggal terkait dari AYO bila data lebih tua dari 30 detik (satu pengambilan dibagi bersama, batas tunggu pendek) | 7.5, 6.5 |
 | GET | `/schedule/availability/day` | Seluruh slot satu hari per lapangan | 7.6 |
 | GET | `/customer` | Daftar pelanggan (akun AYO dan tamu) | 7.7 |
 | POST | `/webhooks/ayo/{token}` | Penerima notifikasi booking dari AYO (autentikasi sendiri, tanpa `X-API-Key`) | 7.8 |
+| POST | `/fields/sync` | Segarkan tabel `fields` lokal dari AYO (`field-list`) | 7.9 |
+| POST | `/fields` | Tambah lapangan (tulis ke AYO; gate `AVM_WRITE_ENABLED`) | 7.9 |
+| PATCH | `/fields/{field_id}` | Ubah lapangan (tulis ke AYO; gate `AVM_WRITE_ENABLED`) | 7.9 |
 
 Path dengan dan tanpa garis miring akhir (`/schedule` dan `/schedule/`) wajib dilayani langsung **tanpa redirect**, karena redirect dapat menghilangkan header `X-API-Key` pada sebagian klien HTTP. Rute `/schedule/availability` dan `/schedule/availability/day` tidak boleh bentrok dengan `/schedule`.
 
@@ -543,9 +606,17 @@ Format error:
 |---|---|---|
 | 401 | `unauthorized` | Kunci tidak ada atau salah |
 | 403 | `feature_disabled` | `GET /customer` dipanggil saat `AYO_EXPOSE_CUSTOMER=false` |
+| 403 | `write_disabled` | `POST /fields`/`PATCH /fields/{id}` saat `AVM_WRITE_ENABLED=false` |
+| 403 | `ayo_no_access` | Token AYO sah tetapi tidak punya hak akses ke venue |
+| 404 | `not_found` | `PATCH /fields/{id}` untuk field yang tidak ada di tabel lokal |
 | 422 | `invalid_parameter` | Parameter tidak valid |
 | 422 | `date_out_of_window` | Tanggal melebihi jendela (hanya untuk `/schedule/availability*`) |
+| 422 | `image_required` | Create/update lapangan tanpa gambar (`image` atau `image_id`) |
+| 422 | `ayo_rejected` | Payload ditolak AYO (pesan AYO ditampilkan apa adanya) |
+| 502 | `ayo_auth_failed` | Token AYO ditolak/kedaluwarsa saat kelola lapangan |
+| 502 | `ayo_unavailable` | Gagal menghubungi AYO |
 | 503 | `service_unavailable` | Database tidak dapat diakses |
+| 503 | `ayo_token_missing` | Berkas token AYO belum ada/kosong |
 | 500 | `internal_error` | Kesalahan tak terduga (pesan generik, tanpa detail internal) |
 
 ### 7.1 `GET /health` (tanpa kunci)
@@ -563,6 +634,11 @@ Format error:
 { "fields": [ { "field_id": 10479, "name": "Lapangan A", "sport": "Padel",
                 "session_duration": 60, "open_time": "07:00", "close_time": "22:00" } ] }
 ```
+
+Dengan `detail=true`, tiap lapangan menambah kolom manajemen (M8):
+`description`, `base_price`, `strike_price`, `is_active`, `field_type`,
+`field_mat_type`, `sport_ids`, `image_id`, `managed_at`. Tanpa `detail`, bentuk
+lama dipertahankan (kompatibel).
 
 ### 7.3 `GET /schedule`
 
@@ -749,6 +825,40 @@ untuk seluruh domain `api.fitcitypadel.com` (`log { output discard }`; Caddy 2.6
 tidak bisa membatasi log per-path, dan tanpa direktif ini pun Caddy tidak
 menulis log akses).
 
+### 7.9 Kelola lapangan (M8)
+
+Memerlukan `X-API-Key`. Detail endpoint dan bentuk form ada di §3.8.
+
+**`POST /fields/sync`** → panggil `field-list` AYO lalu upsert tabel lokal.
+Tidak menimpa `open_time`/`close_time` (dikelola sinkron kalender).
+
+```json
+{ "synced": true, "created": 0, "updated": 6, "total": 6, "at": "2026-12-01T03:00:00Z" }
+```
+
+**`POST /fields`** → tambah lapangan. Body `multipart/form-data` dengan file
+`image` (atau JSON dengan `image_id` gambar yang sudah ada). Wajib `name` dan
+gambar. Sukses:
+
+```json
+{ "saved": true, "action": "created", "field_id": 1687, "message": "Berhasil menyimpan Data", "synced": true }
+```
+
+**`PATCH /fields/{field_id}`** → ubah lapangan. Body JSON atau form (gambar
+opsional). Field yang tidak dikirim memakai nilai baris lokal; `field_id` harus
+ada di tabel lokal (selain itu 404). Sukses: `{"saved": true, "action": "updated", ...}`.
+
+Catatan:
+
+- Gate tulis: `403 write_disabled` bila `AVM_WRITE_ENABLED=false` (tanpa
+  memanggil AYO).
+- Sesudah create/update sukses, baris lokal disegarkan dari `field-list`. Bila
+  penyegaran gagal, penulisan tetap sukses dan respons memuat `synced:false`.
+- `field_id` baru pada create ditebak dari selisih `field-list` sebelum/sesudah;
+  bisa `null` bila tak dapat ditentukan (penulisan tetap sukses).
+- Tidak ada penghapusan lapangan. Lapangan yang hilang di AYO dibiarkan apa
+  adanya.
+
 ## 8. Keamanan
 
 - Aplikasi bind ke `127.0.0.1`; hanya Caddy (443) yang terbuka ke internet. Firewall: 22, 80, 443.
@@ -762,6 +872,8 @@ menulis log akses).
 - Nama dan ID pelanggan hanya di `/schedule`, `/changes`, dan `/customer` (bila `AYO_EXPOSE_CUSTOMER=true`). `/schedule/availability` dan `/schedule/availability/day` tidak pernah memuatnya.
 - Telepon dan email pelanggan hanya tampil bila `AYO_EXPOSE_CUSTOMER_CONTACT=true` (bawaan `false`). Keduanya tidak pernah masuk log, `/health`, atau `booking_events`.
 - Token pelanggan **memakai berkas yang sama** dengan kalender, `/etc/ayo-sync/mobile_token` (izin 600, milik `ayo`). Kredensial penanda tangan (`customer_private_key`) memakai file terpisah dengan aturan yang sama.
+- Token AVM (kelola lapangan) memakai berkas **terpisah per lingkungan** (`/etc/ayo-sync/avm_mobile_token.<env>`, izin 600, milik `ayo`) agar token sandbox tidak pernah terpakai di production. Token ini tidak pernah diteruskan ke klien API dan tidak muncul di log atau respons.
+- Penulisan lapangan gagal-tertutup: `AVM_WRITE_ENABLED=false` secara bawaan, dan production menuntut `AVM_ALLOW_PRODUCTION=true` (aplikasi menolak start bila tidak).
 - Database dan berkas backup berisi data pribadi bila fitur pelanggan aktif: direktori backup berizin 700 milik `ayo`, dan backup tidak boleh disalin ke layanan pihak ketiga tanpa persetujuan pemilik.
 
 ## 9. Deploy
@@ -774,6 +886,7 @@ menulis log akses).
 | Database | `/var/lib/ayo-sync/bookings.db` |
 | Konfigurasi | `/etc/ayo-sync/env` (600) |
 | Token AYO | `/etc/ayo-sync/mobile_token` (600) |
+| Token AVM (per lingkungan) | `/etc/ayo-sync/avm_mobile_token.sandbox` dan `.production` (600); hanya bila `AVM_WRITE_ENABLED=true` |
 | Backup | `/var/backups/ayo-sync/` |
 | User sistem | `ayo` (tanpa login shell) |
 
@@ -889,6 +1002,11 @@ Test memakai `tests/mock_ayo.py` (server lokal yang meniru endpoint kalender, re
 | T31 | `AYO_CUSTOMER_ENABLED=false`: tidak ada satu pun request ke host pelanggan (dihitung di mock) | M6 |
 | T32 | Batas laju API: permintaan melebihi `API_RATE_LIMIT` per jendela per kunci → 429 `rate_limited`; kunci lain dan `/health` tidak terpengaruh; jendela pulih setelah `API_RATE_WINDOW` | M5 |
 | T33 | Pekerjaan SQLite dijalankan di thread lain lewat `db.run_blocking`; kunci bersama menyerialkan akses ke satu koneksi | M5 |
+| T34 | `POST /fields/sync`: `field-list` dipanggil, tabel lokal di-upsert; `open_time`/`close_time` **tidak** ditimpa; tanpa kunci → 401; token ditolak → 502; token belum ada → 503 | M8 |
+| T35 | Migrasi `fields`: `init_schema` menambah kolom manajemen ke tabel lama lewat `ALTER TABLE ADD COLUMN` dan idempoten | M8 |
+| T36 | `POST /fields`: multipart `image` → body AYO memuat part `images[0]`; create JSON dengan `image_id`; tanpa gambar → 422 `image_required`; body AYO memuat `field_id`; ID baru ditebak dari `field-list` | M8 |
+| T37 | `PATCH /fields/{id}`: body form-urlencoded penuh (memuat `field_id`), nilai tak dikirim memakai baris lokal; field tak ada → 404 `not_found`; `AYO_WRITE_ENABLED=false` → 403 `write_disabled` tanpa memanggil AYO | M8 |
+| T38 | Pemetaan error AYO: `ayo_rejected` (422, pesan AYO), `ayo_auth_failed` (502), `ayo_no_access` (403); token AVM uji tidak muncul di log | M8 |
 
 Kriteria penerimaan per milestone:
 
@@ -897,6 +1015,7 @@ Kriteria penerimaan per milestone:
 - **M2 tambahan**: satu putaran `python -m app.sync --once` terhadap AYO asli (atas persetujuan pemilik) berhasil; hasilnya dilaporkan, termasuk status booking yang terlihat.
 - **M5**: layanan hidup otomatis setelah `reboot`; `https://api.fitcitypadel.com/health` merespons; backup pertama terbentuk; uji 20 pemanggil bersamaan `/schedule/availability` memenuhi NFR-3; RAM total ≤ ~200 MB; token uji tidak ada di `journalctl`.
 - **M6** (hanya setelah OD-9 dan OD-10 terjawab): T23 sampai T31 lulus; satu sinkronisasi penuh terhadap AYO asli atas persetujuan pemilik, dengan jumlah pelanggan tersimpan mendekati `total` dari AYO; batas `limit` yang diterima AYO dicatat (OD-11); `/health.customers` sehat; tidak ada data pribadi di `journalctl`.
+- **M8**: T34 sampai T38 lulus; uji terkontrol di **sandbox AYO** (satu update no-op dan satu create lapangan uji, atas persetujuan pemilik) berhasil; production hanya setelah OD-12 disetujui; token AVM tidak ada di `journalctl`.
 
 ---
 

@@ -6,7 +6,7 @@ Urutan baca: `AGENTS.md` (file ini) → `PRD.md` (apa dan kenapa) → `SPECS.md`
 Jika isi tiga file bertentangan, yang berlaku: AGENTS.md (aturan keselamatan) > SPECS.md > PRD.md.
 Jika ragu, tanya pemilik. Jangan menebak, terutama untuk hal yang menyangkut data pelanggan, rahasia, atau server.
 
-Versi: 1.0 (23 November 2026)
+Versi: 1.1 (1 Desember 2026) — menambah kelola data lapangan (venue-field) lewat dashboard.
 
 ---
 
@@ -16,16 +16,22 @@ Layanan kecil di VPS yang:
 
 1. mengambil kalender booking venue milik pemilik dari AYO untuk 30 hari ke depan (rolling),
 2. menyimpannya di database dan mencatat setiap perubahan booking,
-3. menyediakan REST API agar aplikasi pemilik (di server lain) dapat membaca jadwal dan mengecek ketersediaan lapangan berdasarkan tanggal dan jam.
+3. menyediakan REST API agar aplikasi pemilik (di server lain) dapat membaca jadwal dan mengecek ketersediaan lapangan berdasarkan tanggal dan jam,
+4. mengelola (menambah dan mengubah) **data lapangan** milik venue sendiri lewat dashboard pemilik, yang diteruskan ke AYO (lihat §4.2a).
 
-Layanan ini hanya membaca dari AYO. Ia tidak membuat, mengubah, atau membatalkan booking di AYO.
+Layanan ini **tidak** membuat, mengubah, atau membatalkan **booking** di AYO. Yang boleh ditulis hanya **data lapangan** (venue-field) dan hanya atas perintah pemilik dari dashboard. Booking tetap hanya dibaca.
 
 Data venue (bukan rahasia, tetapi jangan dipakai di luar proyek ini):
 
-- Venue ID: `3749`
+- Venue ID: `3749` (production). Sandbox AVM memakai venue `1330`.
 - API produksi: `https://api.fitcitypadel.com` (Caddy, HTTPS)
 - Lapangan: `10479` sampai `10484` (Lapangan A sampai F), olahraga Padel, sesi 60 menit, jam buka mengikuti respons AYO (observasi 2026-11-23: 08:00 sampai 23:00; selalu dibaca dari respons, jangan di-hardcode)
-- Sumber data: endpoint internal aplikasi AYO (`reservations-calendar`) yang memakai `mobile_token` milik pemilik. Pemilik sudah mengonfirmasi ke AYO bahwa pemakaian ini diizinkan hanya untuk venue miliknya sendiri. Sumber kedua (opsional, M6): daftar pelanggan di `gateway.ayo.co.id`. **Belum boleh dikerjakan** sebelum izin dan cara `signature`-nya dikonfirmasi AYO (PRD OD-9 dan OD-10).
+- Sumber data: endpoint internal aplikasi AYO yang memakai `mobile_token` milik pemilik:
+  - kalender booking: `reservations-calendar` (baca),
+  - data lapangan: `venue-owner/venue-field` (baca/tulis) dan `field-list` (baca).
+  - Pemilik sudah mengonfirmasi ke AYO bahwa pemakaian ini diizinkan hanya untuk venue miliknya sendiri.
+- Host AVM internal diturunkan dari `AYO_ENV`: sandbox `https://beta-1.ayodev.xyz`, production `https://api-new.ayo.co.id` (bukan Open API resmi).
+- Sumber ketiga (opsional, M6): daftar pelanggan di `gateway.ayo.co.id`. Izin dan cara `signature` sudah dikonfirmasi pemilik (2026-11-28, PRD OD-9 dan OD-10); fitur tetap mati sampai validasi terkontrol.
 
 ## 2. Lingkungan
 
@@ -42,7 +48,10 @@ ayo-booking-sync/
   app/
     config.py        # baca environment, validasi
     clock.py         # now() yang bisa diganti saat test
-    ayo_client.py    # panggil AYO, validasi respons, deteksi error token
+    ayo_client.py    # panggil AYO (kalender), validasi respons, deteksi error token
+    ayo_avm.py       # klien AYO AVM internal: venue-field (baca/tulis) & field-list
+    fields_sync.py   # upsert tabel fields lokal + save_and_sync (tulis lalu segarkan)
+    field_payload.py # normalisasi input dashboard -> payload AVM
     db.py            # koneksi, skema, transaksi
     sync.py          # parser, diff, scheduler, coalescing
     availability.py  # perhitungan ketersediaan
@@ -78,6 +87,15 @@ Lokasi di server (lihat SPECS §9): kode `/opt/ayo-sync`, data `/var/lib/ayo-syn
 - Jika AYO membalas 401 atau 403, anggap token kedaluwarsa: berhenti polling agresif, tandai `auth_failed`, dan beri tahu pemilik. Jangan mencoba menebak atau mengambil token dengan cara lain.
 - Jangan membongkar (reverse engineering atau decompile) aplikasi AYO, menyadap lalu memakai ulang `signature` dari aplikasi, atau menebak algoritma tanda tangan. Jika sebuah endpoint meminta `signature` yang belum didokumentasikan, minta pemilik menanyakan ke AYO.
 
+### 4.2a Interaksi tulis dengan AYO (kelola lapangan)
+
+- Yang boleh ditulis ke AYO **hanya data lapangan** (endpoint internal `venue-owner/venue-field`) dan hanya sebagai terusan perintah pemilik dari dashboard. Booking tidak boleh ditulis.
+- Hanya dua endpoint lapangan yang boleh dipanggil: `venue-owner/venue-field` (simpan) dan `field-list` (baca). Jangan menjelajah endpoint AVM lain.
+- Penulisan **dimatikan secara bawaan** (`AVM_WRITE_ENABLED=false`). Di `AYO_ENV=production` penulisan juga menuntut `AVM_ALLOW_PRODUCTION=true`, jika tidak aplikasi menolak start.
+- Token AVM dibaca dari berkas terpisah per lingkungan (`AYO_AVM_TOKEN_FILE`, bawaan `/etc/ayo-sync/avm_mobile_token.<env>`). Jangan menaruh token di kode, git, log, atau chat.
+- Uji tulis memakai `tests/mock_ayo.py`. Uji ke AVM asli hanya bila pemilik meminta, maksimal beberapa request (satu update no-op dan satu create di sandbox), dan hasilnya dilaporkan.
+- Jangan menebak algoritma `signature` AVM. Endpoint lapangan ini tidak memakai `signature` (dikirim kosong); bila AYO menuntutnya, minta pemilik menanyakan ke AYO.
+
 ### 4.3 Data
 
 - Jangan menghapus data booking. Booking yang tidak muncul lagi hanya ditandai `removed_at`.
@@ -112,7 +130,7 @@ Aturan keselamatan tambahan:
 ## 5. Cara kerja
 
 1. Baca ketiga dokumen. Catat pertanyaan terbuka (PRD §9) yang menghalangi pekerjaanmu.
-2. Kerjakan berurutan per milestone (M0 sampai M5, lihat PRD §7; M6 hanya setelah OD-9 dan OD-10 terjawab). Jangan melompat.
+2. Kerjakan berurutan per milestone (lihat PRD §7). M6 (pelanggan) hanya setelah OD-9 dan OD-10 terjawab; M7 (Open API) dan M8 (kelola lapangan) sesuai kesepakatan pemilik. Jangan melompat.
 3. Untuk tiap milestone: tulis rencana singkat → implementasi dalam langkah kecil → jalankan test → tulis laporan → tunggu persetujuan pemilik sebelum lanjut atau sebelum deploy ke produksi.
 4. Commit kecil dengan pesan jelas. Satu commit, satu tujuan.
 5. Setelah deploy, verifikasi dengan `systemctl status`, `journalctl`, dan `GET /health`, lalu laporkan hasilnya.
@@ -151,6 +169,9 @@ Aturan keselamatan tambahan:
 - Parameter lapangan dikirim berulang: `field_ids[]=10479&field_ids[]=10480&...`.
 - `mobile_token` adalah token sesi aplikasi dan bisa kedaluwarsa kapan saja. Masa berlakunya belum diketahui.
 - Daftar pelanggan (M6): `id` pelanggan sama dengan `user_id` pada booking kalender, dan `customer_id = 0` pada booking berarti reservasi manual atau tamu tanpa akun. Telepon berformat `62…` tanpa tanda `+`. `signature` pada respons bernilai `null`, tetapi **request**-nya memerlukan `signature` yang algoritmanya belum diketahui. Paginasi berbasis offset dan bisa bergeser saat data berubah; `total` dipakai untuk menentukan akhir. `credit_balance` dan `avatar` tidak boleh diekspos.
+- Lapangan AVM (`venue-owner/venue-field`, teruji **sandbox** 2026-11-30): autentikasi cukup `mobile_token` (param `signature=` dikirim kosong). Update = `application/x-www-form-urlencoded` dengan `field_id`; create = `multipart/form-data` dengan file gambar pada part `images[0]` (tanpa file → `"Wajib Upload Gambar"`). `sport_ids`/`specific_prices` dikirim sebagai **string JSON**, bukan array berindeks.
+- Respons AVM memakai `error:false` + `status_code:201` untuk penolakan (mis. `"Wajib Upload Gambar"`), jadi sukses **hanya** bila `error` bukan `true` dan status 200. Token kosong/salah → `403 "Invalid Credential"`; token sah tanpa akses venue → `201 "Anda Tidak Memiliki Hak Akses..."`.
+- Respons create AVM **tidak** mengembalikan `field_id` baru; layanan menebak ID baru dengan membandingkan `field-list` sebelum dan sesudah simpan.
 
 ## 10. Format laporan ke pemilik
 
@@ -165,4 +186,4 @@ Bahasa Indonesia, ringkas, dengan urutan:
 
 ## 11. Yang harus ditanyakan ke pemilik (jangan diputuskan sendiri)
 
-Lihat PRD §9. Ringkasnya: zona waktu venue, status booking batal yang sebenarnya, masa berlaku token, izin dan cara `signature` untuk daftar pelanggan (OD-9, OD-10), data kontak yang boleh diekspos (OD-8), arti `venue_id=0` dan batas `limit` (OD-11), dan apakah pesanan dari aplikasi pemilik nanti dikirim ke AYO lewat API resmi. Domain sudah ditetapkan (`api.fitcitypadel.com`); pastikan DNS mengarah ke VPS sebelum menjalankan Caddy.
+Lihat PRD §9. Ringkasnya: zona waktu venue, status booking batal yang sebenarnya, masa berlaku token, izin dan cara `signature` untuk daftar pelanggan (OD-9, OD-10), data kontak yang boleh diekspos (OD-8), arti `venue_id=0` dan batas `limit` (OD-11), apakah pesanan dari aplikasi pemilik nanti dikirim ke AYO lewat API resmi, dan **persetujuan menulis data lapangan ke AYO production** (OD-12). Domain sudah ditetapkan (`api.fitcitypadel.com`); pastikan DNS mengarah ke VPS sebelum menjalankan Caddy.
