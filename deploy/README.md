@@ -21,6 +21,32 @@ sudo chmod 600 /etc/ayo-sync/env
 sudo cat /etc/ayo-sync/env    # JANGAN bagikan isinya
 ```
 
+## 1a. Cara tercepat: salin profil lengkap siap isi
+
+Dua template sudah memuat **semua** variabel dengan nilai bawaan, sehingga kamu
+cukup mengisi baris bertanda `ISI:`:
+
+- `deploy/env.production.example` — `AYO_ENV=production`, DB produksi, tulis
+  lapangan production aktif (menuntut `AVM_ALLOW_PRODUCTION=true`).
+- `deploy/env.sandbox.example` — `AYO_ENV=sandbox`, DB terpisah
+  (`sandbox.db`), tulis lapangan ke sandbox (venue 1330).
+
+```bash
+# pilih salah satu, salin ke tempat resmi
+sudo install -m 600 -o ayo -g ayo /opt/ayo-sync/deploy/env.production.example /etc/ayo-sync/env
+# lalu isi rahasia (jangan lewat chat)
+sudo nano /etc/ayo-sync/env
+sudo chmod 600 /etc/ayo-sync/env
+sudo systemctl restart ayo-sync
+sudo journalctl -u ayo-sync -n 30 --no-pager | grep -E "\[AYO\]|\[AVM\]"
+```
+
+Perbedaan kedua profil hanya 3 baris: `AYO_ENV`, `AYO_DB_PATH`,
+`AVM_ALLOW_PRODUCTION`. **Kalender selalu production** (host internal AYO,
+`AYO_CALENDAR_BASE_URL`); yang mengikuti `AYO_ENV` hanya host/venue/token
+**lapangan (AVM)**. Daftar variabel lengkap ada di SPECS §2; prosedur token AVM
+di `docs/RUNBOOK.md`.
+
 ## 1b. Berpindah sandbox ↔ production (tanpa ubah kode)
 
 Penanda tunggal: `AYO_ENV` (`sandbox`|`production`). Seluruh host AYO Open API
