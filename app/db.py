@@ -84,9 +84,33 @@ CREATE TABLE IF NOT EXISTS fields (
   open_time        TEXT    NOT NULL,
   close_time       TEXT    NOT NULL,
   updated_at       TEXT    NOT NULL,
+  description      TEXT,
+  base_price       INTEGER,
+  strike_price     INTEGER,
+  is_active        INTEGER,
+  field_type       TEXT,
+  field_mat_type   TEXT,
+  sport_ids        TEXT,
+  image_id         INTEGER,
+  managed_at       TEXT,
   PRIMARY KEY (tenant_id, field_id)
 );
 """
+
+# Kolom manajemen lapangan yang ditambahkan setelah tabel ``fields`` sudah ada
+# di produksi. Ditambahkan idempoten (ALTER TABLE ... ADD COLUMN) saat start;
+# tidak pernah menghapus atau menimpa data lama.
+FIELD_EXTRA_COLUMNS = {
+    "description": "TEXT",
+    "base_price": "INTEGER",
+    "strike_price": "INTEGER",
+    "is_active": "INTEGER",
+    "field_type": "TEXT",
+    "field_mat_type": "TEXT",
+    "sport_ids": "TEXT",
+    "image_id": "INTEGER",
+    "managed_at": "TEXT",
+}
 
 BOOKINGS_TABLE = """
 CREATE TABLE IF NOT EXISTS bookings (
@@ -245,6 +269,16 @@ def _columns(conn: sqlite3.Connection, table: str) -> list[str]:
     return [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
 
 
+def _ensure_columns(
+    conn: sqlite3.Connection, table: str, columns: dict[str, str]
+) -> None:
+    """Tambahkan kolom yang belum ada (idempoten; tidak menghapus data)."""
+    existing = set(_columns(conn, table))
+    for name, sql_type in columns.items():
+        if name not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
+
+
 def pending_migrations(conn: sqlite3.Connection) -> list[str]:
     """Daftar tabel lama yang belum memiliki kolom ``tenant_id`` (hanya baca)."""
     pending: list[str] = []
@@ -346,6 +380,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
     migrate_legacy(conn)
     with conn:
         conn.executescript(SCHEMA)
+        # DB lama: tambahkan kolom manajemen lapangan bila belum ada.
+        _ensure_columns(conn, "fields", FIELD_EXTRA_COLUMNS)
 
 
 # --------------------------------------------------------------------------

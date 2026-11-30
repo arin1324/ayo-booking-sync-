@@ -1,0 +1,193 @@
+"""Sinkronisasi tabel fields lokal dari AVM field-list."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import api
+from app.ayo_avm import AvmClient
+from app.fields_sync import sync_fields, upsert_fields
+from tests.mock_ayo import MockAyo
+
+API_KEY = "k" * 32
+TOKEN = "TOKEN-UJI"
+TS = "2026-12-01T00:00:00Z"
+TS2 = "2026-12-01T01:00:00Z"
+
+FIELD = {
+    "id": 1686,
+    "name": "Lapangan D",
+    "description": "indoor",
+    "base_price": 250000,
+    "strike_price": 300000,
+    "is_active": 1,
+    "field_type": "indoor",
+    "field_mat_type": "rumput",
+    "sport_ids": [12],
+    "duration_per_session": 60,
+    "images": [{"id": 2440}],
+    "status": "ACTIVE",
+}
+
+OK_BODY = {"error": False, "message": "Berhasil Mengambil Data", "status_code": 200}
+
+
+@pytest.fixture
+def mock() -> MockAyo:
+    server = MockAyo().start()
+    try:
+        yield server
+    finally:
+        server.stop()
+
+
+def _row(conn, field_id: int = 1686):
+    return conn.execute(
+        "SELECT * FROM fields WHERE tenant_id = 1 AND field_id = ?", (field_id,)
+    ).fetchone()
+
+
+def test_init_schema_adds_missing_columns_to_old_table(tmp_path):
+    import sqlite3
+
+    from app import db
+
+    connection = sqlite3.connect(str(tmp_path / "old.db"))
+    connection.execute(
+        "CREATE TABLE fields (tenant_id INTEGER NOT NULL DEFAULT 1, "
+        "field_id INTEGER NOT NULL, name TEXT NOT NULL, sport TEXT, "
+        "session_duration INTEGER NOT NULL DEFAULT 60, open_time TEXT NOT NULL, "
+        "close_time TEXT NOT NULL, updated_at TEXT NOT NULL, "
+        "PRIMARY KEY (tenant_id, field_id))"
+    )
+    connection.commit()
+
+    db.init_schema(connection)  # menambah kolom yang belum ada
+    db.init_schema(connection)  # idempoten
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(fields)")}
+    assert {"base_price", "is_active", "sport_ids", "managed_at"} <= columns
+    connection.close()
+
+
+def test_upsert_inserts_management_columns(conn):
+    summary = upsert_fields(conn, [FIELD], ts=TS, tenant_id=1)
+    assert summary == {"created": 1, "updated": 0, "total": 1}
+    row = _row(conn)
+    assert row["name"] == "Lapangan D"
+    assert row["base_price"] == 250000
+    assert row["strike_price"] == 300000
+    assert row["is_active"] == 1
+    assert row["sport_ids"] == "[12]"
+    assert row["image_id"] == 2440
+    assert row["managed_at"] == TS
+
+
+def test_upsert_updates_existing_row(conn):
+    upsert_fields(conn, [FIELD], ts=TS, tenant_id=1)
+    changed = {**FIELD, "name": "Lapangan D Baru", "base_price": 275000}
+    summary = upsert_fields(conn, [changed], ts=TS2, tenant_id=1)
+    assert summary == {"created": 0, "updated": 1, "total": 1}
+    row = _row(conn)
+    assert row["name"] == "Lapangan D Baru"
+    assert row["base_price"] == 275000
+    assert row["managed_at"] == TS2
+
+
+def test_sync_does_not_overwrite_schedule_times(conn):
+    conn.execute(
+        "INSERT INTO fields (tenant_id, field_id, name, sport, session_duration, "
+        "open_time, close_time, updated_at) VALUES (1, 1686, 'Lama', 'Padel', 60, "
+        "'08:00', '23:00', ?)",
+        (TS,),
+    )
+    conn.commit()
+    upsert_fields(conn, [FIELD], ts=TS2, tenant_id=1)
+    row = _row(conn)
+    assert row["open_time"] == "08:00"
+    assert row["close_time"] == "23:00"
+
+
+def test_sync_fields_calls_field_list(conn, mock: MockAyo):
+    mock.set_json({**OK_BODY, "data": [FIELD]})
+    client = AvmClient(base_url=mock.root_url, token_provider=lambda: TOKEN)
+    summary = sync_fields(conn, client, 1330, ts=TS, tenant_id=1)
+    assert summary["created"] == 1
+    path = mock.requests[-1]
+    assert "/api/v2/venue_booking/path" in path
+    assert "field-list" in path
+    assert "mobile_token=" in path
+
+
+def _app(make_config, mock: MockAyo, tmp_path, **overrides):
+    token_file = tmp_path / "avm_token"
+    token_file.write_text(TOKEN, encoding="utf-8")
+    cfg = make_config(
+        db_path=str(tmp_path / "app.db"),
+        api_key=API_KEY,
+        avm_base_url=mock.root_url,
+        avm_token_file=str(token_file),
+        **overrides,
+    )
+    return api.create_app(cfg, start_scheduler=False)
+
+
+def test_endpoint_sync_success_and_detail(make_config, mock, tmp_path):
+    mock.set_json({**OK_BODY, "data": [FIELD]})
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.post("/fields/sync", headers={"X-API-Key": API_KEY})
+        assert response.status_code == 200
+        body = response.json()
+        assert body["synced"] is True
+        assert body["created"] == 1
+        assert body["total"] == 1
+
+        detail = client.get(
+            "/fields", params={"detail": "true"}, headers={"X-API-Key": API_KEY}
+        ).json()["fields"]
+        assert detail[0]["field_id"] == 1686
+        assert detail[0]["base_price"] == 250000
+        assert detail[0]["sport_ids"] == [12]
+        assert detail[0]["image_id"] == 2440
+
+        plain = client.get("/fields", headers={"X-API-Key": API_KEY}).json()["fields"]
+        assert plain[0] == {
+            "field_id": 1686,
+            "name": "Lapangan D",
+            "sport": None,
+            "session_duration": 60,
+            "open_time": "00:00",
+            "close_time": "23:59",
+        }
+
+
+def test_endpoint_sync_requires_api_key(make_config, mock, tmp_path):
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        assert client.post("/fields/sync").status_code == 401
+
+
+def test_endpoint_sync_auth_failed(make_config, mock, tmp_path):
+    mock.set_json(
+        {"error": True, "message": "The Credential is Invalid", "status_code": 403}
+    )
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.post("/fields/sync", headers={"X-API-Key": API_KEY})
+        assert response.status_code == 502
+        assert response.json()["error"]["code"] == "ayo_auth_failed"
+
+
+def test_endpoint_sync_token_missing(make_config, tmp_path):
+    cfg = make_config(
+        db_path=str(tmp_path / "app.db"),
+        api_key=API_KEY,
+        avm_base_url="http://127.0.0.1:9",
+        avm_token_file=str(tmp_path / "tidak-ada"),
+    )
+    app = api.create_app(cfg, start_scheduler=False)
+    with TestClient(app) as client:
+        response = client.post("/fields/sync", headers={"X-API-Key": API_KEY})
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "ayo_token_missing"

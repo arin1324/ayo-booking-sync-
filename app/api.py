@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import logging
 import sqlite3
 import threading
@@ -20,13 +21,23 @@ from anyio import to_thread as anyio_to_thread
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__, clock, db
 from .availability import AvailabilityService, parse_hhmm
-from .ayo_client import AyoClient, FetchError, TokenFile
+from .ayo_avm import (
+    AvmAccessError,
+    AvmAuthError,
+    AvmClient,
+    AvmError,
+    AvmPayloadError,
+)
+from .ayo_client import AyoClient, AyoError, FetchError, TokenFile
 from .ayo_customer import CustomerClient
 from .config import Config
+from .field_payload import build_field_payload
+from .fields_sync import save_and_sync, sync_fields
 from .customer_signature import make_signer
 from .customer_sync import customer_scheduler_loop
 from .rate_limit import RateLimiter
@@ -62,6 +73,147 @@ def _parse_ts(value: str | None) -> datetime | None:
         return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError:
         return None
+
+
+async def _read_field_payload(
+    request: Request,
+) -> tuple[dict[str, Any], tuple[str, bytes, str] | None]:
+    """Baca input JSON atau multipart/form-data beserta file gambar (bila ada)."""
+
+    content_type = (request.headers.get("content-type") or "").lower()
+    if content_type.startswith("application/json"):
+        try:
+            data = await request.json()
+        except ValueError:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_parameter", "message": "Body JSON tidak valid."},
+            ) from None
+        if not isinstance(data, dict):
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_parameter", "message": "Body harus objek JSON."},
+            )
+        return data, None
+
+    try:
+        form = await request.form()
+    except Exception:  # noqa: BLE001 - body rusak/tidak didukung
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "invalid_parameter", "message": "Body form tidak valid."},
+        ) from None
+
+    data: dict[str, Any] = {}
+    image: tuple[str, bytes, str] | None = None
+    for key, value in form.multi_items():
+        if isinstance(value, UploadFile):
+            if key in ("image", "images[0]", "file") and image is None:
+                content = await value.read()
+                image = (
+                    value.filename or "upload",
+                    content,
+                    value.content_type or "application/octet-stream",
+                )
+            continue
+        if key in data:
+            existing = data[key]
+            data[key] = existing + [value] if isinstance(existing, list) else [existing, value]
+        else:
+            data[key] = value
+    return data, image
+
+
+def _row_to_base(row: Any) -> dict[str, Any]:
+    """Nilai dasar untuk update parsial dari baris lokal."""
+    sport_ids: Any = None
+    if row["sport_ids"]:
+        try:
+            sport_ids = json.loads(row["sport_ids"])
+        except (TypeError, ValueError):
+            sport_ids = None
+    return {
+        "name": row["name"],
+        "description": row["description"],
+        "sport_ids": sport_ids,
+        "field_type": row["field_type"],
+        "field_mat_type": row["field_mat_type"],
+        "duration_per_session": row["session_duration"],
+        "base_price": row["base_price"],
+        "strike_price": row["strike_price"],
+        "is_active": row["is_active"],
+        "image_id": row["image_id"],
+    }
+
+
+def _save_field_blocking(
+    cfg: Config,
+    provider: Any,
+    lock: threading.Lock,
+    field: dict[str, Any],
+    image: tuple[str, bytes, str] | None,
+    is_create: bool,
+) -> tuple[dict[str, Any], dict[str, int] | None, int | None]:
+    conn = provider.conn()
+    client = AvmClient(
+        base_url=cfg.avm_base_url,
+        token_provider=TokenFile(cfg.avm_token_file).read,
+        timeout=cfg.http_timeout,
+    )
+    try:
+        return save_and_sync(
+            conn,
+            client,
+            field,
+            image=image,
+            venue_id=cfg.venue_id,
+            ts=clock.utc_iso(),
+            tenant_id=cfg.tenant_id,
+            is_create=is_create,
+            lock=lock,
+        )
+    finally:
+        client.close()
+
+
+def _avm_http_error(exc: Exception) -> HTTPException:
+    """Petakan error AVM ke respons API (kode snake_case, pesan Indonesia)."""
+    if isinstance(exc, AvmAuthError):
+        return HTTPException(
+            status_code=502,
+            detail={
+                "code": "ayo_auth_failed",
+                "message": "Token AYO ditolak atau kedaluwarsa.",
+            },
+        )
+    if isinstance(exc, AvmAccessError):
+        return HTTPException(
+            status_code=403,
+            detail={
+                "code": "ayo_no_access",
+                "message": "Akun AYO tidak punya akses ke venue ini.",
+            },
+        )
+    if isinstance(exc, AvmPayloadError):
+        return HTTPException(
+            status_code=422,
+            detail={
+                "code": "ayo_rejected",
+                "message": exc.safe_message or "Permintaan ditolak AYO.",
+            },
+        )
+    if isinstance(exc, AvmError):
+        return HTTPException(
+            status_code=502,
+            detail={
+                "code": "ayo_unavailable",
+                "message": "Gagal menghubungi AYO.",
+            },
+        )
+    return HTTPException(
+        status_code=503,
+        detail={"code": "ayo_token_missing", "message": "Token AYO belum tersedia."},
+    )
 
 
 def create_app(
@@ -316,26 +468,228 @@ def create_app(
 
     # --- /fields ---------------------------------------------------------
     @app.get("/fields", dependencies=[Depends(require_api_key)])
-    def fields(request: Request) -> Any:
+    def fields(request: Request, detail: bool = Query(default=False)) -> Any:
         app_cfg: Config = request.app.state.cfg
         conn = request.app.state.db.conn()
         rows = conn.execute(
-            "SELECT field_id, name, sport, session_duration, open_time, close_time "
+            "SELECT field_id, name, sport, session_duration, open_time, close_time, "
+            "description, base_price, strike_price, is_active, field_type, "
+            "field_mat_type, sport_ids, image_id, managed_at "
             "FROM fields WHERE tenant_id = ? ORDER BY field_id",
             (app_cfg.tenant_id,),
         ).fetchall()
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            item: dict[str, Any] = {
+                "field_id": row["field_id"],
+                "name": row["name"],
+                "sport": row["sport"],
+                "session_duration": row["session_duration"],
+                "open_time": row["open_time"],
+                "close_time": row["close_time"],
+            }
+            if detail:
+                sport_ids: Any = None
+                if row["sport_ids"]:
+                    try:
+                        sport_ids = json.loads(row["sport_ids"])
+                    except (TypeError, ValueError):
+                        sport_ids = None
+                item.update(
+                    {
+                        "description": row["description"],
+                        "base_price": row["base_price"],
+                        "strike_price": row["strike_price"],
+                        "is_active": row["is_active"],
+                        "field_type": row["field_type"],
+                        "field_mat_type": row["field_mat_type"],
+                        "sport_ids": sport_ids,
+                        "image_id": row["image_id"],
+                        "managed_at": row["managed_at"],
+                    }
+                )
+            result.append(item)
+        return {"fields": result}
+
+    # --- /fields/sync ----------------------------------------------------
+    @app.post("/fields/sync", dependencies=[Depends(require_api_key)])
+    def fields_sync(request: Request) -> Any:
+        """Sinkronkan tabel ``fields`` lokal dari AVM ``field-list``.
+
+        Dipakai tombol "Sinkron" di dashboard. Read-only terhadap AYO.
+        """
+        app_cfg: Config = request.app.state.cfg
+        if not app_cfg.avm_token_file:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "ayo_not_configured",
+                    "message": "Token AVM belum dikonfigurasi.",
+                },
+            )
+        conn = request.app.state.db.conn()
+        token_file = TokenFile(app_cfg.avm_token_file)
+        client = AvmClient(
+            base_url=app_cfg.avm_base_url,
+            token_provider=token_file.read,
+            timeout=app_cfg.http_timeout,
+        )
+        try:
+            summary = sync_fields(
+                conn,
+                client,
+                app_cfg.venue_id,
+                ts=clock.utc_iso(),
+                tenant_id=app_cfg.tenant_id,
+                lock=request.app.state.write_lock,
+            )
+        except AvmAuthError:
+            raise HTTPException(
+                status_code=502,
+                detail={
+                    "code": "ayo_auth_failed",
+                    "message": "Token AYO ditolak atau kedaluwarsa.",
+                },
+            ) from None
+        except AvmAccessError:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "ayo_no_access",
+                    "message": "Akun AYO tidak punya akses ke venue ini.",
+                },
+            ) from None
+        except AvmError:
+            raise HTTPException(
+                status_code=502,
+                detail={
+                    "code": "ayo_unavailable",
+                    "message": "Gagal mengambil data lapangan dari AYO.",
+                },
+            ) from None
+        except AyoError:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "ayo_token_missing",
+                    "message": "Token AYO belum tersedia.",
+                },
+            ) from None
+        finally:
+            client.close()
         return {
-            "fields": [
-                {
-                    "field_id": row["field_id"],
-                    "name": row["name"],
-                    "sport": row["sport"],
-                    "session_duration": row["session_duration"],
-                    "open_time": row["open_time"],
-                    "close_time": row["close_time"],
-                }
-                for row in rows
-            ]
+            "synced": True,
+            "created": summary["created"],
+            "updated": summary["updated"],
+            "total": summary["total"],
+            "at": clock.utc_iso(),
+        }
+
+    # --- /fields (tulis: create/update) ----------------------------------
+    def _require_write(app_cfg: Config) -> None:
+        if not app_cfg.avm_write_enabled:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "write_disabled",
+                    "message": "Kelola lapangan dimatikan (AVM_WRITE_ENABLED=false).",
+                },
+            )
+
+    @app.post("/fields", dependencies=[Depends(require_api_key)])
+    async def create_field(request: Request) -> Any:
+        app_cfg: Config = request.app.state.cfg
+        _require_write(app_cfg)
+        data, image = await _read_field_payload(request)
+        field = build_field_payload(data, venue_id=app_cfg.venue_id)
+        if not field["name"]:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_parameter", "message": "Parameter 'name' wajib diisi."},
+            )
+        if image is None and field.get("image_id") is None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "image_required",
+                    "message": "Tambah lapangan butuh gambar (file 'image' atau 'image_id').",
+                },
+            )
+        try:
+            body, summary, new_id = await db.run_blocking(
+                _save_field_blocking,
+                app_cfg,
+                request.app.state.db,
+                request.app.state.write_lock,
+                field,
+                image,
+                True,
+            )
+        except AyoError as exc:
+            raise _avm_http_error(exc) from None
+        return {
+            "saved": True,
+            "action": "created",
+            "field_id": new_id,
+            "message": body.get("message"),
+            "synced": summary is not None,
+        }
+
+    @app.patch("/fields/{field_id}", dependencies=[Depends(require_api_key)])
+    async def update_field(field_id: int, request: Request) -> Any:
+        app_cfg: Config = request.app.state.cfg
+        _require_write(app_cfg)
+        conn = request.app.state.db.conn()
+        row = conn.execute(
+            "SELECT * FROM fields WHERE tenant_id = ? AND field_id = ?",
+            (app_cfg.tenant_id, field_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "not_found", "message": "Lapangan tidak ditemukan."},
+            )
+        data, image = await _read_field_payload(request)
+        field = build_field_payload(
+            data,
+            venue_id=app_cfg.venue_id,
+            field_id=field_id,
+            base=_row_to_base(row),
+        )
+        if not field["name"]:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Parameter 'name' tidak boleh kosong.",
+                },
+            )
+        if image is None and field.get("image_id") is None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "image_required",
+                    "message": "Lapangan belum punya gambar; sertakan file 'image' atau 'image_id'.",
+                },
+            )
+        try:
+            body, summary, _ = await db.run_blocking(
+                _save_field_blocking,
+                app_cfg,
+                request.app.state.db,
+                request.app.state.write_lock,
+                field,
+                image,
+                False,
+            )
+        except AyoError as exc:
+            raise _avm_http_error(exc) from None
+        return {
+            "saved": True,
+            "action": "updated",
+            "field_id": field_id,
+            "message": body.get("message"),
+            "synced": summary is not None,
         }
 
     # --- /schedule -------------------------------------------------------
