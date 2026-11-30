@@ -89,16 +89,57 @@ def _first_image_id(field: dict[str, Any]) -> int | None:
     return None
 
 
-def _sport_ids_json(field: dict[str, Any]) -> str | None:
+def _sport_ids(field: dict[str, Any]) -> list[Any] | None:
+    """Ambil daftar ID olahraga dari ``sport_ids`` atau ``sports[].id``."""
+
     values = field.get("sport_ids")
     if isinstance(values, list):
+        return [value for value in values if isinstance(value, (int, str))]
+    sports = field.get("sports")
+    if isinstance(sports, list):
+        ids = [
+            item.get("id")
+            for item in sports
+            if isinstance(item, dict) and item.get("id") is not None
+        ]
+        return ids or None
+    return None
+
+
+def _sport_ids_json(field: dict[str, Any]) -> str | None:
+    values = _sport_ids(field)
+    if values:
         return json.dumps(values)
+    return None
+
+
+def _desc_point(field: dict[str, Any], title: str) -> str | None:
+    """Ambil ``content`` dari ``desc_points`` berdasarkan judul (mis. jenis lapangan)."""
+
+    points = field.get("desc_points")
+    if not isinstance(points, list):
+        return None
+    wanted = title.strip().lower()
+    for item in points:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("title") or "").strip().lower() != wanted:
+            continue
+        content = item.get("content")
+        return str(content) if content not in (None, "") else None
     return None
 
 
 def _sport_name(field: dict[str, Any]) -> str | None:
     value = field.get("sport_name") or field.get("sport")
-    return str(value) if value else None
+    if value:
+        return str(value)
+    sports = field.get("sports")
+    if isinstance(sports, list):
+        for item in sports:
+            if isinstance(item, dict) and item.get("name"):
+                return str(item["name"])
+    return None
 
 
 def _active_flag(field: dict[str, Any]) -> int | None:
@@ -144,6 +185,13 @@ def upsert_fields(
                 continue
             name = str(field.get("name") or f"Lapangan {field_id}")
             duration = _as_int(field.get("duration_per_session"), 60) or 60
+            # AYO menyimpan jenis lapangan/alas di ``desc_points`` (bukan field
+            # top-level). Utamakan field top-level bila ada (mis. input uji).
+            field_type = field.get("field_type") or _desc_point(field, "Jenis lapangan")
+            field_mat_type = field.get("field_mat_type") or _desc_point(
+                field, "Jenis Alas"
+            )
+            sport_ids_json = _sport_ids_json(field)
             if field_id not in existing:
                 conn.execute(
                     _INSERT_SQL,
@@ -160,9 +208,9 @@ def upsert_fields(
                         _as_opt_int(field.get("base_price")),
                         _as_opt_int(field.get("strike_price")),
                         _active_flag(field),
-                        field.get("field_type"),
-                        field.get("field_mat_type"),
-                        _sport_ids_json(field),
+                        field_type,
+                        field_mat_type,
+                        sport_ids_json,
                         _first_image_id(field),
                         ts,
                     ),
@@ -179,9 +227,9 @@ def upsert_fields(
                         _as_opt_int(field.get("base_price")),
                         _as_opt_int(field.get("strike_price")),
                         _active_flag(field),
-                        field.get("field_type"),
-                        field.get("field_mat_type"),
-                        _sport_ids_json(field),
+                        field_type,
+                        field_mat_type,
+                        sport_ids_json,
                         _first_image_id(field),
                         ts,
                         ts,

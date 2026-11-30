@@ -94,6 +94,34 @@ def test_upsert_updates_existing_row(conn):
     assert row["managed_at"] == TS2
 
 
+def test_upsert_reads_sports_and_desc_points(conn):
+    """field-list menaruh olahraga di ``sports`` dan jenis di ``desc_points``."""
+
+    listing = {
+        "id": 1664,
+        "name": "Padel #1",
+        "description": "indoor",
+        "base_price": 200000,
+        "strike_price": 0,
+        "is_active": 1,
+        "duration_per_session": 60,
+        "sports": [{"id": 12, "name": "Padel"}],
+        "desc_points": [
+            {"id": 1, "title": "Jenis lapangan", "content": "indoor"},
+            {"id": 2, "title": "Jenis Alas", "content": "sintetis"},
+        ],
+        "images": [{"id": 2440}],
+        "status": "ACTIVE",
+    }
+    upsert_fields(conn, [listing], ts=TS, tenant_id=1)
+    row = _row(conn, 1664)
+    assert row["sport"] == "Padel"
+    assert row["sport_ids"] == "[12]"
+    assert row["field_type"] == "indoor"
+    assert row["field_mat_type"] == "sintetis"
+    assert row["image_id"] == 2440
+
+
 def test_sync_does_not_overwrite_schedule_times(conn):
     conn.execute(
         "INSERT INTO fields (tenant_id, field_id, name, sport, session_duration, "
