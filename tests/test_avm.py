@@ -1,0 +1,136 @@
+"""Klien AYO AVM internal (venue-owner/venue-field) terhadap mock lokal."""
+
+from __future__ import annotations
+
+import urllib.parse
+
+import pytest
+
+from app.ayo_avm import (
+    AvmAccessError,
+    AvmAuthError,
+    AvmClient,
+    AvmError,
+    AvmPayloadError,
+    build_field_form,
+)
+from tests.mock_ayo import MockAyo
+
+TOKEN = "RAHASIA-TOKEN-UJI"
+
+
+@pytest.fixture
+def mock() -> MockAyo:
+    server = MockAyo().start()
+    try:
+        yield server
+    finally:
+        server.stop()
+
+
+def _client(base_url: str) -> AvmClient:
+    return AvmClient(base_url=base_url, token_provider=lambda: TOKEN)
+
+
+UPDATE_FIELD = {
+    "field_id": 1686,
+    "venue_id": 1330,
+    "name": "ffffxxx",
+    "description": "fffff",
+    "sport_ids": [12],
+    "field_type": "indoor",
+    "field_mat_type": "yuuyuyu",
+    "duration_per_session": 60,
+    "base_price": 200000,
+    "strike_price": 0,
+    "specific_prices": [],
+    "is_active": 1,
+    "is_duplicate": 0,
+    "is_web": True,
+    "holiday_prices": [
+        {"field_id": 1686, "venue_id": 1330, "is_deleted_all": False}
+    ],
+    "image_id": 2440,
+}
+
+CREATE_FIELD = {k: v for k, v in UPDATE_FIELD.items() if k != "field_id"}
+
+
+def test_build_field_form_shape():
+    pairs = build_field_form(UPDATE_FIELD, mobile_token=TOKEN)
+    form = dict(pairs)
+    assert form["sport_ids"] == "[12]"
+    assert form["specific_prices"] == "[]"
+    assert form["holiday_prices[0][field_id]"] == "1686"
+    assert form["ordered_network_images[0][id]"] == "2440"
+    assert form["mobile_token"] == TOKEN
+    # Urutan mengikuti aplikasi: field_id paling depan, mobile_token sebelum special_notes.
+    assert pairs[0] == ("field_id", "1686")
+    assert [k for k, _ in pairs][-1] == "special_notes"
+
+
+def test_update_sends_urlencoded(mock: MockAyo):
+    mock.set_json({"error": False, "message": "Berhasil menyimpan Data", "status_code": 200})
+    body = _client(mock.root_url).save_field(UPDATE_FIELD)
+
+    assert body["error"] is False
+    assert "/api/v2/venue-owner/venue-field" in mock.requests[-1]
+    assert "signature=" in mock.requests[-1]
+    assert mock.last_headers["content-type"].startswith(
+        "application/x-www-form-urlencoded"
+    )
+    parsed = urllib.parse.parse_qs(mock.last_body.decode("utf-8"))
+    assert parsed["sport_ids"] == ["[12]"]
+    assert parsed["mobile_token"] == [TOKEN]
+    assert parsed["field_id"] == ["1686"]
+
+
+def test_create_sends_multipart_with_image(mock: MockAyo):
+    mock.set_json({"error": False, "message": "Berhasil menyimpan Data", "status_code": 200})
+    _client(mock.root_url).save_field(
+        CREATE_FIELD, image=("lap.png", b"\x89PNG\r\n\x1a\nDATA", "image/png")
+    )
+
+    assert mock.last_headers["content-type"].startswith("multipart/form-data")
+    assert b'name="images[0]"' in mock.last_body
+    assert b'filename="lap.png"' in mock.last_body
+    assert TOKEN.encode() in mock.last_body
+
+
+def test_body_403_is_auth_error(mock: MockAyo):
+    mock.set_json({"error": True, "message": "The Credential is Invalid", "status_code": 403})
+    with pytest.raises(AvmAuthError):
+        _client(mock.root_url).save_field(UPDATE_FIELD)
+
+
+def test_body_201_no_access_is_access_error(mock: MockAyo):
+    mock.set_json(
+        {
+            "error": True,
+            "message": "Anda Tidak Memiliki Hak Akses Untuk Melakukan Fungsi Ini",
+            "status_code": 201,
+        }
+    )
+    with pytest.raises(AvmAccessError):
+        _client(mock.root_url).save_field(UPDATE_FIELD)
+
+
+def test_payload_rejection_with_error_false(mock: MockAyo):
+    # AVM memakai error:false + status_code:201 untuk penolakan.
+    mock.set_json({"error": False, "message": "Wajib Upload Gambar", "status_code": 201})
+    with pytest.raises(AvmPayloadError) as excinfo:
+        _client(mock.root_url).save_field(CREATE_FIELD)
+    assert excinfo.value.safe_message == "Wajib Upload Gambar"
+
+
+def test_http_403_is_auth_error(mock: MockAyo):
+    mock.set_json({"error": True, "message": "Forbidden"}, status=403)
+    with pytest.raises(AvmAuthError):
+        _client(mock.root_url).save_field(UPDATE_FIELD)
+
+
+def test_empty_token_never_sends(mock: MockAyo):
+    client = AvmClient(base_url=mock.root_url, token_provider=lambda: "")
+    with pytest.raises(AvmError):
+        client.save_field(UPDATE_FIELD)
+    assert mock.requests == []

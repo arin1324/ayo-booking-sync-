@@ -1,0 +1,225 @@
+"""Klien AYO AVM internal: kelola lapangan (``venue-owner/venue-field``).
+
+Temuan hasil uji di AVM sandbox (``docs/API_CRM.md`` §14.3, 30 Nov 2026):
+
+- ``POST {host}/api/v2/venue-owner/venue-field?signature=``
+- Autentikasi cukup ``mobile_token`` (token sesi AVM) di body form;
+  ``signature`` **tidak** dipakai (dikirim kosong).
+- **Update**: ``application/x-www-form-urlencoded`` (body memuat ``field_id``).
+- **Create**: ``multipart/form-data`` dengan file gambar valid pada part
+  ``images[0]`` (tanpa file -> "Wajib Upload Gambar").
+
+Aturan rahasia (AGENTS §4.1): body permintaan memuat ``mobile_token`` sehingga
+URL, body, dan token **tidak boleh** dicetak atau di-log. Logger httpx/httpcore/
+urllib3 dipaksa WARNING+ karena pada level INFO mereka mencetak URL.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, Callable, Mapping
+
+import httpx
+
+from .ayo_client import AyoError, body_status_code
+
+for _noisy in ("httpx", "httpcore", "urllib3"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
+
+logger = logging.getLogger("ayo.avm")
+
+VENUE_FIELD_PATH = "/api/v2/venue-owner/venue-field"
+VENUE_BOOKING_PATH = "/api/v2/venue_booking/path"
+FIELD_LIST_PATH = "field-list"
+
+
+class AvmError(AyoError):
+    """Kesalahan umum saat memanggil AVM."""
+
+
+class AvmAuthError(AvmError):
+    """``mobile_token`` ditolak atau kedaluwarsa (body status 401/403)."""
+
+
+class AvmAccessError(AvmError):
+    """Token sah tetapi tidak punya hak akses ke venue (body status 201)."""
+
+
+class AvmPayloadError(AvmError):
+    """Payload ditolak server (mis. "Wajib Upload Gambar")."""
+
+    def __init__(self, safe_message: str) -> None:
+        # Pesan AYO aman ditampilkan ke manusia (bahasa Indonesia, tanpa rahasia).
+        super().__init__("payload_rejected")
+        self.safe_message = safe_message
+
+
+def build_field_form(
+    field: Mapping[str, Any], *, mobile_token: str
+) -> list[tuple[str, str]]:
+    """Susun pasangan form sesuai urutan aplikasi AVM (lihat §14.3).
+
+    ``sport_ids`` dan ``specific_prices`` dikirim sebagai **string JSON**
+    (mis. ``[12]``), bukan ``sport_ids[]=12``.
+    """
+
+    pairs: list[tuple[str, str]] = []
+
+    def add(name: str, value: Any) -> None:
+        pairs.append((name, str(value)))
+
+    if field.get("field_id") is not None:
+        add("field_id", field["field_id"])
+    add("venue_id", field["venue_id"])
+    add("name", field.get("name", ""))
+    add("description", field.get("description", ""))
+    add("sport_ids", json.dumps(list(field.get("sport_ids") or [])))
+    add("field_type", field.get("field_type", ""))
+    add("field_mat_type", field.get("field_mat_type", ""))
+    add("duration_per_session", field.get("duration_per_session", 0))
+    add("base_price", field.get("base_price", 0))
+    add("strike_price", field.get("strike_price", 0))
+    add("specific_prices", json.dumps(field.get("specific_prices") or []))
+    add("is_active", 1 if field.get("is_active", True) else 0)
+    add("is_duplicate", field.get("is_duplicate", 0))
+    add("is_web", "true" if field.get("is_web", True) else "false")
+    for index, item in enumerate(field.get("holiday_prices") or []):
+        for key, value in item.items():
+            add(f"holiday_prices[{index}][{key}]", value)
+    image_id = field.get("image_id")
+    if image_id is not None:
+        add("ordered_network_images[0][order]", 1)
+        add("ordered_network_images[0][id]", image_id)
+    add("mobile_token", mobile_token)
+    add("special_notes", field.get("special_notes", ""))
+    return pairs
+
+
+class AvmClient:
+    """Klien tipis untuk kelola lapangan di AVM internal.
+
+    Satu instance cukup untuk banyak panggilan (mis. di dalam satu request API).
+    Pemanggil bertanggung jawab menutup klien via :meth:`close`.
+    """
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        token_provider: Callable[[], str],
+        timeout: float = 15.0,
+        client: httpx.Client | None = None,
+    ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._token_provider = token_provider
+        self._owns_client = client is None
+        self._client = client or httpx.Client(
+            timeout=timeout, follow_redirects=False
+        )
+
+    def close(self) -> None:
+        if self._owns_client:
+            self._client.close()
+
+    def __enter__(self) -> "AvmClient":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    def _url(self) -> str:
+        return f"{self._base_url}{VENUE_FIELD_PATH}?signature="
+
+    def fetch_field_list(self, venue_id: int) -> list[dict[str, Any]]:
+        """Ambil daftar lapangan venue (read-only) untuk sinkronisasi lokal."""
+
+        token = self._token_provider()
+        if not token:
+            raise AvmError("token_empty")
+
+        url = f"{self._base_url}{VENUE_BOOKING_PATH}"
+        params = {
+            "url_path": f"venue/{venue_id}/{FIELD_LIST_PATH}",
+            "mobile_token": token,
+        }
+        try:
+            response = self._client.get(
+                url, params=params, headers={"Accept": "application/json"}
+            )
+        except httpx.HTTPError as exc:  # nama kelas saja, tanpa pesan/URL
+            raise AvmError(type(exc).__name__) from None
+
+        body = self._parse(response)
+        data = body.get("data")
+        if not isinstance(data, list):
+            raise AvmError("data_not_array")
+        return data
+
+    def save_field(
+        self,
+        field: Mapping[str, Any],
+        *,
+        image: tuple[str, bytes, str] | None = None,
+    ) -> dict[str, Any]:
+        """Simpan lapangan. ``image`` wajib untuk create, opsional untuk update."""
+
+        token = self._token_provider()
+        if not token:
+            raise AvmError("token_empty")
+
+        pairs = build_field_form(field, mobile_token=token)
+        data = dict(pairs)
+        headers = {"Accept": "application/json"}
+
+        try:
+            if image is not None:
+                # multipart/form-data: teks + file gambar pada part images[0].
+                response = self._client.post(
+                    self._url(),
+                    data=data,
+                    files={"images[0]": image},
+                    headers=headers,
+                )
+            else:
+                headers["Content-Type"] = "application/x-www-form-urlencoded"
+                response = self._client.post(self._url(), data=data, headers=headers)
+        except httpx.HTTPError as exc:  # nama kelas saja, tanpa pesan/URL
+            raise AvmError(type(exc).__name__) from None
+        return self._parse(response)
+
+    @staticmethod
+    def _parse(response: httpx.Response) -> dict[str, Any]:
+        status = response.status_code
+        if status in (401, 403):
+            raise AvmAuthError(f"http_{status}")
+
+        try:
+            body = response.json()
+        except ValueError:
+            raise AvmError("invalid_json") from None
+
+        if not isinstance(body, dict):
+            raise AvmError("invalid_body")
+
+        if status != 200:
+            raise AvmError(f"http_{status}")
+
+        code = body_status_code(body)
+        if code in (401, 403):
+            raise AvmAuthError(f"body_{code}")
+
+        message = str(body.get("message") or "")
+        lowered = message.lower()
+        if "hak akses" in lowered:
+            # Token sah, tetapi tidak punya akses ke venue tsb (status 201).
+            raise AvmAccessError("no_venue_access")
+        if "credential" in lowered or "token" in lowered:
+            raise AvmAuthError("token_rejected")
+        # AVM memakai ``error:false`` + ``status_code:201`` untuk penolakan
+        # (mis. "Wajib Upload Gambar", "Terjadi kesalahan dengan sistem"),
+        # jadi sukses HANYA bila ``error`` bukan true dan status 200.
+        if body.get("error") is True or (code is not None and code != 200):
+            raise AvmPayloadError(message or "rejected")
+
+        return body

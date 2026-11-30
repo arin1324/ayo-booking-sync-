@@ -17,18 +17,31 @@ Responder = Callable[[str], "tuple[int, bytes, str]"]
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def _respond(self, body: bytes) -> None:
+        mock: "MockAyo" = self.server.mock  # type: ignore[attr-defined]
+        if mock.responder is not None:
+            status, body_out, content_type = mock.responder(self.path)
+        else:
+            status, body_out, content_type = mock.status, mock.body, mock.content_type
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body_out)))
+        self.end_headers()
+        self.wfile.write(body_out)
+
     def do_GET(self) -> None:  # noqa: N802 (nama wajib dari BaseHTTPRequestHandler)
         mock: "MockAyo" = self.server.mock  # type: ignore[attr-defined]
         mock.requests.append(self.path)
-        if mock.responder is not None:
-            status, body, content_type = mock.responder(self.path)
-        else:
-            status, body, content_type = mock.status, mock.body, mock.content_type
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self._respond(b"")
+
+    def do_POST(self) -> None:  # noqa: N802 (nama wajib dari BaseHTTPRequestHandler)
+        mock: "MockAyo" = self.server.mock  # type: ignore[attr-defined]
+        length = int(self.headers.get("Content-Length") or 0)
+        payload = self.rfile.read(length) if length else b""
+        mock.requests.append(self.path)
+        mock.last_body = payload
+        mock.last_headers = {k.lower(): v for k, v in self.headers.items()}
+        self._respond(payload)
 
     def log_message(self, *args: Any) -> None:
         """Matikan log bawaan agar tidak berisik dan tidak bocor URL."""
@@ -43,6 +56,8 @@ class MockAyo:
         self.content_type: str = "application/json"
         self.body: bytes = b"{}"
         self.responder: Responder | None = None
+        self.last_body: bytes = b""
+        self.last_headers: dict[str, str] = {}
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -70,6 +85,11 @@ class MockAyo:
     @property
     def base_url(self) -> str:
         return f"http://127.0.0.1:{self.port}/api/v2/venue_booking/path"
+
+    @property
+    def root_url(self) -> str:
+        """Akar host mock (untuk klien AVM yang menambahkan path sendiri)."""
+        return f"http://127.0.0.1:{self.port}"
 
     def start(self) -> "MockAyo":
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)

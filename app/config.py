@@ -24,6 +24,20 @@ OPENAPI_HOSTS = {
     "production": "https://api.ayo.co.id/api/v2/third-party",
 }
 
+# Host aplikasi internal AVM (venue-owner) per lingkungan — bukan Open API.
+# Diturunkan dari AYO_ENV; dapat ditimpa lewat AYO_AVM_BASE_URL hanya bila perlu.
+AVM_HOSTS = {
+    "sandbox": "https://beta-1.ayodev.xyz",
+    "production": "https://api-new.ayo.co.id",
+}
+
+# Berkas token sesi AVM dipisah per lingkungan agar token sandbox tidak pernah
+# terpakai di production (dan sebaliknya). Dapat ditimpa lewat AYO_AVM_TOKEN_FILE.
+AVM_TOKEN_FILES = {
+    "sandbox": "/etc/ayo-sync/avm_mobile_token.sandbox",
+    "production": "/etc/ayo-sync/avm_mobile_token.production",
+}
+
 # Akar repo (untuk menemukan .env / .env.<AYO_ENV> pada mode dev/CLI).
 REPO_DIR = Path(__file__).resolve().parent.parent
 
@@ -82,6 +96,16 @@ class Config:
     webhook_rate_window: int = 60
     # Host AYO Open API (env: AYO_BASE_URL); diturunkan dari AYO_ENV.
     openapi_base_url: str = ""
+    # --- Kelola lapangan via AVM internal (venue-owner/venue-field) ---
+    # Host diturunkan dari AYO_ENV (lihat AVM_HOSTS); dapat ditimpa lewat
+    # AYO_AVM_BASE_URL. Berisi akar host, tanpa path.
+    avm_base_url: str = ""
+    # Berkas token sesi AVM (mobile_token). Dipisah per lingkungan.
+    avm_token_file: str = ""
+    # Pengaman endpoint tulis lapangan. Bawaan mati.
+    avm_write_enabled: bool = False
+    # Pengaman ganda: tulis AVM di production wajib disetujui eksplisit.
+    avm_allow_production: bool = False
     # --- Kesiapan multi-tenant (SaaS) ---
     # Venue pemilik = tenant 1. Nilai ini hanya dipakai untuk menandai baris
     # data milik venue ini; menambah venue lain nanti tidak mengubah kode.
@@ -259,6 +283,16 @@ def openapi_banner(cfg: Config) -> str:
     )
 
 
+def avm_banner(cfg: Config) -> str:
+    """Baris log penanda AVM aktif (token TIDAK pernah ditampilkan)."""
+    if not cfg.avm_write_enabled:
+        return f"[AVM] kelola lapangan: MATI (env={cfg.env})"
+    return (
+        f"[AVM] kelola lapangan: AKTIF env={cfg.env.upper()} "
+        f"host={cfg.avm_base_url} token_file={cfg.avm_token_file}"
+    )
+
+
 def load_config(
     env: Mapping[str, str] | None = None,
     *,
@@ -288,6 +322,25 @@ def load_config(
         raise ConfigError("AYO_ENV harus 'sandbox' atau 'production'.")
 
     calendar_base_url, openapi_base_url = _resolve_base_urls(e, env_name)
+
+    # AVM internal: host + berkas token diturunkan dari AYO_ENV yang sama,
+    # sehingga tidak mungkin menjalankan instance sandbox yang menulis ke host
+    # production (dan sebaliknya) karena salah setelan host.
+    avm_base_url = (
+        e.get("AYO_AVM_BASE_URL") or AVM_HOSTS[env_name]
+    ).strip().rstrip("/")
+    avm_token_file = (
+        e.get("AYO_AVM_TOKEN_FILE") or AVM_TOKEN_FILES[env_name]
+    ).strip()
+    avm_write_enabled = _as_bool(e, "AVM_WRITE_ENABLED", False)
+    avm_allow_production = _as_bool(e, "AVM_ALLOW_PRODUCTION", False)
+    if avm_write_enabled and env_name == "production" and not avm_allow_production:
+        raise ConfigError(
+            "AVM_WRITE_ENABLED=true di AYO_ENV=production ditolak tanpa "
+            "AVM_ALLOW_PRODUCTION=true (pengaman tulis ganda)."
+        )
+    if avm_write_enabled and not avm_token_file:
+        raise ConfigError("AYO_AVM_TOKEN_FILE wajib bila AVM_WRITE_ENABLED=true.")
 
     api_key = (e.get("AYO_API_KEY") or "").strip()
     if require_api_key and len(api_key) < 32:
@@ -419,6 +472,10 @@ def load_config(
         webhook_rate_limit=webhook_rate_limit,
         webhook_rate_window=webhook_rate_window,
         openapi_base_url=openapi_base_url,
+        avm_base_url=avm_base_url,
+        avm_token_file=avm_token_file,
+        avm_write_enabled=avm_write_enabled,
+        avm_allow_production=avm_allow_production,
         tenant_id=tenant_id,
         api_threads=api_threads,
         master_key_file=master_key_file,
