@@ -15,9 +15,11 @@ sudo ufw status                          # 22, 80, 443 dibuka; SSH tetap aktif
 
 ## 1. Kunci API dan konfigurasi (satu berkas, satu saklar)
 
-`deploy/env.example` hanya memuat setelan yang **perlu** diisi; sisanya memakai
-nilai bawaan `app/config.py` (daftar lengkap di SPECS §2). Kamu cukup mengisi
-satu rahasia (`AYO_API_KEY`) dan memilih mode (`AYO_ENV`).
+`deploy/env.example` sengaja **pendek**: hanya setelan yang perlu diisi, tanpa
+variabel dobel dan tanpa baris variabel yang dikomentari. Sisanya memakai nilai
+bawaan `app/config.py` (daftar lengkap di SPECS §2). Kamu cukup mengisi satu
+rahasia (`AYO_API_KEY`); mode bawaannya sudah disiapkan untuk fase uji
+(`AYO_ENV=sandbox`) dengan database produksi (`bookings.db`).
 
 ```bash
 # 1) salin template ke tempat resmi
@@ -27,7 +29,7 @@ sudo install -m 600 -o ayo -g ayo /opt/ayo-sync/deploy/env.example /etc/ayo-sync
 openssl rand -hex 32
 sudo nano /etc/ayo-sync/env
 #   ganti  AYO_API_KEY=ISI_openssl_rand_hex_32  dengan hasil perintah di atas
-#   (AYO_ENV=production untuk data asli; ubah ke sandbox untuk uji)
+#   (biarkan AYO_ENV=sandbox selama tulis lapangan/reservasi masih diuji)
 
 # 3) jalankan
 sudo systemctl restart ayo-sync
@@ -52,6 +54,10 @@ lapangan (AVM) yang berpindah.
 | --- | --- | --- |
 | `sandbox` | `beta-1.ayodev.xyz`, venue `1330`, `avm_mobile_token.sandbox` | `/var/lib/ayo-sync/sandbox.db`; tabel `fields` di `/var/lib/ayo-sync/avm-sandbox.db` |
 | `production` | `api-new.ayo.co.id`, venue `3749`, token kalender `/etc/ayo-sync/mobile_token` | `/var/lib/ayo-sync/bookings.db` (termasuk tabel `fields`) |
+
+Template `deploy/env.example` sengaja menulis `AYO_DB_PATH=/var/lib/ayo-sync/bookings.db`
+agar CRM memakai data produksi meski `AYO_ENV=sandbox` (fase uji tulis). Hapus
+baris itu untuk kembali ke database bawaan sesuai tabel di atas.
 
 ```bash
 sudo nano /etc/ayo-sync/env       # ubah AYO_ENV=sandbox <-> AYO_ENV=production
