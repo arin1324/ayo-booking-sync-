@@ -50,7 +50,7 @@ lapangan (AVM) yang berpindah.
 | `AYO_ENV` | Lapangan (AVM) | Database |
 | --- | --- | --- |
 | `sandbox` | `beta-1.ayodev.xyz`, venue `1330`, `avm_mobile_token.sandbox` | `/var/lib/ayo-sync/sandbox.db` |
-| `production` | `api-new.ayo.co.id`, venue `3749`, `avm_mobile_token.production` | `/var/lib/ayo-sync/bookings.db` |
+| `production` | `api-new.ayo.co.id`, venue `3749`, token kalender `/etc/ayo-sync/mobile_token` | `/var/lib/ayo-sync/bookings.db` |
 
 ```bash
 sudo nano /etc/ayo-sync/env       # ubah AYO_ENV=sandbox <-> AYO_ENV=production

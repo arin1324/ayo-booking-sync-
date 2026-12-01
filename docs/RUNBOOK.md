@@ -9,7 +9,7 @@ hanya ada di `/etc/ayo-sync/` dan tidak pernah ditampilkan di sini.
 | --- | --- |
 | Kode aplikasi | `/opt/ayo-sync` |
 | Database | `/var/lib/ayo-sync/bookings.db` |
-| Konfigurasi & rahasia | `/etc/ayo-sync/env`, `/etc/ayo-sync/mobile_token`, `/etc/ayo-sync/avm_mobile_token.<env>`, `/etc/ayo-sync/master.key` |
+| Konfigurasi & rahasia | `/etc/ayo-sync/env`, `/etc/ayo-sync/mobile_token`, `/etc/ayo-sync/avm_mobile_token.sandbox`, `/etc/ayo-sync/master.key` |
 | Service systemd | `ayo-sync` (bind `127.0.0.1:8000`) |
 | Virtualenv | `/opt/ayo-sync/.venv` |
 
@@ -101,7 +101,7 @@ dan berkas token AVM (venue kalender `AYO_VENUE_ID` tidak terpengaruh):
 | `AYO_ENV` | Host AVM | Venue AVM | Berkas token AVM |
 | --- | --- | --- | --- |
 | `sandbox` | `beta-1.ayodev.xyz` | `1330` | `/etc/ayo-sync/avm_mobile_token.sandbox` |
-| `production` | `api-new.ayo.co.id` | `3749` | `/etc/ayo-sync/avm_mobile_token.production` |
+| `production` | `api-new.ayo.co.id` | `3749` | `/etc/ayo-sync/mobile_token` (token kalender, sama) |
 
 Aktifkan **sandbox** (contoh). **Pemilik sendiri yang menaruh token, jangan lewat chat:**
 
@@ -121,10 +121,12 @@ sudo journalctl -u ayo-sync -n 20 --no-pager | grep "\[AVM\]"
 
 Banner contoh: `[AVM] kelola lapangan: AKTIF env=SANDBOX host=... venue=1330 token_file=...`
 
-Untuk beralih ke **production**: taruh `avm_mobile_token.production`, lalu set
-`AYO_ENV=production`, `AVM_WRITE_ENABLED=true`, dan `AVM_ALLOW_PRODUCTION=true`.
-Menyalakan tulis production tanpa `AVM_ALLOW_PRODUCTION=true` membuat layanan
-sengaja gagal start (pengaman; PRD OD-12).
+Untuk beralih ke **production**: tidak perlu berkas token AVM tambahan — token
+AVM production **sama dengan token kalender** (`/etc/ayo-sync/mobile_token`,
+dikonfirmasi pemilik 2026-12-01). Cukup set `AYO_ENV=production`,
+`AVM_WRITE_ENABLED=true`, dan `AVM_ALLOW_PRODUCTION=true`. Menyalakan tulis
+production tanpa `AVM_ALLOW_PRODUCTION=true` membuat layanan sengaja gagal
+start (pengaman; PRD OD-12).
 
 ## Deploy perubahan
 

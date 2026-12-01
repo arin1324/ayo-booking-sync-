@@ -96,7 +96,7 @@ Lokasi di server (lihat SPECS §9): kode `/opt/ayo-sync`, data `/var/lib/ayo-syn
 - Yang boleh ditulis ke AYO **hanya data lapangan** (endpoint internal `venue-owner/venue-field`) dan hanya sebagai terusan perintah pemilik dari dashboard. Booking **tidak** boleh ditulis lewat endpoint AVM ini (booking hanya lewat Open API resmi, §4.2b).
 - Hanya dua endpoint lapangan yang boleh dipanggil: `venue-owner/venue-field` (simpan) dan `field-list` (baca). Jangan menjelajah endpoint AVM lain.
 - Penulisan **dimatikan secara bawaan** (`AVM_WRITE_ENABLED=false`). Di `AYO_ENV=production` penulisan juga menuntut `AVM_ALLOW_PRODUCTION=true`, jika tidak aplikasi menolak start.
-- Token AVM dibaca dari berkas terpisah per lingkungan (`AYO_AVM_TOKEN_FILE`, bawaan `/etc/ayo-sync/avm_mobile_token.<env>`). Jangan menaruh token di kode, git, log, atau chat.
+- Token AVM dibaca dari berkas per lingkungan (`AYO_AVM_TOKEN_FILE`). Sandbox memakai `/etc/ayo-sync/avm_mobile_token.sandbox`; **production memakai token kalender yang sama** (`/etc/ayo-sync/mobile_token`, dikonfirmasi pemilik 2026-12-01). Jangan menaruh token di kode, git, log, atau chat.
 - Uji tulis memakai `tests/mock_ayo.py`. Uji ke AVM asli hanya bila pemilik meminta, maksimal beberapa request (satu update no-op dan satu create di sandbox), dan hasilnya dilaporkan.
 - Jangan menebak algoritma `signature` AVM. Endpoint lapangan ini tidak memakai `signature` (dikirim kosong); bila AYO menuntutnya, minta pemilik menanyakan ke AYO.
 

@@ -31,11 +31,14 @@ AVM_HOSTS = {
     "production": "https://api-new.ayo.co.id",
 }
 
-# Berkas token sesi AVM dipisah per lingkungan agar token sandbox tidak pernah
-# terpakai di production (dan sebaliknya). Dapat ditimpa lewat AYO_AVM_TOKEN_FILE.
+# Berkas token sesi AVM per lingkungan. Sandbox memakai berkas terpisah agar
+# token uji tidak pernah terpakai di production. Production memakai token
+# kalender yang sama (dikonfirmasi pemilik 2026-12-01), jadi tidak perlu berkas
+# tambahan; bila AYO_TOKEN_FILE diubah, token AVM production ikut. Dapat
+# ditimpa lewat AYO_AVM_TOKEN_FILE.
 AVM_TOKEN_FILES = {
     "sandbox": "/etc/ayo-sync/avm_mobile_token.sandbox",
-    "production": "/etc/ayo-sync/avm_mobile_token.production",
+    "production": "/etc/ayo-sync/mobile_token",
 }
 
 # Berkas database per lingkungan. Dipakai sebagai bawaan AYO_DB_PATH agar
@@ -344,6 +347,13 @@ def load_config(
 
     calendar_base_url, openapi_base_url = _resolve_base_urls(e, env_name)
 
+    # Token kalender. Token AVM production memakai berkas yang sama karena
+    # tokennya memang sama (dikonfirmasi pemilik 2026-12-01); sandbox tetap
+    # memakai berkas terpisah.
+    calendar_token_file = (
+        e.get("AYO_TOKEN_FILE") or "/etc/ayo-sync/mobile_token"
+    ).strip()
+
     # AVM internal: host + berkas token diturunkan dari AYO_ENV yang sama,
     # sehingga tidak mungkin menjalankan instance sandbox yang menulis ke host
     # production (dan sebaliknya) karena salah setelan host.
@@ -351,7 +361,12 @@ def load_config(
         e.get("AYO_AVM_BASE_URL") or AVM_HOSTS[env_name]
     ).strip().rstrip("/")
     avm_token_file = (
-        e.get("AYO_AVM_TOKEN_FILE") or AVM_TOKEN_FILES[env_name]
+        e.get("AYO_AVM_TOKEN_FILE")
+        or (
+            calendar_token_file
+            if env_name == "production"
+            else AVM_TOKEN_FILES[env_name]
+        )
     ).strip()
     avm_venue_id = _as_int(e, "AYO_AVM_VENUE_ID", AVM_VENUE_IDS[env_name])
     if avm_venue_id < 1:
@@ -461,7 +476,7 @@ def load_config(
         venue_id=_as_int(e, "AYO_VENUE_ID", 3749),
         field_ids=field_ids,
         tz=(e.get("AYO_TZ") or "Asia/Makassar").strip(),
-        token_file=e.get("AYO_TOKEN_FILE", "/etc/ayo-sync/mobile_token"),
+        token_file=calendar_token_file,
         db_path=(e.get("AYO_DB_PATH") or DB_PATHS[env_name]).strip(),
         api_key=api_key,
         window_days=window_days,

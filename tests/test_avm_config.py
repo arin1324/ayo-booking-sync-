@@ -30,6 +30,28 @@ def test_avm_follows_production_env():
     assert cfg.avm_token_file == AVM_TOKEN_FILES["production"]
 
 
+def test_production_avm_uses_calendar_token_file():
+    """Token AVM production = token kalender (dikonfirmasi pemilik 2026-12-01)."""
+
+    cfg = load_config({**BASE_ENV, "AYO_ENV": "production"})
+    assert cfg.avm_token_file == cfg.token_file == "/etc/ayo-sync/mobile_token"
+
+    # Bila token kalender diarahkan ke berkas lain, AVM production ikut.
+    cfg = load_config(
+        {
+            **BASE_ENV,
+            "AYO_ENV": "production",
+            "AYO_TOKEN_FILE": "/tmp/kalender.token",
+        }
+    )
+    assert cfg.avm_token_file == "/tmp/kalender.token"
+
+    # Sandbox tetap memakai berkas terpisah, bukan token kalender.
+    sandbox = load_config({**BASE_ENV, "AYO_TOKEN_FILE": "/tmp/kalender.token"})
+    assert sandbox.avm_token_file == AVM_TOKEN_FILES["sandbox"]
+    assert sandbox.avm_token_file != sandbox.token_file
+
+
 def test_avm_venue_follows_env_not_calendar_venue():
     """Venue AVM mengikuti AYO_ENV; venue kalender (AYO_VENUE_ID) tetap sendiri."""
 
