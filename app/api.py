@@ -25,7 +25,7 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__, clock, db
-from .availability import AvailabilityService, parse_hhmm
+from .availability import AvailabilityService, minutes_to_hhmm, parse_hhmm
 from .ayo_avm import (
     AvmAccessError,
     AvmAuthError,
@@ -33,7 +33,8 @@ from .ayo_avm import (
     AvmError,
     AvmPayloadError,
 )
-from .ayo_client import AyoClient, AyoError, FetchError, TokenFile
+from .ayo_client import AuthError, AyoClient, AyoError, FetchError, TokenFile
+from .ayo_openapi import OpenApiClient
 from .ayo_customer import CustomerClient
 from .config import Config
 from .field_payload import build_field_payload
@@ -214,6 +215,511 @@ def _avm_http_error(exc: Exception) -> HTTPException:
         status_code=503,
         detail={"code": "ayo_token_missing", "message": "Token AYO belum tersedia."},
     )
+
+
+# --------------------------------------------------------------------------
+# Penulisan booking lewat AYO Open API (create/cancel/replace)
+# --------------------------------------------------------------------------
+
+# Kunci rahasia yang tidak boleh tersimpan di kolom ``raw`` (respons AYO
+# kadang memantulkan ``token``).
+_SECRET_BODY_KEYS = frozenset({"token", "signature"})
+
+
+def _without_secrets(value: Any) -> Any:
+    """Buang ``token``/``signature`` dari respons sebelum disimpan (rekursif)."""
+    if isinstance(value, dict):
+        return {
+            key: _without_secrets(child)
+            for key, child in value.items()
+            if key not in _SECRET_BODY_KEYS
+        }
+    if isinstance(value, list):
+        return [_without_secrets(item) for item in value]
+    return value
+
+
+async def _read_json_object(request: Request) -> dict[str, Any]:
+    """Baca body JSON sebagai objek; 422 bila bukan JSON/objek."""
+    try:
+        data = await request.json()
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "invalid_parameter", "message": "Body JSON tidak valid."},
+        ) from None
+    if not isinstance(data, dict):
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "invalid_parameter", "message": "Body harus objek JSON."},
+        )
+    return data
+
+
+def _require_booking_write(cfg: Config, payload: dict[str, Any]) -> None:
+    """Pengaman berlapis untuk endpoint tulis booking."""
+    if not cfg.write_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "write_disabled",
+                "message": "Tulis booking dimatikan (AYO_WRITE_ENABLED=false).",
+            },
+        )
+    if payload.get("confirm") is not True:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "confirm_required",
+                "message": 'Sertakan "confirm": true untuk menulis booking.',
+            },
+        )
+    if cfg.env == "production" and payload.get("confirm_production") is not True:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "confirm_production_required",
+                "message": 'Mode production: sertakan "confirm_production": true.',
+            },
+        )
+    if not cfg.api_token or not cfg.private_key:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "ayo_not_configured",
+                "message": "Kredensial Open API belum dikonfigurasi.",
+            },
+        )
+
+
+def _booking_hhmm(value: Any) -> str | None:
+    """Normalisasi ``"HH:MM"``/``"HH:MM:SS"`` menjadi ``"HH:MM"`` (None bila salah)."""
+    minutes = parse_hhmm(value if isinstance(value, str) else None)
+    return None if minutes is None else minutes_to_hhmm(minutes)
+
+
+def _validate_booking_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Validasi body create/replace; kembalikan nilai yang sudah dinormalisasi."""
+    field_id = payload.get("field_id")
+    if not isinstance(field_id, int) or isinstance(field_id, bool):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_parameter",
+                "message": "Parameter 'field_id' harus bilangan bulat.",
+            },
+        )
+    raw_date = payload.get("date")
+    if not isinstance(raw_date, str) or not raw_date.strip():
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "invalid_parameter", "message": "Parameter 'date' wajib diisi."},
+        )
+    day = _parse_date(raw_date.strip(), "date")
+    start = _booking_hhmm(payload.get("start_time"))
+    if start is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_parameter",
+                "message": "Parameter 'start_time' harus berformat HH:MM.",
+            },
+        )
+    end = _booking_hhmm(payload.get("end_time"))
+    if end is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_parameter",
+                "message": "Parameter 'end_time' harus berformat HH:MM.",
+            },
+        )
+    if parse_hhmm(end) <= parse_hhmm(start):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_parameter",
+                "message": "Parameter 'end_time' harus lebih besar dari 'start_time'.",
+            },
+        )
+    total_price = payload.get("total_price")
+    if (
+        not isinstance(total_price, int)
+        or isinstance(total_price, bool)
+        or total_price < 0
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_parameter",
+                "message": "Parameter 'total_price' harus bilangan bulat >= 0.",
+            },
+        )
+    user = payload.get("user")
+    if not isinstance(user, dict) or not str(user.get("name") or "").strip():
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_parameter",
+                "message": "Parameter 'user.name' wajib diisi.",
+            },
+        )
+    clean_user: dict[str, str] = {"name": str(user.get("name")).strip()}
+    for key in ("email", "phone"):
+        value = user.get(key)
+        if value is not None and str(value).strip():
+            clean_user[key] = str(value).strip()
+    return {
+        "field_id": field_id,
+        "date": day.isoformat(),
+        "start_time": start,
+        "end_time": end,
+        "total_price": total_price,
+        "user": clean_user,
+    }
+
+
+def _source_ref(payload: dict[str, Any]) -> str | None:
+    """``source_ref`` dashboard (id pesanan) untuk anti-dobel; None bila kosong."""
+    value = payload.get("source_ref")
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _require_field(conn: sqlite3.Connection, tenant_id: int, field_id: int) -> None:
+    row = conn.execute(
+        "SELECT 1 FROM fields WHERE tenant_id = ? AND field_id = ?",
+        (tenant_id, field_id),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "not_found", "message": "Lapangan tidak ditemukan."},
+        )
+
+
+def _slot_conflict(
+    conn: sqlite3.Connection,
+    tenant_id: int,
+    *,
+    day: str,
+    field_id: int,
+    start: str,
+    end: str,
+    exclude_order_detail_id: int | None = None,
+    free_statuses: tuple[str, ...] = (),
+) -> bool:
+    """True bila ada booking aktif yang tumpang tindih di lapangan/tanggal itu.
+
+    ``substr(..., 1, 5)`` membuat perbandingan tetap benar meski baris lama
+    menyimpan jam berformat ``HH:MM:SS``. Booking berstatus bebas (mis. batal)
+    tidak dianggap menempati slot, sama seperti perhitungan ketersediaan.
+    """
+    sql = (
+        "SELECT 1 FROM bookings WHERE tenant_id = ? AND booking_date = ? "
+        "AND field_id = ? AND removed_at IS NULL "
+        "AND substr(start_time, 1, 5) < ? AND substr(end_time, 1, 5) > ?"
+    )
+    params: list[Any] = [tenant_id, day, field_id, end, start]
+    if free_statuses:
+        placeholders = ",".join("?" * len(free_statuses))
+        sql += f" AND UPPER(COALESCE(status, '')) NOT IN ({placeholders})"
+        params.extend(free_statuses)
+    if exclude_order_detail_id is not None:
+        # Saat replace, booking yang sedang diganti dikecualikan (slot itu memang
+        # akan dibatalkan lalu dipakai ulang, dan baris lokal belum tersegarkan).
+        sql += " AND NOT (source = 'reservation' AND booking_id = ?)"
+        params.append(exclude_order_detail_id)
+    return conn.execute(sql, params).fetchone() is not None
+
+
+def _data_of(body: dict[str, Any]) -> dict[str, Any]:
+    data = body.get("data")
+    return data if isinstance(data, dict) else {}
+
+
+def _maybe_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().lstrip("-").isdigit():
+        return int(value.strip())
+    return None
+
+
+def _as_str(value: Any) -> str | None:
+    return None if value is None else str(value)
+
+
+def _create_result(values: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    data = _data_of(body)
+    return {
+        "saved": True,
+        "action": "created",
+        "order_detail_id": _maybe_int(data.get("order_detail_id")),
+        "booking_id": _as_str(data.get("booking_id")),
+        "field_id": values["field_id"],
+        "date": values["date"],
+        "start_time": values["start_time"],
+        "end_time": values["end_time"],
+        "status": _as_str(data.get("status")),
+        "message": body.get("message"),
+        "duplicate": False,
+    }
+
+
+def _cancel_result(order_detail_id: int, body: dict[str, Any]) -> dict[str, Any]:
+    data = _data_of(body)
+    return {
+        "order_detail_id": order_detail_id,
+        "booking_id": _as_str(data.get("booking_id")),
+        "message": body.get("message"),
+    }
+
+
+def _stored_booking_response(row: sqlite3.Row) -> dict[str, Any]:
+    """Bentuk ulang respons create dari baris tersimpan (kasus anti-dobel)."""
+    message: Any = None
+    try:
+        raw = json.loads(row["raw"])
+        if isinstance(raw, dict):
+            message = raw.get("message")
+    except (TypeError, ValueError):
+        message = None
+    return {
+        "saved": True,
+        "action": row["action"],
+        "order_detail_id": row["order_detail_id"],
+        "booking_id": row["booking_id"],
+        "field_id": row["field_id"],
+        "date": row["booking_date"],
+        "start_time": row["start_time"],
+        "end_time": row["end_time"],
+        "status": row["status"],
+        "message": message,
+        "duplicate": True,
+    }
+
+
+def _find_booking_write(
+    conn: sqlite3.Connection, tenant_id: int, source_ref: str
+) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM booking_writes WHERE tenant_id = ? AND source_ref = ?",
+        (tenant_id, source_ref),
+    ).fetchone()
+
+
+def _booking_http_error(exc: Exception) -> HTTPException:
+    """Petakan error Open API ke respons API (kode snake_case, pesan Indonesia)."""
+    if isinstance(exc, AuthError):
+        return HTTPException(
+            status_code=502,
+            detail={
+                "code": "ayo_auth_failed",
+                "message": "Kredensial/token Open API ditolak.",
+            },
+        )
+    return HTTPException(
+        status_code=502,
+        detail={"code": "ayo_unavailable", "message": "Gagal menghubungi AYO."},
+    )
+
+
+def _raise_ayo_rejected(body: dict[str, Any]) -> None:
+    message = str(body.get("message") or "").strip() or "Permintaan ditolak AYO."
+    raise HTTPException(
+        status_code=422,
+        detail={"code": "ayo_rejected", "message": message},
+    )
+
+
+async def _refresh_booking_day(request: Request, day: str | None) -> bool:
+    """Segarkan satu tanggal dari kalender AYO setelah tulis (best-effort).
+
+    Tulis sudah berhasil di AYO; kegagalan penyegaran tidak boleh mengubah
+    jawaban menjadi error. Tanpa scheduler/klien (mis. test), langsung ``False``.
+    """
+    if not day:
+        return False
+    avail = getattr(request.app.state, "avail", None)
+    coordinator = getattr(avail, "coordinator", None)
+    if coordinator is None:
+        return False
+    try:
+        await coordinator.fetch(day, emit_events=True)
+    except Exception:  # noqa: BLE001 - penyegaran bersifat opsional
+        logger.warning("refresh setelah tulis booking gagal")
+        return False
+    return True
+
+
+def _new_openapi_client(cfg: Config) -> OpenApiClient:
+    return OpenApiClient(
+        base_url=cfg.openapi_base_url,
+        venue_code=cfg.venue_code,
+        api_token=cfg.api_token,
+        private_key=cfg.private_key,
+        timeout=cfg.http_timeout,
+    )
+
+
+def _record_booking_write(
+    provider: db.Database,
+    lock: threading.Lock,
+    *,
+    tenant_id: int,
+    source_ref: str,
+    action: str,
+    order_detail_id: int | None,
+    booking_id: str | None,
+    field_id: int | None,
+    booking_date: str | None,
+    start_time: str | None,
+    end_time: str | None,
+    customer: str | None,
+    status: str | None,
+    raw: str,
+) -> None:
+    """Tulis baris audit (idempoten; ``source_ref`` unik per tenant)."""
+    ts = clock.utc_iso()
+    with lock:
+        conn = provider.conn()
+        with conn:
+            conn.execute(
+                "INSERT INTO booking_writes (tenant_id, source_ref, action, "
+                "order_detail_id, booking_id, field_id, booking_date, start_time, "
+                "end_time, customer, status, created_at, updated_at, raw) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(tenant_id, source_ref) DO UPDATE SET "
+                "action = excluded.action, "
+                "order_detail_id = excluded.order_detail_id, "
+                "booking_id = excluded.booking_id, "
+                "field_id = excluded.field_id, "
+                "booking_date = excluded.booking_date, "
+                "start_time = excluded.start_time, "
+                "end_time = excluded.end_time, "
+                "customer = excluded.customer, "
+                "status = excluded.status, "
+                "updated_at = excluded.updated_at, "
+                "raw = excluded.raw",
+                (
+                    tenant_id,
+                    source_ref,
+                    action,
+                    order_detail_id,
+                    booking_id,
+                    field_id,
+                    booking_date,
+                    start_time,
+                    end_time,
+                    customer,
+                    status,
+                    ts,
+                    ts,
+                    raw,
+                ),
+            )
+
+
+async def _call_cancel(cfg: Config, order_detail_id: int) -> dict[str, Any]:
+    """Panggil ``cancel-reservation``; angkat error atau kembalikan body sukses."""
+    client = _new_openapi_client(cfg)
+    try:
+        _, body = await client.cancel_reservation(order_detail_id=order_detail_id)
+    except AuthError as exc:
+        raise _booking_http_error(exc) from None
+    except FetchError as exc:
+        raise _booking_http_error(exc) from None
+    finally:
+        await client.aclose()
+    if body.get("error") is True:
+        _raise_ayo_rejected(body)
+    return body
+
+
+async def _perform_create(
+    cfg: Config,
+    provider: db.Database,
+    lock: threading.Lock,
+    payload: dict[str, Any],
+    *,
+    replace_order_detail_id: int | None = None,
+    audit_action: str = "created",
+) -> dict[str, Any]:
+    """Validasi, anti-dobel, cek bentrok, lalu kirim ``create-reservation``."""
+    _require_booking_write(cfg, payload)
+    values = _validate_booking_payload(payload)
+    conn = provider.conn()
+    _require_field(conn, cfg.tenant_id, values["field_id"])
+
+    # Anti-dobel: ``source_ref`` yang sama tidak dipanggil ulang ke AYO.
+    if replace_order_detail_id is None:
+        ref = _source_ref(payload)
+        if ref is not None:
+            existing = _find_booking_write(conn, cfg.tenant_id, ref)
+            if existing is not None:
+                return _stored_booking_response(existing)
+
+    if _slot_conflict(
+        conn,
+        cfg.tenant_id,
+        day=values["date"],
+        field_id=values["field_id"],
+        start=values["start_time"],
+        end=values["end_time"],
+        exclude_order_detail_id=replace_order_detail_id,
+        free_statuses=cfg.free_statuses,
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "slot_taken", "message": "Slot sudah terisi."},
+        )
+
+    client = _new_openapi_client(cfg)
+    try:
+        _, body = await client.create_reservation(
+            field_id=values["field_id"],
+            date=values["date"],
+            start_time=f"{values['start_time']}:00",
+            end_time=f"{values['end_time']}:00",
+            total_price=values["total_price"],
+            user=values["user"],
+        )
+    except AuthError as exc:
+        raise _booking_http_error(exc) from None
+    except FetchError as exc:
+        raise _booking_http_error(exc) from None
+    finally:
+        await client.aclose()
+    if body.get("error") is True:
+        _raise_ayo_rejected(body)
+
+    result = _create_result(values, body)
+    audit_ref = _source_ref(payload) or (
+        f"{audit_action}:{result['order_detail_id'] or result['booking_id'] or values['field_id']}"
+    )
+    await db.run_blocking(
+        _record_booking_write,
+        provider,
+        lock,
+        tenant_id=cfg.tenant_id,
+        source_ref=audit_ref,
+        action=audit_action,
+        order_detail_id=result["order_detail_id"],
+        booking_id=result["booking_id"],
+        field_id=values["field_id"],
+        booking_date=values["date"],
+        start_time=values["start_time"],
+        end_time=values["end_time"],
+        customer=values["user"]["name"],
+        status=result["status"],
+        raw=json.dumps(_without_secrets(body), ensure_ascii=False),
+    )
+    return result
 
 
 def create_app(
@@ -690,6 +1196,114 @@ def create_app(
             "field_id": field_id,
             "message": body.get("message"),
             "synced": summary is not None,
+        }
+
+    # --- /bookings (tulis lewat Open API resmi) ---------------------------
+    @app.post("/bookings", dependencies=[Depends(require_api_key)])
+    async def create_booking(request: Request) -> Any:
+        """Buat reservasi AYO lewat ``create-reservation`` (gate AYO_WRITE_ENABLED)."""
+        app_cfg: Config = request.app.state.cfg
+        payload = await _read_json_object(request)
+        result = await _perform_create(
+            app_cfg,
+            request.app.state.db,
+            request.app.state.write_lock,
+            payload,
+        )
+        result["refreshed"] = (
+            False
+            if result.get("duplicate")
+            else await _refresh_booking_day(request, result.get("date"))
+        )
+        return result
+
+    @app.post(
+        "/bookings/{order_detail_id}/cancel", dependencies=[Depends(require_api_key)]
+    )
+    async def cancel_booking(order_detail_id: int, request: Request) -> Any:
+        """Batalkan reservasi AYO lewat ``cancel-reservation``."""
+        app_cfg: Config = request.app.state.cfg
+        payload = await _read_json_object(request)
+        _require_booking_write(app_cfg, payload)
+        body = await _call_cancel(app_cfg, order_detail_id)
+        result = _cancel_result(order_detail_id, body)
+        audit_ref = _source_ref(payload) or f"cancel:{order_detail_id}"
+        await db.run_blocking(
+            _record_booking_write,
+            request.app.state.db,
+            request.app.state.write_lock,
+            tenant_id=app_cfg.tenant_id,
+            source_ref=audit_ref,
+            action="cancelled",
+            order_detail_id=order_detail_id,
+            booking_id=result["booking_id"],
+            field_id=None,
+            booking_date=None,
+            start_time=None,
+            end_time=None,
+            customer=None,
+            status=_as_str(_data_of(body).get("status")),
+            raw=json.dumps(_without_secrets(body), ensure_ascii=False),
+        )
+        # Tanggal tidak ada di respons cancel; cari baris lokalnya bila ada.
+        local = request.app.state.db.conn().execute(
+            "SELECT booking_date FROM bookings WHERE tenant_id = ? "
+            "AND source = 'reservation' AND booking_id = ?",
+            (app_cfg.tenant_id, order_detail_id),
+        ).fetchone()
+        return {
+            "saved": True,
+            "action": "cancelled",
+            "order_detail_id": order_detail_id,
+            "booking_id": result["booking_id"],
+            "message": result["message"],
+            "refreshed": await _refresh_booking_day(
+                request, local["booking_date"] if local is not None else None
+            ),
+        }
+
+    @app.post(
+        "/bookings/{order_detail_id}/replace", dependencies=[Depends(require_api_key)]
+    )
+    async def replace_booking(order_detail_id: int, request: Request) -> Any:
+        """Ubah booking = batal lalu buat ulang (replace)."""
+        app_cfg: Config = request.app.state.cfg
+        payload = await _read_json_object(request)
+        # Validasi + cek bentrok sebelum membatalkan apa pun.
+        _require_booking_write(app_cfg, payload)
+        values = _validate_booking_payload(payload)
+        conn = request.app.state.db.conn()
+        _require_field(conn, app_cfg.tenant_id, values["field_id"])
+        if _slot_conflict(
+            conn,
+            app_cfg.tenant_id,
+            day=values["date"],
+            field_id=values["field_id"],
+            start=values["start_time"],
+            end=values["end_time"],
+            exclude_order_detail_id=order_detail_id,
+            free_statuses=app_cfg.free_statuses,
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "slot_taken", "message": "Slot sudah terisi."},
+            )
+        cancel_body = await _call_cancel(app_cfg, order_detail_id)
+        created = await _perform_create(
+            app_cfg,
+            request.app.state.db,
+            request.app.state.write_lock,
+            payload,
+            replace_order_detail_id=order_detail_id,
+            audit_action="replaced",
+        )
+        return {
+            "saved": True,
+            "action": "replaced",
+            "cancelled": _cancel_result(order_detail_id, cancel_body),
+            "created": created,
+            "duplicate": False,
+            "refreshed": await _refresh_booking_day(request, created.get("date")),
         }
 
     # --- /schedule -------------------------------------------------------

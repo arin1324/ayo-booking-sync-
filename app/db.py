@@ -175,6 +175,30 @@ CREATE TABLE IF NOT EXISTS sync_state (
 );
 """
 
+# Jejak audit penulisan booking lewat Open API (create/cancel/replace).
+# Kunci ``(tenant_id, source_ref)`` dipakai sebagai anti-dobel: ``source_ref``
+# diisi dashboard sebagai id pesanan; bila sudah ada, endpoint tidak memanggil
+# AYO lagi dan mengembalikan hasil tersimpan.
+BOOKING_WRITES_TABLE = """
+CREATE TABLE IF NOT EXISTS booking_writes (
+  tenant_id      INTEGER NOT NULL DEFAULT 1,
+  source_ref     TEXT    NOT NULL,
+  action         TEXT    NOT NULL,
+  order_detail_id INTEGER,
+  booking_id     TEXT,
+  field_id       INTEGER,
+  booking_date   TEXT,
+  start_time     TEXT,
+  end_time       TEXT,
+  customer       TEXT,
+  status         TEXT,
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL,
+  raw            TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, source_ref)
+);
+"""
+
 CUSTOMERS_TABLE = """
 CREATE TABLE IF NOT EXISTS customers (
   tenant_id               INTEGER NOT NULL DEFAULT 1,
@@ -229,6 +253,7 @@ SCHEMA = (
     + DATE_SYNC_TABLE
     + STATE_TABLE
     + CUSTOMERS_TABLE
+    + BOOKING_WRITES_TABLE
     + INDEXES
 )
 
