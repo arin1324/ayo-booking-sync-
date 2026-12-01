@@ -15,8 +15,9 @@ sudo ufw status                          # 22, 80, 443 dibuka; SSH tetap aktif
 
 ## 1. Kunci API dan konfigurasi (satu berkas, satu saklar)
 
-`deploy/env.example` sudah memuat SEMUA variabel dengan nilai bawaan. Kamu
-cukup mengisi satu rahasia (`AYO_API_KEY`) dan memilih mode (`AYO_ENV`).
+`deploy/env.example` hanya memuat setelan yang **perlu** diisi; sisanya memakai
+nilai bawaan `app/config.py` (daftar lengkap di SPECS §2). Kamu cukup mengisi
+satu rahasia (`AYO_API_KEY`) dan memilih mode (`AYO_ENV`).
 
 ```bash
 # 1) salin template ke tempat resmi
@@ -26,7 +27,7 @@ sudo install -m 600 -o ayo -g ayo /opt/ayo-sync/deploy/env.example /etc/ayo-sync
 openssl rand -hex 32
 sudo nano /etc/ayo-sync/env
 #   ganti  AYO_API_KEY=ISI_openssl_rand_hex_32  dengan hasil perintah di atas
-#   (biarkan AYO_ENV=sandbox untuk mode latihan)
+#   (AYO_ENV=production untuk data asli; ubah ke sandbox untuk uji)
 
 # 3) jalankan
 sudo systemctl restart ayo-sync
