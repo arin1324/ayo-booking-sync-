@@ -106,10 +106,14 @@ def _app(
     token: str = "T",
     key: str = "K",
     seed_field: bool = True,
+    avm_db_path: Any | None = None,
 ):
     db_path = tmp_path / "app.db"
     if seed_field:
         _seed_field(db_path)
+    extra: dict[str, Any] = {}
+    if avm_db_path is not None:
+        extra["avm_db_path"] = str(avm_db_path)
     cfg = make_config(
         db_path=str(db_path),
         api_key=API_KEY,
@@ -119,6 +123,7 @@ def _app(
         venue_code="V",
         write_enabled=write,
         env=env,
+        **extra,
     )
     return api.create_app(cfg, start_scheduler=False)
 
@@ -421,6 +426,57 @@ def test_ayo_not_configured_returns_503(make_config, mock, tmp_path):
 
 def test_unknown_field_returns_404(make_config, mock, tmp_path):
     app = _app(make_config, mock, tmp_path, seed_field=False)
+    with TestClient(app) as client:
+        response = client.post("/bookings", json=BOOKING_BODY, headers=HEADERS)
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "not_found"
+    assert mock.requests == []
+
+
+def test_sandbox_field_in_fields_db_is_accepted(make_config, mock, tmp_path):
+    """Lapangan venue uji hanya ada di database lapangan, bukan DB utama."""
+
+    field_id = 1686
+    avm_db = tmp_path / "avm-sandbox.db"
+    _seed_field(avm_db, field_id)
+    app = _app(
+        make_config, mock, tmp_path, seed_field=False, avm_db_path=avm_db
+    )
+    body = {**BOOKING_BODY, "field_id": field_id}
+    with TestClient(app) as client:
+        response = client.post("/bookings", json=body, headers=HEADERS)
+        assert response.status_code == 200
+        assert response.json()["saved"] is True
+        assert response.json()["field_id"] == field_id
+
+    sent = json.loads(mock.last_body.decode("utf-8"))
+    assert sent["field_id"] == field_id
+
+
+def test_replace_accepts_sandbox_field(make_config, mock, tmp_path):
+    field_id = 1686
+    avm_db = tmp_path / "avm-sandbox.db"
+    _seed_field(avm_db, field_id)
+    app = _app(
+        make_config, mock, tmp_path, seed_field=False, avm_db_path=avm_db
+    )
+    body = {**BOOKING_BODY, "field_id": field_id}
+    with TestClient(app) as client:
+        response = client.post(
+            "/bookings/50586/replace", json=body, headers=HEADERS
+        )
+        assert response.status_code == 200
+        assert response.json()["action"] == "replaced"
+        assert response.json()["created"]["field_id"] == field_id
+
+
+def test_unknown_field_with_separate_fields_db_returns_404(make_config, mock, tmp_path):
+    """Lapangan yang tidak ada di kedua database tetap ditolak."""
+
+    avm_db = tmp_path / "avm-sandbox.db"
+    app = _app(
+        make_config, mock, tmp_path, seed_field=False, avm_db_path=avm_db
+    )
     with TestClient(app) as client:
         response = client.post("/bookings", json=BOOKING_BODY, headers=HEADERS)
         assert response.status_code == 404

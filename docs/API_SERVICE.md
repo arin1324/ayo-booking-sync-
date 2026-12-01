@@ -563,7 +563,7 @@ Semua dicek berurutan; AYO **tidak** dipanggil bila gagal:
 
 | Field | Tipe | Wajib | Arti |
 |---|---|---|---|
-| `field_id` | int | ya | Harus ada di tabel `fields` lokal |
+| `field_id` | int | ya | Harus ada di tabel `fields` lokal: database utama, atau database lapangan saat sandbox (`avm-sandbox.db`) |
 | `date` | `YYYY-MM-DD` | ya | Tanggal booking |
 | `start_time` | `HH:MM` | ya | Jam mulai |
 | `end_time` | `HH:MM` | ya | Jam selesai, harus > `start_time` |
@@ -754,8 +754,9 @@ Error: `400 invalid_request`, `401 unauthorized`, `413 payload_too_large`,
 ## 8. Catatan integrasi dashboard
 
 1. **Urutan awal**: `GET /health` → `POST /fields/sync` → `GET /fields` (isi
-   dropdown lapangan). `POST /bookings` menolak `field_id` yang belum ada di
-   tabel lokal.
+   dropdown lapangan). `POST /bookings` menerima `field_id` yang ada di
+   database utama atau database lapangan sandbox (`avm-sandbox.db`); jika tidak
+   ada di keduanya, ditolak `404 not_found`.
 2. **Idempotensi**: buat `source_ref` sekali per pesanan (mis. `ORDER-2026-0001`)
    dan pakai nilai yang sama saat retry. Jangan membuat `source_ref` baru untuk
    percobaan ulang.

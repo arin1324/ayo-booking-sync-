@@ -389,16 +389,37 @@ def _source_ref(payload: dict[str, Any]) -> str | None:
     return text or None
 
 
-def _require_field(conn: sqlite3.Connection, tenant_id: int, field_id: int) -> None:
-    row = conn.execute(
-        "SELECT 1 FROM fields WHERE tenant_id = ? AND field_id = ?",
-        (tenant_id, field_id),
-    ).fetchone()
-    if row is None:
-        raise HTTPException(
-            status_code=404,
-            detail={"code": "not_found", "message": "Lapangan tidak ditemukan."},
-        )
+def _require_field(
+    conns: tuple[sqlite3.Connection, ...], tenant_id: int, field_id: int
+) -> None:
+    """Pastikan ``field_id`` dikenal di salah satu database ``fields``.
+
+    Database utama memuat lapangan kalender; database lapangan memuat hasil
+    ``/fields/sync`` untuk lingkungan aktif. Di production keduanya sama,
+    sehingga perilakunya tidak berubah. Di sandbox, lapangan venue uji hanya
+    ada di database lapangan, jadi pengecekan harus mencakup keduanya.
+    """
+    for conn in conns:
+        row = conn.execute(
+            "SELECT 1 FROM fields WHERE tenant_id = ? AND field_id = ?",
+            (tenant_id, field_id),
+        ).fetchone()
+        if row is not None:
+            return
+    raise HTTPException(
+        status_code=404,
+        detail={"code": "not_found", "message": "Lapangan tidak ditemukan."},
+    )
+
+
+def _field_connections(
+    provider: db.Database, field_db: db.Database | None
+) -> tuple[sqlite3.Connection, ...]:
+    """Koneksi yang boleh memuat data lapangan (utama + lapangan bila beda)."""
+    conn = provider.conn()
+    if field_db is None or field_db is provider:
+        return (conn,)
+    return (conn, field_db.conn())
 
 
 def _slot_conflict(
@@ -648,6 +669,7 @@ async def _perform_create(
     lock: threading.Lock,
     payload: dict[str, Any],
     *,
+    field_db: db.Database | None = None,
     replace_order_detail_id: int | None = None,
     audit_action: str = "created",
 ) -> dict[str, Any]:
@@ -655,7 +677,9 @@ async def _perform_create(
     _require_booking_write(cfg, payload)
     values = _validate_booking_payload(payload)
     conn = provider.conn()
-    _require_field(conn, cfg.tenant_id, values["field_id"])
+    _require_field(
+        _field_connections(provider, field_db), cfg.tenant_id, values["field_id"]
+    )
 
     # Anti-dobel: ``source_ref`` yang sama tidak dipanggil ulang ke AYO.
     if replace_order_detail_id is None:
@@ -1230,6 +1254,7 @@ def create_app(
             request.app.state.db,
             request.app.state.write_lock,
             payload,
+            field_db=request.app.state.avm_db,
         )
         result["refreshed"] = (
             False
@@ -1294,7 +1319,11 @@ def create_app(
         _require_booking_write(app_cfg, payload)
         values = _validate_booking_payload(payload)
         conn = request.app.state.db.conn()
-        _require_field(conn, app_cfg.tenant_id, values["field_id"])
+        _require_field(
+            _field_connections(request.app.state.db, request.app.state.avm_db),
+            app_cfg.tenant_id,
+            values["field_id"],
+        )
         if _slot_conflict(
             conn,
             app_cfg.tenant_id,
@@ -1315,6 +1344,7 @@ def create_app(
             request.app.state.db,
             request.app.state.write_lock,
             payload,
+            field_db=request.app.state.avm_db,
             replace_order_detail_id=order_detail_id,
             audit_action="replaced",
         )
