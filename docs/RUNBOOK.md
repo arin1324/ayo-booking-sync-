@@ -98,10 +98,18 @@ ke AYO; dimatikan secara bawaan. Booking tetap hanya dibaca.
 **Satu saklar: `AYO_ENV`.** Memilihnya sekaligus menentukan host AVM, venue AVM,
 dan berkas token AVM (venue kalender `AYO_VENUE_ID` tidak terpengaruh):
 
-| `AYO_ENV` | Host AVM | Venue AVM | Berkas token AVM |
-| --- | --- | --- | --- |
-| `sandbox` | `beta-1.ayodev.xyz` | `1330` | `/etc/ayo-sync/avm_mobile_token.sandbox` |
-| `production` | `api-new.ayo.co.id` | `3749` | `/etc/ayo-sync/mobile_token` (token kalender, sama) |
+| `AYO_ENV` | Host AVM | Venue AVM | Berkas token AVM | Database lapangan |
+| --- | --- | --- | --- | --- |
+| `sandbox` | `beta-1.ayodev.xyz` | `1330` | `/etc/ayo-sync/avm_mobile_token.sandbox` | `/var/lib/ayo-sync/avm-sandbox.db` |
+| `production` | `api-new.ayo.co.id` | `3749` | `/etc/ayo-sync/mobile_token` (token kalender, sama) | sama dengan database utama (`bookings.db`) |
+
+**Database lapangan dipisah di sandbox.** Tabel `fields` (hasil
+`/fields/sync` dan tulis lapangan) memakai `AYO_AVM_DB_PATH`, bukan database
+utama. Jadi data lapangan venue uji `1330` tidak masuk `bookings.db` meskipun
+layanan dijalankan dengan `AYO_ENV=sandbox` dan `AYO_DB_PATH` menunjuk
+`bookings.db` (mis. CRM memakai data produksi). Database utama tetap dipakai
+untuk booking, pelanggan, jadwal, dan ketersediaan. Cadangkan juga
+`avm-sandbox.db` bila ingin menyimpan hasil uji lapangan.
 
 Aktifkan **sandbox** (contoh). **Pemilik sendiri yang menaruh token, jangan lewat chat:**
 

@@ -50,6 +50,17 @@ DB_PATHS = {
     "production": "/var/lib/ayo-sync/bookings.db",
 }
 
+# Berkas database khusus tabel ``fields`` saat kelola lapangan (AVM) di
+# sandbox. Tujuannya: data lapangan venue uji (1330) tidak pernah masuk ke
+# database produksi, termasuk saat layanan dijalankan dengan AYO_ENV=sandbox
+# tetapi AYO_DB_PATH menunjuk bookings.db (mis. CRM memakai data produksi).
+# Di production tidak ada berkas terpisah: lapangan memakai database utama
+# karena dibutuhkan perhitungan ketersediaan/jadwal. Dapat ditimpa lewat
+# AYO_AVM_DB_PATH.
+AVM_DB_PATHS = {
+    "sandbox": "/var/lib/ayo-sync/avm-sandbox.db",
+}
+
 # Venue AVM (numerik) per lingkungan. Berbeda dari venue kalender AYO
 # (AYO_VENUE_ID, selalu venue nyata milik pemilik). Dapat ditimpa lewat
 # AYO_AVM_VENUE_ID. Sandbox memakai venue uji 1330.
@@ -122,6 +133,11 @@ class Config:
     avm_base_url: str = ""
     # Berkas token sesi AVM (mobile_token). Dipisah per lingkungan.
     avm_token_file: str = ""
+    # Berkas database untuk tabel ``fields``. Di production sama dengan
+    # ``db_path`` (lapangan nyata dipakai ketersediaan/jadwal); di sandbox
+    # memakai berkas terpisah agar data venue uji tidak mencampur database
+    # produksi. Dapat ditimpa lewat AYO_AVM_DB_PATH.
+    avm_db_path: str = ""
     # Venue AVM (numerik), diturunkan dari AYO_ENV (lihat AVM_VENUE_IDS).
     # Bisa berbeda dari venue kalender (AYO_VENUE_ID).
     avm_venue_id: int = 0
@@ -330,7 +346,7 @@ def avm_banner(cfg: Config) -> str:
     return (
         f"[AVM] kelola lapangan: AKTIF env={cfg.env.upper()} "
         f"host={cfg.avm_base_url} venue={cfg.avm_venue_id} "
-        f"token_file={cfg.avm_token_file} db={cfg.db_path}"
+        f"token_file={cfg.avm_token_file} db={cfg.avm_db_path or cfg.db_path}"
     )
 
 
@@ -536,13 +552,24 @@ def load_config(
     if not (0 <= crm_alias_min_score <= 1):
         raise ConfigError("CRM_ALIAS_MIN_SCORE harus antara 0 dan 1.")
 
+    # Database utama dan database kelola lapangan. Di production keduanya sama
+    # (lapangan nyata dipakai ketersediaan/jadwal); di sandbox lapangan memakai
+    # berkas terpisah agar data venue uji tidak mencampur database produksi,
+    # meskipun AYO_DB_PATH diarahkan ke bookings.db.
+    db_path = (e.get("AYO_DB_PATH") or DB_PATHS[env_name]).strip()
+    avm_db_path = (e.get("AYO_AVM_DB_PATH") or "").strip()
+    if not avm_db_path:
+        avm_db_path = (
+            db_path if env_name == "production" else AVM_DB_PATHS["sandbox"]
+        )
+
     return Config(
         base_url=calendar_base_url,
         venue_id=_as_int(e, "AYO_VENUE_ID", 3749),
         field_ids=field_ids,
         tz=(e.get("AYO_TZ") or "Asia/Makassar").strip(),
         token_file=calendar_token_file,
-        db_path=(e.get("AYO_DB_PATH") or DB_PATHS[env_name]).strip(),
+        db_path=db_path,
         api_key=api_key,
         window_days=window_days,
         http_timeout=_as_float(e, "AYO_HTTP_TIMEOUT", 15.0),
@@ -578,6 +605,7 @@ def load_config(
         openapi_base_url=openapi_base_url,
         avm_base_url=avm_base_url,
         avm_token_file=avm_token_file,
+        avm_db_path=avm_db_path,
         avm_venue_id=avm_venue_id,
         avm_write_enabled=avm_write_enabled,
         avm_allow_production=avm_allow_production,

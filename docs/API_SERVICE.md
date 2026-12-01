@@ -85,10 +85,17 @@ Layanan memakai satu saklar `AYO_ENV`:
 | Lapangan (AVM) | `beta-1.ayodev.xyz`, venue `1330` | `api-new.ayo.co.id`, venue `3749` |
 | Booking (Open API) | host sandbox AYO | host production AYO |
 | Database | `/var/lib/ayo-sync/sandbox.db` | `/var/lib/ayo-sync/bookings.db` |
+| Database lapangan (`fields`) | `/var/lib/ayo-sync/avm-sandbox.db` | sama dengan database utama |
 
 Artinya: data booking yang dibaca **selalu data production**, sedangkan
 penulisan lapangan/booking mengikuti `AYO_ENV`. Saat menguji tulis booking,
 pastikan dashboard tidak menampilkan data sandbox sebagai data asli.
+
+Tabel `fields` (dipakai `GET /fields` dan tulis lapangan) memakai database
+terpisah di sandbox (`AYO_AVM_DB_PATH`), sehingga data lapangan venue uji
+`1330` tidak masuk `bookings.db` — termasuk bila `AYO_DB_PATH` sengaja
+diarahkan ke database produksi agar CRM menampilkan data asli. Booking,
+pelanggan, jadwal, dan ketersediaan tetap memakai database utama.
 
 ---
 
@@ -174,8 +181,8 @@ curl -s https://api.fitcitypadel.com/health
 
 ### 3.2 `GET /fields`
 
-Daftar lapangan dari tabel lokal. Jalankan `POST /fields/sync` lebih dulu bila
-masih kosong.
+Daftar lapangan dari tabel lokal (database lapangan, lihat §1.6). Jalankan
+`POST /fields/sync` lebih dulu bila masih kosong.
 
 | Query | Tipe | Bawaan | Arti |
 |---|---|---|---|

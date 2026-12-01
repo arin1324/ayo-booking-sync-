@@ -737,6 +737,16 @@ def create_app(
     mengambil ulang data tanpa jaringan.
     """
     provider = database or db.Database(cfg.db_path)
+    # Kelola lapangan memakai database sendiri (lihat Config.avm_db_path): di
+    # production sama dengan database utama, di sandbox terpisah agar data
+    # lapangan venue uji (1330) tidak masuk database produksi.
+    avm_path = cfg.avm_db_path or cfg.db_path
+    if database is not None:
+        avm_provider = database
+    elif avm_path == cfg.db_path:
+        avm_provider = provider
+    else:
+        avm_provider = db.Database(avm_path)
     install_access_log_redaction(cfg.webhook_secret)
 
     @asynccontextmanager
@@ -750,6 +760,9 @@ def create_app(
             logger.warning("threadpool limit tidak dapat disetel")
         conn = provider.conn()
         db.init_schema(conn)
+        if avm_provider is not provider:
+            # Database lapangan terpisah (sandbox): cukup tabel ``fields``.
+            db.init_fields_schema(avm_provider.conn())
         db.ensure_tenant(
             conn,
             tenant_id=cfg.tenant_id,
@@ -781,6 +794,11 @@ def create_app(
         )
         app.state.write_lock = (
             coordinator.db_lock if coordinator is not None else threading.Lock()
+        )
+        # Kunci tulis lapangan: sama dengan kunci utama bila memakai database
+        # yang sama (production), terpisah bila database lapangan sendiri.
+        app.state.avm_write_lock = (
+            app.state.write_lock if avm_provider is provider else threading.Lock()
         )
         app.state.avail = AvailabilityService(
             conn, cfg, coordinator=coordinator, token_file=token_file
@@ -859,9 +877,11 @@ def create_app(
     )
     app.state.cfg = cfg
     app.state.db = provider
+    app.state.avm_db = avm_provider
     # Satu jalur tulis: scheduler, availability, dan webhook memakai kunci ini
     # agar penulisan SQLite tidak saling berebut (satu penulis pada satu waktu).
     app.state.write_lock = threading.Lock()
+    app.state.avm_write_lock = app.state.write_lock
     limiter = RateLimiter(cfg.api_rate_limit, cfg.api_rate_window)
     app.state.limiter = limiter
     app.state.webhook_limiter = RateLimiter(
@@ -977,7 +997,7 @@ def create_app(
     @app.get("/fields", dependencies=[Depends(require_api_key)])
     def fields(request: Request, detail: bool = Query(default=False)) -> Any:
         app_cfg: Config = request.app.state.cfg
-        conn = request.app.state.db.conn()
+        conn = request.app.state.avm_db.conn()
         rows = conn.execute(
             "SELECT field_id, name, sport, session_duration, open_time, close_time, "
             "description, base_price, strike_price, is_active, field_type, "
@@ -1034,7 +1054,7 @@ def create_app(
                     "message": "Token AVM belum dikonfigurasi.",
                 },
             )
-        conn = request.app.state.db.conn()
+        conn = request.app.state.avm_db.conn()
         token_file = TokenFile(app_cfg.avm_token_file)
         client = AvmClient(
             base_url=app_cfg.avm_base_url,
@@ -1048,7 +1068,7 @@ def create_app(
                 app_cfg.avm_venue_id,
                 ts=clock.utc_iso(),
                 tenant_id=app_cfg.tenant_id,
-                lock=request.app.state.write_lock,
+                lock=request.app.state.avm_write_lock,
             )
         except AvmAuthError:
             raise HTTPException(
@@ -1126,8 +1146,8 @@ def create_app(
             body, summary, new_id = await db.run_blocking(
                 _save_field_blocking,
                 app_cfg,
-                request.app.state.db,
-                request.app.state.write_lock,
+                request.app.state.avm_db,
+                request.app.state.avm_write_lock,
                 field,
                 image,
                 True,
@@ -1146,7 +1166,7 @@ def create_app(
     async def update_field(field_id: int, request: Request) -> Any:
         app_cfg: Config = request.app.state.cfg
         _require_write(app_cfg)
-        conn = request.app.state.db.conn()
+        conn = request.app.state.avm_db.conn()
         row = conn.execute(
             "SELECT * FROM fields WHERE tenant_id = ? AND field_id = ?",
             (app_cfg.tenant_id, field_id),
@@ -1183,8 +1203,8 @@ def create_app(
             body, summary, _ = await db.run_blocking(
                 _save_field_blocking,
                 app_cfg,
-                request.app.state.db,
-                request.app.state.write_lock,
+                request.app.state.avm_db,
+                request.app.state.avm_write_lock,
                 field,
                 image,
                 False,

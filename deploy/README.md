@@ -50,8 +50,8 @@ lapangan (AVM) yang berpindah.
 
 | `AYO_ENV` | Lapangan (AVM) | Database |
 | --- | --- | --- |
-| `sandbox` | `beta-1.ayodev.xyz`, venue `1330`, `avm_mobile_token.sandbox` | `/var/lib/ayo-sync/sandbox.db` |
-| `production` | `api-new.ayo.co.id`, venue `3749`, token kalender `/etc/ayo-sync/mobile_token` | `/var/lib/ayo-sync/bookings.db` |
+| `sandbox` | `beta-1.ayodev.xyz`, venue `1330`, `avm_mobile_token.sandbox` | `/var/lib/ayo-sync/sandbox.db`; tabel `fields` di `/var/lib/ayo-sync/avm-sandbox.db` |
+| `production` | `api-new.ayo.co.id`, venue `3749`, token kalender `/etc/ayo-sync/mobile_token` | `/var/lib/ayo-sync/bookings.db` (termasuk tabel `fields`) |
 
 ```bash
 sudo nano /etc/ayo-sync/env       # ubah AYO_ENV=sandbox <-> AYO_ENV=production
@@ -59,9 +59,9 @@ sudo systemctl restart ayo-sync
 sudo journalctl -u ayo-sync -n 30 --no-pager | grep -E "\[AYO\]|\[AVM\]"
 ```
 
-`AYO_DB_PATH`, `AYO_AVM_BASE_URL`, `AYO_AVM_VENUE_ID`, `AYO_AVM_TOKEN_FILE`
-hanya untuk menimpa (opsional). Daftar variabel lengkap ada di SPECS §2;
-prosedur token AVM di `docs/RUNBOOK.md`.
+`AYO_DB_PATH`, `AYO_AVM_DB_PATH`, `AYO_AVM_BASE_URL`, `AYO_AVM_VENUE_ID`,
+`AYO_AVM_TOKEN_FILE` hanya untuk menimpa (opsional). Daftar variabel lengkap
+ada di SPECS §2; prosedur token AVM di `docs/RUNBOOK.md`.
 
 ## 1b. Berpindah sandbox ↔ production (tanpa ubah kode)
 

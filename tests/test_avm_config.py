@@ -121,6 +121,30 @@ def test_db_path_follows_env_by_default():
     assert load_config({**base, "AYO_DB_PATH": "/tmp/lain.db"}).db_path == "/tmp/lain.db"
 
 
+def test_avm_db_path_separated_in_sandbox_only():
+    """Database lapangan terpisah di sandbox; production memakai database utama."""
+
+    base = {"AYO_API_KEY": "z" * 32}
+
+    # Sandbox: lapangan punya berkas sendiri, terpisah dari database utama.
+    sandbox = load_config(base)
+    assert sandbox.avm_db_path == "/var/lib/ayo-sync/avm-sandbox.db"
+    assert sandbox.avm_db_path != sandbox.db_path
+
+    # Kasus pemilik: CRM memakai bookings.db tetapi AYO_ENV tetap sandbox.
+    mixed = load_config({**base, "AYO_DB_PATH": "/var/lib/ayo-sync/bookings.db"})
+    assert mixed.db_path == "/var/lib/ayo-sync/bookings.db"
+    assert mixed.avm_db_path == "/var/lib/ayo-sync/avm-sandbox.db"
+
+    # Production: lapangan memakai database utama (dibutuhkan jadwal).
+    production = load_config({**base, "AYO_ENV": "production"})
+    assert production.avm_db_path == production.db_path == "/var/lib/ayo-sync/bookings.db"
+
+    # Boleh ditimpa eksplisit di mana pun.
+    custom = load_config({**base, "AYO_AVM_DB_PATH": "/tmp/lapangan.db"})
+    assert custom.avm_db_path == "/tmp/lapangan.db"
+
+
 def test_avm_banner_mati_and_aktif_without_secret():
     cfg_off = load_config(BASE_ENV)
     assert "MATI" in avm_banner(cfg_off)

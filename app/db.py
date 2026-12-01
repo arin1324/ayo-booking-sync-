@@ -479,6 +479,22 @@ def init_schema(conn: sqlite3.Connection) -> None:
         _ensure_columns(conn, "fields", FIELD_EXTRA_COLUMNS)
 
 
+def init_fields_schema(conn: sqlite3.Connection) -> None:
+    """Buat tabel ``fields`` saja (dipakai database kelola lapangan terpisah).
+
+    Saat sandbox memakai berkas database sendiri (``AYO_AVM_DB_PATH``), hanya
+    tabel ``fields`` yang dibutuhkan; tabel booking/pelanggan tetap di database
+    utama. Idempoten dan tidak menghapus data.
+    """
+    with conn:
+        conn.execute(FIELDS_TABLE)
+        _ensure_columns(conn, "fields", FIELD_EXTRA_COLUMNS)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_fields_tenant "
+            "ON fields (tenant_id, field_id)"
+        )
+
+
 # --------------------------------------------------------------------------
 # Tenant & state
 # --------------------------------------------------------------------------

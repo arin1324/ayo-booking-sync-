@@ -1,8 +1,13 @@
 """Sinkronisasi tabel ``fields`` lokal dari AVM ``field-list``.
 
-Tabel ``fields`` adalah cermin lokal: dipakai ``GET /fields``, ``GET /schedule``
-dan perhitungan ketersediaan. Sinkronisasi ini memperbarui kolom manajemen
-(harga, status, gambar, dsb.) dari AYO tanpa menghapus data lama.
+Tabel ``fields`` adalah cermin lokal untuk kelola lapangan. Di production ia
+tinggal di database utama sehingga dipakai ``GET /fields``, ``GET /schedule``
+dan perhitungan ketersediaan. Di sandbox ia berada di database terpisah
+(``AYO_AVM_DB_PATH``) agar data lapangan venue uji tidak mencampur database
+produksi; jadwal/ketersediaan tetap membaca database utama.
+
+Sinkronisasi ini memperbarui kolom manajemen (harga, status, gambar, dsb.) dari
+AYO tanpa menghapus data lama.
 
 Kolom jadwal (``open_time``/``close_time``) tidak ditimpa di sini: nilai itu
 dikelola oleh sinkronisasi kalender (``app/sync.py``). Untuk baris baru, nilai
