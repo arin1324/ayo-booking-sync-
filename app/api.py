@@ -37,6 +37,7 @@ from .ayo_client import AuthError, AyoClient, AyoError, FetchError, TokenFile
 from .ayo_openapi import OpenApiClient
 from .ayo_customer import CustomerClient
 from .config import Config
+from .crm import register_crm_routes
 from .field_payload import build_field_payload
 from .fields_sync import save_and_sync, sync_fields
 from .customer_signature import make_signer
@@ -1600,6 +1601,9 @@ def create_app(
             "offset": offset,
             "customers": customers,
         }
+
+    # --- CRM pelanggan (P1, baca lokal) ---------------------------------
+    register_crm_routes(app, require_api_key)
 
     # --- webhook AYO (Notify Booking; autentikasi sendiri) ----------------
     register_webhook_routes(app)

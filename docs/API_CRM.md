@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| Status | **Rancangan. Belum ada kode.** Tidak ada endpoint `/crm/*` yang berjalan saat ini |
+| Status | **P1 berjalan (baca lokal).** Endpoint `/crm/meta`, `/crm/summary`, `/crm/customers`, profil, bookings, activity, transactions, `/crm/habits`, dan `/crm/retention` sudah ada. P2 (segmen, follow-ups, interaksi, kampanye, gabung/pisah) belum |
 | Versi kontrak | `crm-6` |
-| Tanggal | 30 November 2026 |
+| Tanggal | 30 November 2026 (status implementasi diperbarui 1 Desember 2026) |
 | Riwayat data | Sejak 16 Agustus 2026 (`history_days` = 106) |
 | Basis | `docs/crm.md` (Rancangan Fitur CRM Pelanggan — Fit City) + `docs/design/wireframe-crm-desktop.html` |
 | Konsumen | Dashboard pemilik (aplikasi di server lain) |
@@ -33,15 +33,15 @@ Jangan menganggap endpoint di dokumen ini sudah ada.
 
 | Bagian | Endpoint | Status |
 |---|---|---|
-| Meta | `GET /crm/meta` | Belum |
-| P1 | `GET /crm/summary` | Belum |
-| P1 | `GET /crm/customers` | Belum |
-| P1 | `GET /crm/customers/{customer_key}` | Belum |
-| P1 | `GET /crm/customers/{customer_key}/bookings` | Belum |
-| P1 | `GET /crm/customers/{customer_key}/activity` | Belum |
-| P1 | `GET /crm/customers/{customer_key}/transactions` | Belum |
-| P1 | `GET /crm/habits` | Belum |
-| P1 | `GET /crm/retention` | Belum |
+| Meta | `GET /crm/meta` | **Selesai (P1)** |
+| P1 | `GET /crm/summary` | **Selesai (P1)** |
+| P1 | `GET /crm/customers` | **Selesai (P1)** |
+| P1 | `GET /crm/customers/{customer_key}` | **Selesai (P1)** |
+| P1 | `GET /crm/customers/{customer_key}/bookings` | **Selesai (P1)** |
+| P1 | `GET /crm/customers/{customer_key}/activity` | **Selesai (P1)** |
+| P1 | `GET /crm/customers/{customer_key}/transactions` | **Selesai (P1)** |
+| P1 | `GET /crm/habits` | **Selesai (P1)** |
+| P1 | `GET /crm/retention` | **Selesai (P1)** |
 | P2 | `GET /crm/segments` | Belum |
 | P2 | `GET /crm/segments/{segment}` | Belum |
 | P2 | `GET /crm/follow-ups` | Belum |
@@ -1416,6 +1416,8 @@ Catatan penting: karena `field_ids[]` tidak menyaring, lapangan di luar daftar k
 | `CRM_WRITE_ENABLED` | `false` | Mengaktifkan interaksi & kampanye |
 | `CRM_INACTIVE_DAYS` | `30` | Ambang tidak aktif |
 | `CRM_DECLINE_RATIO` | `0.5` | Rasio penurunan |
+| `CRM_DECLINE_MIN_PREVIOUS_VISITS` | `2` | Minimum kunjungan periode sebelumnya untuk menilai penurunan |
+| `CRM_CHANGE_PCT` | `25` | Ambang perubahan (%) untuk alasan tindak lanjut |
 | `CRM_REGULAR_MIN_VISITS` | `4` | Ambang pelanggan rutin |
 | `CRM_HIGH_VALUE_PERCENTILE` | `90` | Persentil segmen bernilai tinggi |
 | `CRM_HABIT_METHOD` | `median` | `median` atau `config` |
@@ -1465,6 +1467,8 @@ Migrasi mengikuti pola `app/migrate.py` yang ada (idempoten, tanpa menghapus dat
 - `app/crm_metrics.py` — agregasi murni dari SQLite (tanpa I/O jaringan).
 - `app/crm.py` — endpoint FastAPI, memakai `clock.venue_today()`.
 - `app/crm_store.py` — tulis/baca interaksi, kampanye, alias gabung/pisah, dan profil pelanggan lokal (P2).
+
+**Status P1 (1 Desember 2026):** `crm_metrics.py` dan `crm.py` sudah ada; `crm_store.py` belum. Endpoint P1 terdaftar di `create_app` dan dilindungi `X-API-Key`. Konfigurasi CRM dibaca `Config` (lihat `deploy/env.example`). Data dihitung ulang setiap request; belum ada cache.
 
 Perhitungan dilakukan saat request. Untuk 1 vCPU, target: `GET /crm/summary` 30 hari < 300 ms pada 10.000 pelanggan. Bila terlampaui, tambahkan cache 60 detik di memori (bukan tabel baru).
 

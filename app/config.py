@@ -153,6 +153,23 @@ class Config:
     customer_page_size: int = 10
     customer_full_poll: int = 21600
     customer_light_poll: int = 900
+    # --- CRM pelanggan (docs/API_CRM.md, kontrak ``crm-6``) ---
+    # Endpoint /crm/* membaca data lokal. Fitur tulis (interaksi/kampanye)
+    # belum ada dan tetap mati sampai fase P2.
+    crm_enabled: bool = True
+    crm_write_enabled: bool = False
+    crm_inactive_days: int = 30
+    crm_decline_ratio: float = 0.5
+    crm_decline_min_previous_visits: int = 2
+    crm_change_pct: float = 25.0
+    crm_regular_min_visits: int = 4
+    crm_high_value_percentile: float = 90.0
+    crm_habit_method: str = "median"
+    crm_habit_visit_threshold: float = 4.0
+    crm_habit_duration_threshold: float = 120.0
+    crm_price_known_min: int = 2
+    crm_alias_enabled: bool = True
+    crm_alias_min_score: float = 0.7
 
 
 def _as_int(env: Mapping[str, str], name: str, default: int) -> int:
@@ -471,6 +488,54 @@ def load_config(
             "aktif (production memakai ID venue nyata)."
         )
 
+    # --- CRM pelanggan -------------------------------------------------
+    crm_enabled = _as_bool(e, "CRM_ENABLED", True)
+    crm_write_enabled = _as_bool(e, "CRM_WRITE_ENABLED", False)
+    crm_inactive_days = _as_int(e, "CRM_INACTIVE_DAYS", 30)
+    if crm_inactive_days < 1:
+        raise ConfigError("CRM_INACTIVE_DAYS minimal 1.")
+    crm_decline_ratio = _as_float(e, "CRM_DECLINE_RATIO", 0.5)
+    if not (0 < crm_decline_ratio <= 1):
+        raise ConfigError("CRM_DECLINE_RATIO harus lebih dari 0 dan maksimal 1.")
+    crm_decline_min_previous = _as_int(
+        e, "CRM_DECLINE_MIN_PREVIOUS_VISITS", 2
+    )
+    if crm_decline_min_previous < 1:
+        raise ConfigError("CRM_DECLINE_MIN_PREVIOUS_VISITS minimal 1.")
+    crm_change_pct = _as_float(e, "CRM_CHANGE_PCT", 25.0)
+    if not (0 < crm_change_pct <= 100):
+        raise ConfigError("CRM_CHANGE_PCT harus lebih dari 0 dan maksimal 100.")
+    crm_regular_min_visits = _as_int(e, "CRM_REGULAR_MIN_VISITS", 4)
+    if crm_regular_min_visits < 1:
+        raise ConfigError("CRM_REGULAR_MIN_VISITS minimal 1.")
+    crm_high_value_percentile = _as_float(
+        e, "CRM_HIGH_VALUE_PERCENTILE", 90.0
+    )
+    if not (0 < crm_high_value_percentile <= 100):
+        raise ConfigError(
+            "CRM_HIGH_VALUE_PERCENTILE harus lebih dari 0 dan maksimal 100."
+        )
+    crm_habit_method = (e.get("CRM_HABIT_METHOD") or "median").strip().lower()
+    if crm_habit_method not in ("median", "config"):
+        raise ConfigError("CRM_HABIT_METHOD harus 'median' atau 'config'.")
+    crm_habit_visit_threshold = _as_float(
+        e, "CRM_HABIT_VISIT_THRESHOLD", 4.0
+    )
+    if crm_habit_visit_threshold < 0:
+        raise ConfigError("CRM_HABIT_VISIT_THRESHOLD tidak boleh negatif.")
+    crm_habit_duration_threshold = _as_float(
+        e, "CRM_HABIT_DURATION_THRESHOLD", 120.0
+    )
+    if crm_habit_duration_threshold < 0:
+        raise ConfigError("CRM_HABIT_DURATION_THRESHOLD tidak boleh negatif.")
+    crm_price_known_min = _as_int(e, "CRM_PRICE_KNOWN_MIN", 2)
+    if crm_price_known_min < 0:
+        raise ConfigError("CRM_PRICE_KNOWN_MIN tidak boleh negatif.")
+    crm_alias_enabled = _as_bool(e, "CRM_ALIAS_ENABLED", True)
+    crm_alias_min_score = _as_float(e, "CRM_ALIAS_MIN_SCORE", 0.7)
+    if not (0 <= crm_alias_min_score <= 1):
+        raise ConfigError("CRM_ALIAS_MIN_SCORE harus antara 0 dan 1.")
+
     return Config(
         base_url=calendar_base_url,
         venue_id=_as_int(e, "AYO_VENUE_ID", 3749),
@@ -537,4 +602,18 @@ def load_config(
         customer_page_size=customer_page_size,
         customer_full_poll=customer_full_poll,
         customer_light_poll=customer_light_poll,
+        crm_enabled=crm_enabled,
+        crm_write_enabled=crm_write_enabled,
+        crm_inactive_days=crm_inactive_days,
+        crm_decline_ratio=crm_decline_ratio,
+        crm_decline_min_previous_visits=crm_decline_min_previous,
+        crm_change_pct=crm_change_pct,
+        crm_regular_min_visits=crm_regular_min_visits,
+        crm_high_value_percentile=crm_high_value_percentile,
+        crm_habit_method=crm_habit_method,
+        crm_habit_visit_threshold=crm_habit_visit_threshold,
+        crm_habit_duration_threshold=crm_habit_duration_threshold,
+        crm_price_known_min=crm_price_known_min,
+        crm_alias_enabled=crm_alias_enabled,
+        crm_alias_min_score=crm_alias_min_score,
     )

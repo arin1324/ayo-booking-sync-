@@ -109,6 +109,15 @@ pastikan dashboard tidak menampilkan data sandbox sebagai data asli.
 | GET | `/schedule/availability` | ✓ | Cek ketersediaan satu slot |
 | GET | `/schedule/availability/day` | ✓ | Ketersediaan seharian |
 | GET | `/customer` | ✓ | Daftar pelanggan (fitur opsional) |
+| GET | `/crm/meta` | ✓ | Label, ambang, dan kapabilitas CRM |
+| GET | `/crm/summary` | ✓ | Ringkasan pelanggan, aktivitas, transaksi |
+| GET | `/crm/customers` | ✓ | Daftar pelanggan CRM |
+| GET | `/crm/customers/{key}` | ✓ | Profil pelanggan CRM |
+| GET | `/crm/customers/{key}/bookings` | ✓ | Riwayat kunjungan |
+| GET | `/crm/customers/{key}/activity` | ✓ | Seri aktivitas bulanan |
+| GET | `/crm/customers/{key}/transactions` | ✓ | Nilai transaksi tercatat |
+| GET | `/crm/habits` | ✓ | Analisis kebiasaan |
+| GET | `/crm/retention` | ✓ | Retensi dan pelanggan berisiko |
 | POST | `/webhooks/ayo/{token}` | signature/path | Webhook AYO (bawaan mati) |
 
 ---
@@ -397,6 +406,23 @@ bila sinkronisasi pelanggan aktif.
 
 Bila `AYO_EXPOSE_CUSTOMER=false` → `403 feature_disabled`. Telepon/email hanya
 muncul bila `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
+
+### 3.8 CRM pelanggan (P1)
+
+Endpoint `/crm/*` disajikan dari database lokal dan **tidak** memanggil AYO.
+Kontrak lengkap (parameter, bentuk respons, definisi metrik) ada di
+`docs/API_CRM.md`. Ringkasnya:
+
+- semua endpoint memakai `X-API-Key` dan dapat dimatikan dengan
+  `CRM_ENABLED=false` (`403 feature_disabled`);
+- identitas pelanggan: akun `c:<customer_id>`, tamu/manual
+  `g:<nama-ternormalisasi>` dengan penanda belum terverifikasi;
+- kunjungan = blok slot bersambung, durasi terjadwal, booking batal dan masa
+  depan tidak dihitung sebagai kunjungan;
+- nilai transaksi hanya dari harga booking yang diketahui (`price > 1`), jadi
+  tampilkan cakupannya;
+- kontak (telepon/email/`wa_link`) hanya muncul bila
+  `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
 
 ---
 
