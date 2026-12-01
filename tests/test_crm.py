@@ -504,3 +504,306 @@ def test_booking_windows_do_not_double_count_play_minutes(client):
     # court_minutes tidak diekspos di endpoint bookings; dicek lewat summary.
     summary = _get(client, "/crm/summary")
     assert summary["activity"]["court_minutes"] == 660
+
+
+# ==========================================================================
+# P2: segmen, follow-up, interaksi, kampanye, gabung/pisah
+# ==========================================================================
+
+
+@pytest.fixture
+def write_client(make_config, crm_db, tmp_path):
+    clock.set_now_fn(lambda: datetime(2026, 11, 30, 2, 0, tzinfo=timezone.utc))
+    app = _app(make_config, crm_db, tmp_path, crm_write_enabled=True)
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def test_segments_list_and_members(client):
+    body = _get(client, "/crm/segments", period="30d")
+    by_key = {row["key"]: row for row in body["segments"]}
+    assert by_key["new"]["customers"] == 4
+    assert by_key["new"]["available"] is True
+    assert by_key["coaching"]["available"] is False
+    assert by_key["coaching"]["customers"] is None
+    assert by_key["coaching"]["reason"] == "data_coaching_not_available"
+    members = _get(client, "/crm/segments/new", period="30d")
+    assert members["total"] == 4
+    assert members["segment"]["key"] == "new"
+    response = client.get("/crm/segments/tidak-ada", headers=HEADERS)
+    assert response.status_code == 404
+
+
+def test_follow_ups_priority_and_filters(client):
+    body = _get(client, "/crm/follow-ups", period="30d")
+    assert body["total"] == 4
+    keys = {item["customer_key"] for item in body["items"]}
+    assert keys == {"c:556", "c:557", "c:558", "c:561"}
+    scores = [item["priority_score"] for item in body["items"]]
+    assert scores == sorted(scores, reverse=True)
+    for item in body["items"]:
+        assert item["reasons"]
+        assert item["follow_up_status"] == "not_contacted"
+        assert item["phone"] is None
+    declined = _get(client, "/crm/follow-ups", reason="frequency_declined")
+    assert declined["total"] == 3
+    inactive = _get(client, "/crm/follow-ups", reason="inactive")
+    assert inactive["total"] == 1
+    assert inactive["items"][0]["customer_key"] == "c:557"
+    response = client.get(
+        "/crm/follow-ups", headers=HEADERS, params={"reason": "salah"}
+    )
+    assert response.status_code == 422
+
+
+def test_follow_ups_total_matches_retention(client):
+    follow = _get(client, "/crm/follow-ups", period="30d")
+    retention = _get(client, "/crm/retention", period="30d")
+    assert follow["total"] == retention["summary"]["at_risk_customers"]
+
+
+def test_interaction_write_and_follow_up_status(write_client):
+    body = _get(write_client, "/crm/customers/c:556/interactions")
+    assert body == {"total": 0, "count": 0, "limit": 50, "offset": 0, "items": []}
+    created = write_client.post(
+        "/crm/customers/c:556/interactions",
+        headers=HEADERS,
+        json={
+            "kind": "whatsapp",
+            "note": "Ditawari jadwal Sabtu.",
+            "next_follow_up_date": "2026-12-05",
+            "actor": "pengelola",
+        },
+    )
+    assert created.status_code == 201, created.text
+    payload = created.json()
+    assert payload["follow_up_status"] == "contacted"
+    assert payload["next_follow_up_date"] == "2026-12-05"
+
+    listed = _get(write_client, "/crm/customers/c:556/interactions")
+    assert listed["total"] == 1
+    profile = _get(write_client, "/crm/customers/c:556")
+    assert profile["follow_up"]["status"] == "contacted"
+    assert profile["follow_up"]["last_contacted_at"] == payload["created_at"]
+    assert profile["recent_interactions"][0]["note"] == "Ditawari jadwal Sabtu."
+
+    contacted = _get(write_client, "/crm/follow-ups", status="contacted")
+    assert contacted["total"] == 1
+    assert contacted["items"][0]["customer_key"] == "c:556"
+
+
+def test_interaction_validation(write_client):
+    response = write_client.post(
+        "/crm/customers/c:556/interactions",
+        headers=HEADERS,
+        json={"kind": "salah"},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_kind"
+    response = write_client.post(
+        "/crm/customers/c:556/interactions",
+        headers=HEADERS,
+        json={"kind": "call", "next_follow_up_date": "2026-11-01"},
+    )
+    assert response.status_code == 422
+    response = write_client.post(
+        "/crm/customers/c:556/interactions",
+        headers=HEADERS,
+        json={"kind": "call", "campaign_id": 999},
+    )
+    assert response.status_code == 404
+
+
+def test_interaction_write_disabled(client):
+    response = client.post(
+        "/crm/customers/c:556/interactions",
+        headers=HEADERS,
+        json={"kind": "whatsapp"},
+    )
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "feature_disabled"
+
+
+def test_campaign_create_detail_and_patch(write_client):
+    created = write_client.post(
+        "/crm/campaigns",
+        headers=HEADERS,
+        json={
+            "name": "Ajak Pelanggan Kembali",
+            "segment": "declining",
+            "period": "30d",
+            "message_template": "Halo {nama}, sudah lama tidak bermain.",
+        },
+    )
+    assert created.status_code == 201, created.text
+    campaign = created.json()
+    assert campaign["status"] == "draft"
+    assert campaign["target_count"] == 2
+    campaign_id = campaign["campaign_id"]
+
+    listed = _get(write_client, "/crm/campaigns")
+    assert listed["total"] == 1
+    detail = _get(write_client, f"/crm/campaigns/{campaign_id}")
+    assert detail["status_counts"]["not_contacted"] == 2
+    assert detail["booked_after_contact"] == 0
+    targets = _get(write_client, f"/crm/campaigns/{campaign_id}/targets")
+    assert targets["total"] == 2
+    assert {row["customer_key"] for row in targets["items"]} == {"c:556", "c:561"}
+
+    detail = _get(write_client, f"/crm/campaigns/{campaign_id}")
+    patched = write_client.patch(
+        f"/crm/campaigns/{campaign_id}",
+        headers=HEADERS,
+        json={"status": "active", "name": "Ajak Kembali"},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["status"] == "active"
+
+    immutable = write_client.patch(
+        f"/crm/campaigns/{campaign_id}",
+        headers=HEADERS,
+        json={"segment": "new"},
+    )
+    assert immutable.status_code == 422
+    assert immutable.json()["error"]["code"] == "segment_immutable"
+
+
+def test_campaign_interaction_updates_status_counts(write_client):
+    campaign = write_client.post(
+        "/crm/campaigns",
+        headers=HEADERS,
+        json={"name": "Kampanye Uji", "segment": "declining"},
+    ).json()
+    campaign_id = campaign["campaign_id"]
+    created = write_client.post(
+        "/crm/customers/c:556/interactions",
+        headers=HEADERS,
+        json={"kind": "whatsapp", "campaign_id": campaign_id},
+    )
+    assert created.status_code == 201, created.text
+    detail = _get(write_client, f"/crm/campaigns/{campaign_id}")
+    assert detail["status_counts"]["contacted"] == 1
+    assert detail["status_counts"]["not_contacted"] == 1
+    targets = _get(
+        write_client, f"/crm/campaigns/{campaign_id}/targets", status="contacted"
+    )
+    assert targets["total"] == 1
+    assert targets["items"][0]["customer_key"] == "c:556"
+
+
+def test_campaign_booked_after_contact(crm_db, write_client):
+    campaign = write_client.post(
+        "/crm/campaigns",
+        headers=HEADERS,
+        json={"name": "Kampanye Uji", "segment": "declining"},
+    ).json()
+    campaign_id = campaign["campaign_id"]
+    # Kontak tercatat 20 Nov; Bima bermain 28 Nov -> booked_after_contact.
+    crm_db.execute(
+        "INSERT INTO crm_interactions (tenant_id, customer_key, campaign_id, "
+        "kind, follow_up_status, note, actor, created_at) VALUES "
+        "(1, 'c:556', ?, 'whatsapp', 'contacted', '', 'pengelola', "
+        "'2026-11-20T02:00:00Z')",
+        (campaign_id,),
+    )
+    crm_db.commit()
+    detail = _get(write_client, f"/crm/campaigns/{campaign_id}")
+    assert detail["booked_after_contact"] == 1
+    targets = _get(write_client, f"/crm/campaigns/{campaign_id}/targets")
+    flagged = [row for row in targets["items"] if row["booked_after_contact"]]
+    assert len(flagged) == 1
+    assert flagged[0]["booking_after_contact_date"] == "2026-11-28"
+
+
+def test_campaign_write_disabled(client):
+    response = client.post(
+        "/crm/campaigns",
+        headers=HEADERS,
+        json={"name": "Kampanye Uji", "segment": "declining"},
+    )
+    assert response.status_code == 403
+
+
+def test_duplicate_suggestions_and_merge(crm_db, write_client):
+    _insert_booking(
+        crm_db,
+        source="reservation",
+        booking_id=100,
+        date="2026-11-21",
+        field_id=10480,
+        start="19:00",
+        end="20:00",
+        customer="Budi S.",
+    )
+    crm_db.commit()
+    suggestions = _get(write_client, "/crm/customers/duplicate-suggestions")
+    assert suggestions["total"] >= 1
+    pair = suggestions["suggestions"][0]
+    assert pair["canonical_key"] == "g:budi-santoso"
+    assert pair["candidate_key"] == "g:budi-s"
+    assert pair["score"] >= 0.7
+
+    merged = write_client.post(
+        "/crm/customers/g:budi-santoso/merge",
+        headers=HEADERS,
+        json={"source_keys": ["g:budi-s"], "name": "Budi Santoso"},
+    )
+    assert merged.status_code == 200, merged.text
+    body = merged.json()
+    assert body["merged_keys"] == ["g:budi-s"]
+    assert body["customer"]["name"] == "Budi Santoso"
+    assert body["customer"]["visits"] == 3
+
+    after = _get(write_client, "/crm/customers", q="budi")
+    assert after["total"] == 1
+    assert after["customers"][0]["customer_key"] == "g:budi-santoso"
+    assert after["customers"][0]["visits"] == 3
+    # Alias lama tetap dapat diakses dan mengarah ke kontak gabungan.
+    alias_view = _get(write_client, "/crm/customers/g:budi-s")
+    assert alias_view["customer"]["customer_key"] == "g:budi-santoso"
+    assert _get(write_client, "/crm/customers/duplicate-suggestions")["total"] == 0
+
+    unmerged = write_client.post(
+        "/crm/customers/g:budi-santoso/unmerge",
+        headers=HEADERS,
+        json={"source_keys": ["g:budi-s"]},
+    )
+    assert unmerged.status_code == 200, unmerged.text
+    assert unmerged.json()["unmerged_keys"] == ["g:budi-s"]
+    restored = _get(write_client, "/crm/customers", q="budi")
+    assert restored["total"] == 2
+    by_key = {row["customer_key"]: row for row in restored["customers"]}
+    assert by_key["g:budi-santoso"]["visits"] == 2
+    assert by_key["g:budi-s"]["visits"] == 1
+
+
+def test_merge_rejects_account_key(write_client):
+    response = write_client.post(
+        "/crm/customers/c:555/merge",
+        headers=HEADERS,
+        json={"source_keys": ["g:budi-santoso"]},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_identity"
+
+
+def test_alias_disabled(make_config, crm_db, tmp_path):
+    clock.set_now_fn(lambda: datetime(2026, 11, 30, 2, 0, tzinfo=timezone.utc))
+    app = _app(
+        make_config,
+        crm_db,
+        tmp_path,
+        crm_write_enabled=True,
+        crm_alias_enabled=False,
+    )
+    with TestClient(app) as test_client:
+        response = test_client.get(
+            "/crm/customers/duplicate-suggestions", headers=HEADERS
+        )
+        assert response.status_code == 403
+        response = test_client.post(
+            "/crm/customers/g:budi-santoso/merge",
+            headers=HEADERS,
+            json={"source_keys": ["g:budi-s"]},
+        )
+        assert response.status_code == 403

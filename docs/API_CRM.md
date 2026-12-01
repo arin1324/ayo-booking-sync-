@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **P1 berjalan (baca lokal).** Endpoint `/crm/meta`, `/crm/summary`, `/crm/customers`, profil, bookings, activity, transactions, `/crm/habits`, dan `/crm/retention` sudah ada. P2 (segmen, follow-ups, interaksi, kampanye, gabung/pisah) belum |
+| Status | **P1 + P2 berjalan (baca + tulis lokal).** P1: `/crm/meta`, `/crm/summary`, `/crm/customers`, profil, bookings, activity, transactions, `/crm/habits`, `/crm/retention`. P2: `/crm/segments`, `/crm/follow-ups`, interaksi, kampanye, saran gabung, `merge`/`unmerge` tamu. Fitur tulis lokal dijaga `CRM_WRITE_ENABLED` (bawaan `false`). CRUD pelanggan (§17) tetap dibatalkan |
 | Versi kontrak | `crm-6` |
 | Tanggal | 30 November 2026 (status implementasi diperbarui 1 Desember 2026) |
 | Riwayat data | Sejak 16 Agustus 2026 (`history_days` = 106) |
@@ -42,16 +42,16 @@ Jangan menganggap endpoint di dokumen ini sudah ada.
 | P1 | `GET /crm/customers/{customer_key}/transactions` | **Selesai (P1)** |
 | P1 | `GET /crm/habits` | **Selesai (P1)** |
 | P1 | `GET /crm/retention` | **Selesai (P1)** |
-| P2 | `GET /crm/segments` | Belum |
-| P2 | `GET /crm/segments/{segment}` | Belum |
-| P2 | `GET /crm/follow-ups` | Belum |
-| P2 | `GET/POST /crm/campaigns`, `GET/PATCH /crm/campaigns/{id}` | Belum |
-| P2 | `GET /crm/campaigns/{id}/targets` | Belum |
-| P2 | `GET/POST /crm/customers/{customer_key}/interactions` | Belum |
-| P2 | `GET /crm/customers/duplicate-suggestions` | Belum |
+| P2 | `GET /crm/segments` | **Selesai (P2)** |
+| P2 | `GET /crm/segments/{segment}` | **Selesai (P2)** |
+| P2 | `GET /crm/follow-ups` | **Selesai (P2)** |
+| P2 | `GET/POST /crm/campaigns`, `GET/PATCH /crm/campaigns/{id}` | **Selesai (P2)** |
+| P2 | `GET /crm/campaigns/{id}/targets` | **Selesai (P2)** |
+| P2 | `GET/POST /crm/customers/{customer_key}/interactions` | **Selesai (P2)** |
+| P2 | `GET /crm/customers/duplicate-suggestions` | **Selesai (P2)** |
 | — | `POST` / `PATCH` / `DELETE /crm/customers` | **Dibatalkan** — pelanggan milik dashboard (§17, §18) |
-| P2 | `POST /crm/customers/{customer_key}/merge` | Belum |
-| P2 | `POST /crm/customers/{customer_key}/unmerge` | Belum |
+| P2 | `POST /crm/customers/{customer_key}/merge` | **Selesai (P2)** |
+| P2 | `POST /crm/customers/{customer_key}/unmerge` | **Selesai (P2)** |
 | P3 | Analisis AI | Memakai endpoint P1/P2; tidak ada endpoint khusus |
 
 Endpoint lama yang sudah berjalan dan tetap dipakai dashboard: `GET /health`, `GET /fields`, `GET /schedule`, `GET /schedule/availability`, `GET /customer`.
@@ -1462,13 +1462,25 @@ crm_customer_profile (
 
 Migrasi mengikuti pola `app/migrate.py` yang ada (idempoten, tanpa menghapus data). Tidak ada perubahan pada tabel `bookings`/`customers`.
 
+Catatan implementasi (1 Desember 2026):
+
+- Kolom pelanggan pada tabel CRM memakai `customer_key` teks (bukan `customer_id`), karena tamu tidak punya ID numerik.
+- `crm_customer_profile` **tidak dibuat** karena CRUD pelanggan (§17) dibatalkan.
+- `crm_campaigns.campaign_id` memakai `INTEGER PRIMARY KEY AUTOINCREMENT` (global); pemisahan tetap lewat `tenant_id`.
+- Interaksi/kampanye/alias disimpan sebagai data lokal; tidak ada data pelanggan yang dikirim ke AYO.
+
 ### 9.3 Modul
 
 - `app/crm_metrics.py` — agregasi murni dari SQLite (tanpa I/O jaringan).
 - `app/crm.py` — endpoint FastAPI, memakai `clock.venue_today()`.
-- `app/crm_store.py` — tulis/baca interaksi, kampanye, alias gabung/pisah, dan profil pelanggan lokal (P2).
+- `app/crm_store.py` — tulis/baca interaksi, kampanye, alias gabung/pisah, dan target kampanye (P2).
 
-**Status P1 (1 Desember 2026):** `crm_metrics.py` dan `crm.py` sudah ada; `crm_store.py` belum. Endpoint P1 terdaftar di `create_app` dan dilindungi `X-API-Key`. Konfigurasi CRM dibaca `Config` (lihat `deploy/env.example`). Data dihitung ulang setiap request; belum ada cache.
+**Status P2 (1 Desember 2026):** `crm_store.py` sudah ada; tabel CRM dibuat di `db.py` (`crm_campaigns`, `crm_campaign_targets`, `crm_interactions`, `crm_customer_alias`). Seluruh endpoint P2 terdaftar dan dilindungi `X-API-Key`; endpoint tulis mengembalikan `403 feature_disabled` bila `CRM_WRITE_ENABLED=false`, dan endpoint alias juga menuntut `CRM_ALIAS_ENABLED=true`.
+
+Dua penyimpangan kecil dari contoh kontrak, dicatat agar tidak mengejutkan dashboard:
+
+- Respons `POST /crm/customers/{key}/merge` mengembalikan `{customer_key, merged_keys, customer}` dengan `customer` berbentuk ringkas `customer_item` (§7.3), bukan seluruh envelope profil §7.4. Dashboard memuat ulang profil lewat `GET /crm/customers/{key}` setelah gabung.
+- `capabilities.customer_write` selalu `false` karena CRUD pelanggan (§17) dibatalkan; kapabilitas tulis CRM ditunjukkan `capabilities.write_enabled`.
 
 Perhitungan dilakukan saat request. Untuk 1 vCPU, target: `GET /crm/summary` 30 hari < 300 ms pada 10.000 pelanggan. Bila terlampaui, tambahkan cache 60 detik di memori (bukan tabel baru).
 
@@ -1480,7 +1492,7 @@ Perhitungan dilakukan saat request. Untuk 1 vCPU, target: `GET /crm/summary` 30 
 |---|---|---|---|
 | F0 | Konfirmasi §11 | Pemilik | Identitas pelanggan dari data booking siap (akun `c:<id>` + tamu `g:<nama>`, §3.7); kontak (WhatsApp/email) menunggu akses resmi AYO (§11) |
 | F1 | `meta`, `summary`, `customers`, profil, bookings, activity, transactions, habits, `retention` | F0 | Semua test lulus; angka cocok dengan query manual; `history_partial` benar |
-| F2 | Segmen, follow-ups, interaksi, kampanye | F1 | Status tindak lanjut tercatat; `booked_after_contact` benar |
+| F2 | Segmen, follow-ups, interaksi, kampanye, gabung/pisah tamu | F1 | **Selesai (1 Des 2026)**; status tindak lanjut tercatat; `booked_after_contact` benar |
 | F3 | Analisis AI | F1/F2 | AI hanya memakai endpoint ini; tidak mengarang angka |
 
 Pengujian wajib per fase:
@@ -1617,6 +1629,7 @@ Acuan visual: `docs/design/wireframe-crm-desktop.html`. Tab atas: **Ringkasan** 
 | `crm-5` | 2026-11-30 | Pelanggan jadi milik database dashboard → penulisan pelanggan lewat `/crm` **dibatalkan** (§17, §2, §6). Arsitektur data diperbarui: coaching dikirim ke AYO lewat Open API resmi `create-reservation`/`cancel-reservation` lalu dibaca kembali sebagai `reservation`; tautan lokal untuk identitas; risiko dobel hitung, pembatalan, dan pagar tulis; catatan bahwa ini melampaui "hanya baca" `AGENTS.md` §4.2 (§18). Sumber baca produksi dipindah ke Open API resmi `GET /list-bookings/{venue_code}` (kontak pemesan `booker_phone`/`booker_email`, status `CANCELLED`), sehingga `customer-lists`/`mobile_token` tidak diperlukan (§18.2, §8, §11). Dipastikan: yang dikirim ke AYO adalah **booking biasa** (bukan data coaching); detail paket/sisa sesi tetap di dashboard, CRM tidak menandainya kecuali diputuskan lain (§18.3–§18.4) |
 | `crm-6` | 2026-11-30 | **Usulan** menghindari data pelanggan ganda (§19): dashboard = satu-satunya pemilik data pelanggan, AYO = pemilik booking, `ayo-sync` = penghitung yang tidak membuat pelanggan. Kunci cocok: nomor HP → `ayo_user_id` → nama. Tiga kelompok (cocok / hanya dashboard / hanya AYO) dan status "belum tertaut". Diputuskan juga: booking coaching **tidak ditandai**, dihitung sebagai booking biasa (§18.3–§18.4). Ditambah §20: alur tambah pesanan di dashboard, usulan `POST /bookings` dengan `source_ref` anti-dobel, dan pilihan pemanggil AYO; §21: pemilih pelanggan saat booking coaching memakai `GET /customer` (daftar turunan AYO) + DB dashboard, tambah pelanggan hanya bila tidak ditemukan (sesuai wireframe lama), pelanggan lokal tidak dikirim sebagai data pelanggan — hanya nama yang ikut di reservasi; istilah pemilik "order manual" = AYO `reservation` (disetujui). Ditegaskan: AYO tidak menyimpan data pelanggan untuk reservasi manual (hanya nama di booking); akun AYO hanya dari order mandiri |
 | `crm-7` | 2026-11-30 | Audit endpoint internal `venue-owner/venue-field` di AVM sandbox (§14.3): auth cukup `mobile_token`, **signature tidak dipakai**; **update dan create lapangan berhasil** (update: body aplikasi, `sport_ids=[12]` JSON, `description` wajib, image id; create: `multipart/form-data` + file gambar valid pada part `images[0]`). Produksi belum diuji |
+| `crm-8` | 2026-12-01 | **Implementasi P1 + P2.** P1: meta, summary, customers, profil, bookings, activity, transactions, habits, retention. P2: segmen, follow-ups, interaksi, kampanye, saran gabung, `merge`/`unmerge` tamu. Tabel baru `crm_campaigns`, `crm_campaign_targets`, `crm_interactions`, `crm_customer_alias` (tanpa `crm_customer_profile`, karena §17 dibatalkan). Pelanggan pada tabel CRM memakai `customer_key` teks. Respons merge memakai `customer_item` ringkas + `merged_keys`; dashboard memuat ulang profil. `capabilities.customer_write` selalu `false`. Fitur tulis lokal dijaga `CRM_WRITE_ENABLED` (bawaan `false`) dan alias oleh `CRM_ALIAS_ENABLED` |
 
 ## 14. Lampiran: URL internal yang diaudit (30 Nov 2026)
 

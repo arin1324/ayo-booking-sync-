@@ -15,6 +15,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from difflib import SequenceMatcher
 from math import ceil, floor
 from statistics import median
 from typing import Any, Iterable, Sequence
@@ -484,6 +485,9 @@ class CrmDataset:
         self.customers: dict[str, Customer] = {}
         self._profile_only: list[tuple[int, sqlite3.Row]] = []
         self.history_start: date | None = None
+        # Pemetaan alias tamu (alias_key -> canonical_key) dan nama tampil.
+        self.aliases: dict[str, str] = {}
+        self.alias_names: dict[str, str] = {}
         self._load(conn)
         self._finish()
 
@@ -598,6 +602,60 @@ class CrmDataset:
             customer.lifetime_cancelled = int(row["total_booking_cancelled"] or 0)
             customer.lifetime_latest = row["latest_booking_date"]
 
+        self._load_aliases(conn)
+
+    def _load_aliases(self, conn: sqlite3.Connection) -> None:
+        """Gabungkan tamu yang dipetakan lewat ``crm_customer_alias``.
+
+        Alias hanya menyentuh ``Customer.slots`` di memori; baris ``bookings``
+        tidak diubah. Nama tampil memakai ``name_override`` bila ada.
+        """
+        try:
+            rows = conn.execute(
+                """
+                SELECT canonical_key, alias_key, name_override
+                FROM crm_customer_alias
+                WHERE tenant_id = ?
+                """,
+                (self.tenant_id,),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return
+        if not rows:
+            return
+        raw = {row["alias_key"]: row["canonical_key"] for row in rows}
+
+        def resolve(key: str) -> str:
+            seen: set[str] = set()
+            while key in raw and key not in seen:
+                seen.add(key)
+                key = raw[key]
+            return key
+
+        for row in rows:
+            alias_key = str(row["alias_key"])
+            canonical_key = resolve(str(row["canonical_key"]))
+            if not canonical_key.startswith("g:") or not alias_key.startswith("g:"):
+                continue
+            if alias_key == canonical_key:
+                continue
+            alias = self.customers.get(alias_key)
+            canonical = self.customers.get(canonical_key)
+            if alias is None or canonical is None:
+                continue
+            if alias.identity != "guest" or canonical.identity != "guest":
+                continue
+            self.aliases[alias_key] = canonical_key
+            canonical.slots.extend(alias.slots)
+            self.customers.pop(alias_key, None)
+            override = row["name_override"]
+            if override:
+                self.alias_names[canonical_key] = str(override)
+        for canonical_key, display in self.alias_names.items():
+            customer = self.customers.get(canonical_key)
+            if customer is not None:
+                customer.name = display
+
     def _finish(self) -> None:
         if self.history_start is not None and self.history_start > self.today:
             # Venue baru yang hanya punya booking masa depan: jendela data
@@ -636,13 +694,16 @@ class CrmDataset:
         return result
 
     def find_customer(self, key: str) -> Customer | None:
+        key = self.aliases.get(key, key)
         customer = self.customers.get(key)
         if customer is not None:
             return customer
         if key.startswith("g:"):
             normalized = normalize_guest_name(key[2:].replace("-", " "))
             if normalized:
-                return self.customers.get("g:" + normalized.replace(" ", "-"))
+                resolved = "g:" + normalized.replace(" ", "-")
+                resolved = self.aliases.get(resolved, resolved)
+                return self.customers.get(resolved)
         return None
 
     # --- metrik ----------------------------------------------------------
@@ -1147,3 +1208,86 @@ def visit_payload(block: VisitBlock) -> dict[str, Any]:
     if len(statuses) > 1:
         payload["statuses"] = statuses
     return payload
+
+
+# --------------------------------------------------------------------------
+# Saran gabung tamu (P2, §16.5)
+# --------------------------------------------------------------------------
+
+
+def name_similarity(name_a: str, name_b: str) -> tuple[float, str]:
+    """Skor 0–1 kemiripan nama tamu beserta alasan saran.
+
+    Alasan: ``name_similar`` (salah satu awalan token), ``initials`` (inisial
+    sama), atau ``typo`` (kemiripan karakter).
+    """
+    a = normalize_guest_name(name_a)
+    b = normalize_guest_name(name_b)
+    if not a or not b:
+        return 0.0, "typo"
+    if a == b:
+        return 1.0, "name_similar"
+    tokens_a = a.split()
+    tokens_b = b.split()
+    shorter, longer = (
+        (tokens_a, tokens_b) if len(tokens_a) <= len(tokens_b) else (tokens_b, tokens_a)
+    )
+    if tokens_a != tokens_b and longer[: len(shorter)] == shorter:
+        return round(min(0.95, 0.75 + 0.05 * len(shorter)), 2), "name_similar"
+    initials_a = "".join(token[0] for token in tokens_a)
+    initials_b = "".join(token[0] for token in tokens_b)
+    ratio = SequenceMatcher(None, a, b).ratio()
+    if initials_a and initials_a == initials_b and len(tokens_a) > 1:
+        return round(max(ratio, 0.72), 2), "initials"
+    return round(min(1.0, ratio), 2), "typo"
+
+
+def duplicate_suggestions(
+    dataset: CrmDataset,
+    *,
+    min_score: float,
+    limit: int,
+    offset: int,
+) -> tuple[int, list[dict[str, Any]]]:
+    """Pasangan tamu yang mungkin orang yang sama (hanya usul)."""
+    guests = [
+        customer
+        for customer in dataset.visible_customers(include_guests=True)
+        if customer.identity == "guest"
+    ]
+    pairs: list[dict[str, Any]] = []
+    for index, left in enumerate(guests):
+        for right in guests[index + 1 :]:
+            score, reason = name_similarity(left.name, right.name)
+            if score < min_score:
+                continue
+            # Kontak tujuan = nama lebih panjang / kunjungan lebih banyak.
+            if (left.total_visits, len(left.name)) >= (
+                right.total_visits,
+                len(right.name),
+            ):
+                canonical, candidate = left, right
+            else:
+                canonical, candidate = right, left
+            pairs.append(
+                {
+                    "canonical_key": canonical.key,
+                    "canonical_name": canonical.name,
+                    "candidate_key": candidate.key,
+                    "candidate_name": candidate.name,
+                    "score": score,
+                    "reason": reason,
+                    "evidence": {
+                        "canonical_visits": canonical.total_visits,
+                        "candidate_visits": candidate.total_visits,
+                    },
+                }
+            )
+    pairs.sort(
+        key=lambda row: (
+            -row["score"],
+            row["canonical_key"],
+            row["candidate_key"],
+        )
+    )
+    return len(pairs), pairs[offset : offset + limit]

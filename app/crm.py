@@ -1,12 +1,14 @@
-"""Endpoint CRM read-only (fase P1, kontrak ``crm-6``).
+"""Endpoint CRM (kontrak ``crm-6``).
 
-Semua endpoint membaca database lokal; tidak ada request ke AYO. Fitur tulis
-(interaksi, kampanye, gabung/pisah) belum tersedia pada fase ini.
+P1 membaca database lokal untuk analitik pelanggan. P2 menambah segmen,
+follow-up, interaksi, kampanye, dan gabung/pisah tamu. Tidak ada request ke
+AYO; fitur tulis hanya mengubah tabel CRM lokal dan dijaga
+``CRM_WRITE_ENABLED``.
 """
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Callable, Iterable
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -16,11 +18,13 @@ from .config import Config
 from .crm_metrics import (
     DEFINITIONS_VERSION,
     FOLLOW_UP_DEFS,
+    FOLLOW_UP_LABELS,
     FOLLOW_UP_STATUS_DEFS,
     HABIT_LABELS,
     HABIT_NOTES,
     PERIOD_LABELS,
     SEGMENT_DEFS,
+    SEGMENT_LABELS,
     STATUS_LABELS,
     STATUS_ORDER,
     CrmDataset,
@@ -34,6 +38,7 @@ from .crm_metrics import (
     avg_gap_days,
     customer_item,
     data_window,
+    duplicate_suggestions,
     follow_up_reasons,
     group_slots,
     month_bounds,
@@ -45,8 +50,15 @@ from .crm_metrics import (
     visit_payload,
     wa_link,
 )
+from .crm_store import (
+    CAMPAIGN_STATUSES,
+    INTERACTION_KINDS,
+    CrmStore,
+    StoreError,
+)
 
 MAX_RANGE_DAYS = 366
+FOLLOW_UP_STATUS_LABELS = dict(FOLLOW_UP_STATUS_DEFS)
 
 
 # --------------------------------------------------------------------------
@@ -71,6 +83,122 @@ def _require_crm(cfg: Config) -> None:
 
 def _dataset(request: Request, cfg: Config) -> CrmDataset:
     return CrmDataset(request.app.state.db.conn(), cfg)
+
+
+def _store(request: Request, cfg: Config, dataset: CrmDataset) -> CrmStore:
+    return CrmStore(
+        request.app.state.db.conn(), cfg, today=dataset.today
+    )
+
+
+def _require_write(cfg: Config) -> None:
+    if not cfg.crm_write_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "feature_disabled",
+                "message": "Fitur tulis CRM dimatikan (CRM_WRITE_ENABLED=false).",
+            },
+        )
+
+
+def _raise_store(exc: StoreError) -> None:
+    raise HTTPException(
+        status_code=exc.status,
+        detail={"code": exc.code, "message": exc.message},
+    ) from None
+
+
+def _resolve_key(dataset: CrmDataset, key: str) -> str:
+    return dataset.aliases.get(key, key)
+
+
+def _latest_resolved(
+    dataset: CrmDataset, store: CrmStore
+) -> dict[str, dict[str, Any]]:
+    """Interaksi terbaru per kontak, sudah diselesaikan lewat alias."""
+    latest: dict[str, dict[str, Any]] = {}
+    for key, item in store.latest_map().items():
+        resolved = _resolve_key(dataset, key)
+        current = latest.get(resolved)
+        if current is None or item["created_at"] >= current["created_at"]:
+            latest[resolved] = item
+    return latest
+
+
+def _interaction_keys(dataset: CrmDataset, canonical_key: str) -> list[str]:
+    keys = [canonical_key]
+    for alias_key, target in dataset.aliases.items():
+        if target == canonical_key:
+            keys.append(alias_key)
+    return keys
+
+
+def _utc_venue_date(value: str | None) -> date | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.astimezone(clock.venue_tz()).date()
+
+
+async def _json_object(request: Request) -> dict[str, Any]:
+    try:
+        data = await request.json()
+    except Exception:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_json",
+                "message": "Body harus JSON yang valid.",
+            },
+        ) from None
+    if not isinstance(data, dict):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_json",
+                "message": "Body harus berupa objek JSON.",
+            },
+        )
+    return data
+
+
+def _text(
+    value: Any, name: str, *, required: bool, min_len: int, max_len: int
+) -> str | None:
+    if value is None:
+        if required:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": f"Field '{name}' wajib diisi.",
+                },
+            )
+        return None
+    if not isinstance(value, str):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_parameter",
+                "message": f"Field '{name}' harus teks.",
+            },
+        )
+    text = value.strip()
+    if len(text) < min_len or len(text) > max_len:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_parameter",
+                "message": (
+                    f"Field '{name}' harus {min_len}–{max_len} karakter."
+                ),
+            },
+        )
+    return text
 
 
 def _period_or_422(
@@ -541,6 +669,200 @@ def _findings(
 
 
 # --------------------------------------------------------------------------
+# Helper P2 (segmen, follow-up, kampanye, gabung/pisah)
+# --------------------------------------------------------------------------
+
+
+def _change_pct(current: int, previous: int) -> float | None:
+    if previous:
+        return round((current - previous) / previous * 100, 1)
+    if current:
+        return 100.0
+    return None
+
+
+def _follow_up_item(
+    analysis: PeriodAnalysis,
+    item: CustomerPeriod,
+    latest: dict[str, Any] | None,
+) -> dict[str, Any]:
+    customer = item.customer
+    expose = analysis.dataset.expose_contact
+    phone = customer.phone if expose and customer.phone else None
+    score = priority_score(analysis, item)
+    status = latest["follow_up_status"] if latest else "not_contacted"
+    return {
+        "customer_key": customer.key,
+        "name": customer.name,
+        "phone": phone,
+        "wa_link": wa_link(phone) if expose else None,
+        "last_visit_date": customer.last_visit,
+        "days_since_last_visit": item.days_since_last_visit,
+        "previous": {
+            "visits": item.previous.visits,
+            "play_minutes": item.previous.play_minutes,
+            "avg_session_minutes": item.previous.avg_session_minutes,
+        },
+        "current": {
+            "visits": item.current.visits,
+            "play_minutes": item.current.play_minutes,
+            "avg_session_minutes": item.current.avg_session_minutes,
+        },
+        "change": {
+            "visits_pct": _change_pct(
+                item.current.visits, item.previous.visits
+            ),
+            "play_minutes_pct": _change_pct(
+                item.current.play_minutes, item.previous.play_minutes
+            ),
+        },
+        "reasons": follow_up_reasons(analysis, item),
+        "priority_score": score,
+        "priority_band": priority_band(score),
+        "segments": list(item.segments),
+        "follow_up_status": status,
+        "last_contacted_at": (
+            latest["created_at"]
+            if latest and status != "not_contacted"
+            else None
+        ),
+        "next_follow_up_date": (
+            latest["next_follow_up_date"] if latest else None
+        ),
+        "last_interaction": latest,
+    }
+
+
+def _segment_definition(analysis: PeriodAnalysis, key: str) -> str:
+    cfg = analysis.cfg
+    return {
+        "new": "Kunjungan pertama tercatat di dalam periode.",
+        "regular": f"Minimal {cfg.crm_regular_min_visits} kunjungan dalam periode.",
+        "high_value": (
+            "Total transaksi tercatat pada persentil "
+            f"{int(cfg.crm_high_value_percentile)}."
+        ),
+        "often": "Frekuensi bermain di atas median pelanggan aktif.",
+        "long_session": "Rata-rata durasi sesi di atas median pelanggan aktif.",
+        "declining": "Kunjungan menurun dibanding periode sebelumnya.",
+        "inactive": (
+            f"Tidak ada kunjungan selama minimal {cfg.crm_inactive_days} hari."
+        ),
+    }.get(key, "")
+
+
+def _segment_payload(analysis: PeriodAnalysis) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for key, label in SEGMENT_DEFS:
+        if key == "coaching":
+            rows.append(
+                {
+                    "key": key,
+                    "label": label,
+                    "customers": None,
+                    "visits": None,
+                    "play_minutes": None,
+                    "revenue_total": None,
+                    "available": False,
+                    "reason": "data_coaching_not_available",
+                    "definition": "Data coaching belum tersedia.",
+                }
+            )
+            continue
+        members = [item for item in analysis.items if key in item.segments]
+        rows.append(
+            {
+                "key": key,
+                "label": label,
+                "customers": len(members),
+                "visits": sum(item.current.visits for item in members),
+                "play_minutes": sum(item.current.play_minutes for item in members),
+                "revenue_total": sum(
+                    item.current.revenue_total for item in members
+                ),
+                "available": True,
+                "definition": _segment_definition(analysis, key),
+            }
+        )
+    return rows
+
+
+def _booked_after_contact(
+    customer: Customer | None, contact_at: str | None
+) -> tuple[bool, str | None]:
+    if customer is None or not contact_at:
+        return False, None
+    contacted = _utc_venue_date(contact_at)
+    if contacted is None:
+        return False, None
+    window_end = contacted + timedelta(days=60)
+    hits = [
+        day
+        for day in customer.visit_dates
+        if contacted < date.fromisoformat(day) <= window_end
+    ]
+    if not hits:
+        return False, None
+    return True, max(hits)
+
+
+def _campaign_targets(
+    analysis: PeriodAnalysis,
+    store: CrmStore,
+    campaign_id: int,
+    *,
+    latest: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    dataset = analysis.dataset
+    latest = latest if latest is not None else _latest_resolved(dataset, store)
+    expose = dataset.expose_contact
+    rows: list[dict[str, Any]] = []
+    for snapshot in store.campaign_target_rows(campaign_id):
+        key = _resolve_key(dataset, str(snapshot.get("customer_key", "")))
+        customer = dataset.find_customer(key)
+        state = latest.get(key)
+        status = state["follow_up_status"] if state else "not_contacted"
+        phone = customer.phone if expose and customer and customer.phone else None
+        booked, booked_date = _booked_after_contact(
+            customer, state["created_at"] if state else None
+        )
+        current_visits = (
+            dataset.activity(
+                customer, analysis.period.start, analysis.period.end
+            ).visits
+            if customer is not None
+            else int(snapshot.get("visits") or 0)
+        )
+        rows.append(
+            {
+                "customer_key": key,
+                "name": customer.name if customer else snapshot.get("name", ""),
+                "phone": phone,
+                "wa_link": wa_link(phone) if expose else None,
+                "last_visit_date": (
+                    customer.last_visit if customer else snapshot.get("last_visit_date")
+                ),
+                "previous": {
+                    "visits": int(snapshot.get("previous_visits") or 0)
+                },
+                "current": {"visits": current_visits},
+                "follow_up_status": status,
+                "last_contacted_at": (
+                    state["created_at"]
+                    if state and status != "not_contacted"
+                    else None
+                ),
+                "next_follow_up_date": (
+                    state["next_follow_up_date"] if state else None
+                ),
+                "booked_after_contact": booked,
+                "booking_after_contact_date": booked_date,
+            }
+        )
+    return rows
+
+
+# --------------------------------------------------------------------------
 # Endpoint
 # --------------------------------------------------------------------------
 
@@ -594,14 +916,16 @@ def register_crm_routes(app: FastAPI, require_api_key: Callable[..., None]) -> N
             "capabilities": {
                 "customer_profiles": True,
                 "customer_contact": cfg.expose_customer_contact,
-                "customer_write": cfg.crm_write_enabled,
+                # §17 (tambah/ubah/hapus pelanggan) dibatalkan: pelanggan
+                # milik database dashboard, jadi selalu false.
+                "customer_write": False,
                 "revenue": revenue_capability,
                 "actual_duration": False,
                 "player_identity": False,
                 "coaching": False,
                 "guests_as_customers": True,
-                "interactions": False,
-                "campaigns": False,
+                "interactions": True,
+                "campaigns": True,
                 "write_enabled": cfg.crm_write_enabled,
             },
             "thresholds": thresholds,
@@ -835,6 +1159,44 @@ def register_crm_routes(app: FastAPI, require_api_key: Callable[..., None]) -> N
         )
 
     @app.get(
+        "/crm/customers/duplicate-suggestions",
+        dependencies=[Depends(require_api_key)],
+    )
+    def crm_duplicate_suggestions(
+        request: Request,
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        min_score: float | None = Query(default=None, ge=0, le=1),
+    ) -> Any:
+        cfg = _cfg(request)
+        _require_crm(cfg)
+        if not cfg.crm_alias_enabled:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "feature_disabled",
+                    "message": "Fitur gabung/pisah dimatikan (CRM_ALIAS_ENABLED=false).",
+                },
+            )
+        dataset = _dataset(request, cfg)
+        threshold = (
+            cfg.crm_alias_min_score if min_score is None else min_score
+        )
+        total, rows = duplicate_suggestions(
+            dataset,
+            min_score=threshold,
+            limit=limit,
+            offset=offset,
+        )
+        return {
+            "total": total,
+            "count": len(rows),
+            "limit": limit,
+            "offset": offset,
+            "suggestions": rows,
+        }
+
+    @app.get(
         "/crm/customers/{customer_key}", dependencies=[Depends(require_api_key)]
     )
     def crm_customer_profile(
@@ -873,6 +1235,14 @@ def register_crm_routes(app: FastAPI, require_api_key: Callable[..., None]) -> N
         phone = customer.phone if expose and customer.phone else None
         reasons = follow_up_reasons(analysis, item)
         score = priority_score(analysis, item) if reasons else 0
+        store = _store(request, cfg, dataset)
+        latest = _latest_resolved(dataset, store).get(customer.key)
+        recent_interactions = store.list_interactions(
+            _interaction_keys(dataset, customer.key),
+            kind=None,
+            limit=5,
+            offset=0,
+        )[1]
 
         monthly: list[dict[str, Any]] = []
         end_month = dataset.today.replace(day=1)
@@ -988,9 +1358,20 @@ def register_crm_routes(app: FastAPI, require_api_key: Callable[..., None]) -> N
                     "priority_score": score,
                     "priority_band": priority_band(score),
                     "reasons": reasons,
-                    "status": "not_contacted",
-                    "last_contacted_at": None,
-                    "next_follow_up_date": None,
+                    "status": (
+                        latest["follow_up_status"]
+                        if latest
+                        else "not_contacted"
+                    ),
+                    "last_contacted_at": (
+                        latest["created_at"]
+                        if latest
+                        and latest["follow_up_status"] != "not_contacted"
+                        else None
+                    ),
+                    "next_follow_up_date": (
+                        latest["next_follow_up_date"] if latest else None
+                    ),
                 },
                 "coaching": {
                     "available": False,
@@ -998,7 +1379,7 @@ def register_crm_routes(app: FastAPI, require_api_key: Callable[..., None]) -> N
                 },
                 "monthly": monthly,
                 "recent_bookings": recent_bookings,
-                "recent_interactions": [],
+                "recent_interactions": recent_interactions,
             }
         )
         return payload
@@ -1558,6 +1939,694 @@ def register_crm_routes(app: FastAPI, require_api_key: Callable[..., None]) -> N
             }
         )
         return payload
+
+    # ----------------------------------------------------------------
+    # P2: segmen
+    # ----------------------------------------------------------------
+    @app.get("/crm/segments", dependencies=[Depends(require_api_key)])
+    def crm_segments(
+        request: Request,
+        period: str | None = Query(default="30d"),
+        from_: str | None = Query(default=None, alias="from"),
+        to: str | None = Query(default=None),
+    ) -> Any:
+        _dataset_ref, _cfg_ref, analysis = _analysis_period(
+            request, period, from_, to
+        )
+        payload = _envelope(analysis)
+        payload["segments"] = _segment_payload(analysis)
+        return payload
+
+    @app.get(
+        "/crm/segments/{segment}", dependencies=[Depends(require_api_key)]
+    )
+    def crm_segment_members(
+        request: Request,
+        segment: str,
+        q: str | None = Query(default=None),
+        period: str | None = Query(default="30d"),
+        from_: str | None = Query(default=None, alias="from"),
+        to: str | None = Query(default=None),
+        min_visits: int | None = Query(default=None, ge=0),
+        max_visits: int | None = Query(default=None, ge=0),
+        sort: str = Query(default="last_visit"),
+        order: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> Any:
+        if segment not in SEGMENT_LABELS:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "not_found", "message": "Segmen tidak ditemukan."},
+            )
+        cfg = _cfg(request)
+        _require_crm(cfg)
+        dataset = _dataset(request, cfg)
+        chosen_period = _period_or_422(period, from_, to, dataset.today)
+        analysis = analyze(dataset, chosen_period, cfg)
+        if segment == "coaching":
+            payload = _envelope(analysis)
+            payload.update(
+                {
+                    "segment": {
+                        "key": segment,
+                        "label": SEGMENT_LABELS[segment],
+                        "available": False,
+                        "reason": "data_coaching_not_available",
+                    },
+                    "total": 0,
+                    "count": 0,
+                    "limit": limit,
+                    "offset": offset,
+                    "customers": [],
+                }
+            )
+            return payload
+        items = [item for item in analysis.items if segment in item.segments]
+        if q is not None and len(q.strip()) < 2:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Parameter 'q' minimal 2 karakter.",
+                },
+            )
+        if q:
+            needle = q.strip().lower()
+            items = [
+                item
+                for item in items
+                if _matches(item, needle, cfg.expose_customer_contact)
+            ]
+        if min_visits is not None:
+            items = [i for i in items if i.current.visits >= min_visits]
+        if max_visits is not None:
+            items = [i for i in items if i.current.visits <= max_visits]
+        _sort_items(items, sort, order)
+        payload = _customer_list_payload(
+            analysis, items, limit=limit, offset=offset
+        )
+        payload["segment"] = {
+            "key": segment,
+            "label": SEGMENT_LABELS[segment],
+            "available": True,
+        }
+        return payload
+
+    # ----------------------------------------------------------------
+    # P2: follow-up
+    # ----------------------------------------------------------------
+    @app.get("/crm/follow-ups", dependencies=[Depends(require_api_key)])
+    def crm_follow_ups(
+        request: Request,
+        period: str | None = Query(default="30d"),
+        from_: str | None = Query(default=None, alias="from"),
+        to: str | None = Query(default=None),
+        reason: str | None = Query(default=None),
+        status: str | None = Query(default=None),
+        priority_band_filter: str | None = Query(
+            default=None, alias="priority_band"
+        ),
+        sort: str = Query(default="priority"),
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> Any:
+        dataset, cfg, analysis = _analysis_period(request, period, from_, to)
+        if reason is not None and reason not in FOLLOW_UP_LABELS:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Parameter 'reason' tidak dikenal.",
+                },
+            )
+        if status is not None and status not in FOLLOW_UP_STATUS_LABELS:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Parameter 'status' tidak dikenal.",
+                },
+            )
+        if priority_band_filter not in (None, "high", "medium", "low"):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Parameter 'priority_band' tidak dikenal.",
+                },
+            )
+        if sort not in ("priority", "last_visit", "revenue"):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Parameter 'sort' tidak dikenal.",
+                },
+            )
+        store = _store(request, cfg, dataset)
+        latest = _latest_resolved(dataset, store)
+        rows: list[dict[str, Any]] = []
+        for item in analysis.items:
+            reasons = follow_up_reasons(analysis, item)
+            if not reasons:
+                continue
+            if reason is not None and not any(
+                r["code"] == reason for r in reasons
+            ):
+                continue
+            row = _follow_up_item(analysis, item, latest.get(item.key))
+            if status is not None and row["follow_up_status"] != status:
+                continue
+            if (
+                priority_band_filter is not None
+                and row["priority_band"] != priority_band_filter
+            ):
+                continue
+            rows.append(row)
+        if sort == "priority":
+            rows.sort(
+                key=lambda row: (
+                    -row["priority_score"],
+                    row["customer_key"],
+                )
+            )
+        elif sort == "last_visit":
+            rows.sort(
+                key=lambda row: (row["last_visit_date"] or "", row["customer_key"]),
+                reverse=True,
+            )
+        else:
+            rows.sort(
+                key=lambda row: (row["current"]["play_minutes"], row["customer_key"]),
+                reverse=True,
+            )
+        total = len(rows)
+        page = rows[offset : offset + limit]
+        payload = _envelope(analysis)
+        payload.update(
+            {
+                "total": total,
+                "count": len(page),
+                "limit": limit,
+                "offset": offset,
+                "items": page,
+            }
+        )
+        return payload
+
+    # ----------------------------------------------------------------
+    # P2: interaksi
+    # ----------------------------------------------------------------
+    @app.get(
+        "/crm/customers/{customer_key}/interactions",
+        dependencies=[Depends(require_api_key)],
+    )
+    def crm_list_interactions(
+        request: Request,
+        customer_key: str,
+        kind: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> Any:
+        cfg = _cfg(request)
+        _require_crm(cfg)
+        dataset = _dataset(request, cfg)
+        customer = _customer_key_or_404(dataset, customer_key)
+        if kind is not None and kind not in INTERACTION_KINDS:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Parameter 'kind' tidak dikenal.",
+                },
+            )
+        store = _store(request, cfg, dataset)
+        total, items = store.list_interactions(
+            _interaction_keys(dataset, customer.key),
+            kind=kind,
+            limit=limit,
+            offset=offset,
+        )
+        return {
+            "total": total,
+            "count": len(items),
+            "limit": limit,
+            "offset": offset,
+            "items": items,
+        }
+
+    @app.post(
+        "/crm/customers/{customer_key}/interactions",
+        dependencies=[Depends(require_api_key)],
+        status_code=201,
+    )
+    async def crm_add_interaction(
+        request: Request, customer_key: str
+    ) -> Any:
+        cfg = _cfg(request)
+        _require_crm(cfg)
+        _require_write(cfg)
+        data = await _json_object(request)
+        kind = data.get("kind")
+        if kind not in INTERACTION_KINDS:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_kind",
+                    "message": "Jenis interaksi tidak dikenal.",
+                },
+            )
+        dataset = _dataset(request, cfg)
+        customer = _customer_key_or_404(dataset, customer_key)
+        campaign_id = data.get("campaign_id")
+        if campaign_id is not None:
+            try:
+                campaign_id = int(campaign_id)
+            except (TypeError, ValueError):
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "invalid_parameter",
+                        "message": "campaign_id harus angka.",
+                    },
+                ) from None
+        follow_up_status = data.get("follow_up_status")
+        note = data.get("note")
+        if note is None:
+            note = ""
+        if not isinstance(note, str):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Field 'note' harus teks.",
+                },
+            )
+        actor = data.get("actor") or ""
+        if not isinstance(actor, str):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Field 'actor' harus teks.",
+                },
+            )
+        next_date = data.get("next_follow_up_date")
+        if next_date is not None and not isinstance(next_date, str):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "next_follow_up_date harus tanggal YYYY-MM-DD.",
+                },
+            )
+        store = _store(request, cfg, dataset)
+        try:
+            item = store.add_interaction(
+                customer.key,
+                kind=str(kind),
+                campaign_id=campaign_id,
+                follow_up_status=follow_up_status,
+                note=note,
+                next_follow_up_date=next_date,
+                actor=actor,
+            )
+        except StoreError as exc:
+            _raise_store(exc)
+        return item
+
+    # ----------------------------------------------------------------
+    # P2: kampanye
+    # ----------------------------------------------------------------
+    @app.post(
+        "/crm/campaigns",
+        dependencies=[Depends(require_api_key)],
+        status_code=201,
+    )
+    async def crm_create_campaign(request: Request) -> Any:
+        cfg = _cfg(request)
+        _require_crm(cfg)
+        _require_write(cfg)
+        data = await _json_object(request)
+        name = _text(data.get("name"), "name", required=True, min_len=3, max_len=120)
+        segment = data.get("segment")
+        if not isinstance(segment, str) or segment not in SEGMENT_LABELS:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Field 'segment' tidak dikenal.",
+                },
+            )
+        if segment == "coaching":
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Segmen coaching belum tersedia.",
+                },
+            )
+        period_raw = data.get("period") or "30d"
+        if not isinstance(period_raw, str):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Field 'period' harus teks.",
+                },
+            )
+        message_template = _text(
+            data.get("message_template"),
+            "message_template",
+            required=False,
+            min_len=0,
+            max_len=1000,
+        ) or ""
+        note = _text(
+            data.get("note"), "note", required=False, min_len=0, max_len=2000
+        ) or ""
+        dataset = _dataset(request, cfg)
+        chosen_period = _period_or_422(period_raw, None, None, dataset.today)
+        analysis = analyze(dataset, chosen_period, cfg)
+        members = [item for item in analysis.items if segment in item.segments]
+        targets = [
+            {
+                "customer_key": item.key,
+                "name": item.customer.name,
+                "visits": item.current.visits,
+                "previous_visits": item.previous.visits,
+                "last_visit_date": item.customer.last_visit,
+            }
+            for item in members
+        ]
+        store = _store(request, cfg, dataset)
+        campaign = store.create_campaign(
+            name=str(name),
+            segment=segment,
+            period=chosen_period.key,
+            message_template=message_template,
+            note=note,
+            targets=targets,
+        )
+        return campaign
+
+    @app.get("/crm/campaigns", dependencies=[Depends(require_api_key)])
+    def crm_list_campaigns(
+        request: Request,
+        status: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> Any:
+        cfg = _cfg(request)
+        _require_crm(cfg)
+        if status is not None and status not in CAMPAIGN_STATUSES:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Parameter 'status' tidak dikenal.",
+                },
+            )
+        dataset = _dataset(request, cfg)
+        store = _store(request, cfg, dataset)
+        total, items = store.list_campaigns(
+            status=status, limit=limit, offset=offset
+        )
+        return {
+            "total": total,
+            "count": len(items),
+            "limit": limit,
+            "offset": offset,
+            "items": items,
+        }
+
+    def _campaign_detail(
+        request: Request, campaign_id: int
+    ) -> dict[str, Any]:
+        cfg = _cfg(request)
+        dataset = _dataset(request, cfg)
+        store = _store(request, cfg, dataset)
+        campaign = store.get_campaign(campaign_id)
+        period = _period_or_422(
+            campaign["period"], None, None, dataset.today
+        )
+        analysis = analyze(dataset, period, cfg)
+        latest = _latest_resolved(dataset, store)
+        targets = _campaign_targets(
+            analysis, store, campaign_id, latest=latest
+        )
+        counts = {key: 0 for key, _ in FOLLOW_UP_STATUS_DEFS}
+        for target in targets:
+            counts[target["follow_up_status"]] += 1
+        campaign = dict(campaign)
+        campaign["status_counts"] = counts
+        campaign["booked_after_contact"] = sum(
+            1 for target in targets if target["booked_after_contact"]
+        )
+        return campaign
+
+    @app.get(
+        "/crm/campaigns/{campaign_id}", dependencies=[Depends(require_api_key)]
+    )
+    def crm_get_campaign(request: Request, campaign_id: int) -> Any:
+        cfg = _cfg(request)
+        _require_crm(cfg)
+        try:
+            return _campaign_detail(request, campaign_id)
+        except StoreError as exc:
+            _raise_store(exc)
+
+    @app.patch(
+        "/crm/campaigns/{campaign_id}",
+        dependencies=[Depends(require_api_key)],
+    )
+    async def crm_patch_campaign(request: Request, campaign_id: int) -> Any:
+        cfg = _cfg(request)
+        _require_crm(cfg)
+        _require_write(cfg)
+        data = await _json_object(request)
+        if "segment" in data:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "segment_immutable",
+                    "message": "Segmen kampanye tidak boleh diubah setelah dibuat.",
+                },
+            )
+        name = _text(
+            data.get("name"),
+            "name",
+            required=False,
+            min_len=3,
+            max_len=120,
+        )
+        status = data.get("status")
+        if status is not None:
+            if not isinstance(status, str) or status not in CAMPAIGN_STATUSES:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "invalid_parameter",
+                        "message": "Status kampanye tidak dikenal.",
+                    },
+                )
+        message_template = _text(
+            data.get("message_template"),
+            "message_template",
+            required=False,
+            min_len=0,
+            max_len=1000,
+        )
+        note = _text(
+            data.get("note"), "note", required=False, min_len=0, max_len=2000
+        )
+        dataset = _dataset(request, cfg)
+        store = _store(request, cfg, dataset)
+        try:
+            return store.patch_campaign(
+                campaign_id,
+                name=name,
+                status=status,
+                message_template=message_template,
+                note=note,
+            )
+        except StoreError as exc:
+            _raise_store(exc)
+
+    @app.get(
+        "/crm/campaigns/{campaign_id}/targets",
+        dependencies=[Depends(require_api_key)],
+    )
+    def crm_campaign_targets(
+        request: Request,
+        campaign_id: int,
+        status: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> Any:
+        cfg = _cfg(request)
+        _require_crm(cfg)
+        dataset = _dataset(request, cfg)
+        store = _store(request, cfg, dataset)
+        try:
+            campaign = store.get_campaign(campaign_id)
+        except StoreError as exc:
+            _raise_store(exc)
+        if status is not None and status not in FOLLOW_UP_STATUS_LABELS:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Parameter 'status' tidak dikenal.",
+                },
+            )
+        period = _period_or_422(
+            campaign["period"], None, None, dataset.today
+        )
+        analysis = analyze(dataset, period, cfg)
+        latest = _latest_resolved(dataset, store)
+        rows = _campaign_targets(
+            analysis, store, campaign_id, latest=latest
+        )
+        if status is not None:
+            rows = [row for row in rows if row["follow_up_status"] == status]
+        total = len(rows)
+        page = rows[offset : offset + limit]
+        return {
+            "total": total,
+            "count": len(page),
+            "limit": limit,
+            "offset": offset,
+            "items": page,
+        }
+
+    # ----------------------------------------------------------------
+    # P2: gabung/pisah tamu
+    # ----------------------------------------------------------------
+    def _require_alias(cfg: Config) -> None:
+        if not cfg.crm_alias_enabled:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "feature_disabled",
+                    "message": "Fitur gabung/pisah dimatikan (CRM_ALIAS_ENABLED=false).",
+                },
+            )
+
+    @app.post(
+        "/crm/customers/{customer_key}/merge",
+        dependencies=[Depends(require_api_key)],
+    )
+    async def crm_merge_customer(
+        request: Request, customer_key: str
+    ) -> Any:
+        cfg = _cfg(request)
+        _require_crm(cfg)
+        _require_write(cfg)
+        _require_alias(cfg)
+        data = await _json_object(request)
+        sources = data.get("source_keys")
+        if not isinstance(sources, list) or not all(
+            isinstance(entry, str) for entry in sources
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "source_keys harus daftar teks.",
+                },
+            )
+        name = _text(
+            data.get("name"), "name", required=False, min_len=1, max_len=120
+        )
+        dataset = _dataset(request, cfg)
+        canonical = dataset.find_customer(customer_key)
+        if canonical is None or canonical.identity != "guest":
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_identity",
+                    "message": "Kontak tujuan harus tamu (g:).",
+                },
+            )
+        for key in sources:
+            source = dataset.find_customer(key)
+            if source is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail={
+                        "code": "not_found",
+                        "message": f"Kontak {key} tidak ditemukan.",
+                    },
+                )
+            if source.identity != "guest":
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "invalid_identity",
+                        "message": "Gabung hanya berlaku untuk tamu (g:).",
+                    },
+                )
+        store = _store(request, cfg, dataset)
+        try:
+            merged = store.merge(canonical.key, sources, name=name)
+        except StoreError as exc:
+            _raise_store(exc)
+        fresh = _dataset(request, cfg)
+        customer = fresh.find_customer(canonical.key)
+        fresh_period = _period_or_422("30d", None, None, fresh.today)
+        fresh_analysis = analyze(fresh, fresh_period, cfg)
+        fresh_item = fresh_analysis.by_key.get(canonical.key)
+        return {
+            "customer_key": canonical.key,
+            "merged_keys": merged,
+            "customer": (
+                customer_item(fresh_analysis, fresh_item)
+                if customer is not None and fresh_item is not None
+                else None
+            ),
+        }
+
+    @app.post(
+        "/crm/customers/{customer_key}/unmerge",
+        dependencies=[Depends(require_api_key)],
+    )
+    async def crm_unmerge_customer(
+        request: Request, customer_key: str
+    ) -> Any:
+        cfg = _cfg(request)
+        _require_crm(cfg)
+        _require_write(cfg)
+        _require_alias(cfg)
+        data = await _json_object(request)
+        sources = data.get("source_keys")
+        if not isinstance(sources, list) or not all(
+            isinstance(entry, str) for entry in sources
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "source_keys harus daftar teks.",
+                },
+            )
+        dataset = _dataset(request, cfg)
+        canonical = dataset.find_customer(customer_key)
+        if canonical is None:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "code": "not_found",
+                    "message": "Pelanggan tidak ditemukan.",
+                },
+            )
+        store = _store(request, cfg, dataset)
+        try:
+            unmerged = store.unmerge(canonical.key, sources)
+        except StoreError as exc:
+            _raise_store(exc)
+        return {"customer_key": canonical.key, "unmerged_keys": unmerged}
 
 
 # --------------------------------------------------------------------------

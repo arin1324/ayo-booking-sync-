@@ -241,7 +241,73 @@ CREATE INDEX IF NOT EXISTS idx_api_keys_prefix
   ON tenant_api_keys (key_prefix);
 CREATE INDEX IF NOT EXISTS idx_api_keys_tenant
   ON tenant_api_keys (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_crm_interactions_tenant_customer
+  ON crm_interactions (tenant_id, customer_key, interaction_id);
+CREATE INDEX IF NOT EXISTS idx_crm_interactions_tenant_campaign
+  ON crm_interactions (tenant_id, campaign_id);
+CREATE INDEX IF NOT EXISTS idx_crm_targets_tenant_campaign
+  ON crm_campaign_targets (tenant_id, campaign_id);
+CREATE INDEX IF NOT EXISTS idx_crm_alias_tenant_canonical
+  ON crm_customer_alias (tenant_id, canonical_key);
 """
+
+
+# --------------------------------------------------------------------------
+# CRM lokal (fase P2). Tidak mengubah tabel bookings/customers.
+# --------------------------------------------------------------------------
+
+CRM_CAMPAIGNS_TABLE = """
+CREATE TABLE IF NOT EXISTS crm_campaigns (
+  campaign_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id        INTEGER NOT NULL DEFAULT 1,
+  name             TEXT    NOT NULL,
+  segment          TEXT    NOT NULL,
+  period           TEXT    NOT NULL DEFAULT '30d',
+  message_template TEXT    NOT NULL DEFAULT '',
+  note             TEXT    NOT NULL DEFAULT '',
+  status           TEXT    NOT NULL DEFAULT 'draft',
+  created_at       TEXT    NOT NULL,
+  updated_at       TEXT    NOT NULL
+);
+"""
+
+CRM_CAMPAIGN_TARGETS_TABLE = """
+CREATE TABLE IF NOT EXISTS crm_campaign_targets (
+  tenant_id     INTEGER NOT NULL DEFAULT 1,
+  campaign_id   INTEGER NOT NULL,
+  customer_key  TEXT    NOT NULL,
+  snapshot_json TEXT    NOT NULL DEFAULT '{}',
+  created_at    TEXT    NOT NULL,
+  PRIMARY KEY (tenant_id, campaign_id, customer_key)
+);
+"""
+
+CRM_INTERACTIONS_TABLE = """
+CREATE TABLE IF NOT EXISTS crm_interactions (
+  interaction_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id        INTEGER NOT NULL DEFAULT 1,
+  customer_key     TEXT    NOT NULL,
+  campaign_id      INTEGER,
+  kind             TEXT    NOT NULL,
+  follow_up_status TEXT    NOT NULL,
+  note             TEXT    NOT NULL DEFAULT '',
+  next_follow_up_date TEXT,
+  actor            TEXT    NOT NULL DEFAULT '',
+  created_at       TEXT    NOT NULL
+);
+"""
+
+CRM_CUSTOMER_ALIAS_TABLE = """
+CREATE TABLE IF NOT EXISTS crm_customer_alias (
+  tenant_id     INTEGER NOT NULL DEFAULT 1,
+  canonical_key TEXT    NOT NULL,
+  alias_key     TEXT    NOT NULL,
+  name_override TEXT,
+  created_at    TEXT    NOT NULL,
+  PRIMARY KEY (tenant_id, alias_key)
+);
+"""
+
 
 SCHEMA = (
     TENANTS_TABLE
@@ -254,6 +320,10 @@ SCHEMA = (
     + STATE_TABLE
     + CUSTOMERS_TABLE
     + BOOKING_WRITES_TABLE
+    + CRM_CAMPAIGNS_TABLE
+    + CRM_CAMPAIGN_TARGETS_TABLE
+    + CRM_INTERACTIONS_TABLE
+    + CRM_CUSTOMER_ALIAS_TABLE
     + INDEXES
 )
 

@@ -118,6 +118,19 @@ pastikan dashboard tidak menampilkan data sandbox sebagai data asli.
 | GET | `/crm/customers/{key}/transactions` | ✓ | Nilai transaksi tercatat |
 | GET | `/crm/habits` | ✓ | Analisis kebiasaan |
 | GET | `/crm/retention` | ✓ | Retensi dan pelanggan berisiko |
+| GET | `/crm/segments` | ✓ | Ringkasan segmen pelanggan |
+| GET | `/crm/segments/{segment}` | ✓ | Anggota segmen |
+| GET | `/crm/follow-ups` | ✓ | Pelanggan yang perlu dihubungi |
+| GET | `/crm/customers/duplicate-suggestions` | ✓ | Saran gabung tamu |
+| GET | `/crm/customers/{key}/interactions` | ✓ | Riwayat interaksi |
+| POST | `/crm/customers/{key}/interactions` | ✓ | Catat interaksi (tulis lokal) |
+| POST | `/crm/customers/{key}/merge` | ✓ | Gabung tamu (tulis lokal) |
+| POST | `/crm/customers/{key}/unmerge` | ✓ | Pisah tamu (tulis lokal) |
+| GET | `/crm/campaigns` | ✓ | Daftar kampanye |
+| POST | `/crm/campaigns` | ✓ | Buat kampanye (tulis lokal) |
+| GET | `/crm/campaigns/{id}` | ✓ | Detail kampanye |
+| PATCH | `/crm/campaigns/{id}` | ✓ | Ubah kampanye (tulis lokal) |
+| GET | `/crm/campaigns/{id}/targets` | ✓ | Target kampanye |
 | POST | `/webhooks/ayo/{token}` | signature/path | Webhook AYO (bawaan mati) |
 
 ---
@@ -407,7 +420,7 @@ bila sinkronisasi pelanggan aktif.
 Bila `AYO_EXPOSE_CUSTOMER=false` → `403 feature_disabled`. Telepon/email hanya
 muncul bila `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
 
-### 3.8 CRM pelanggan (P1)
+### 3.8 CRM pelanggan (P1 + P2)
 
 Endpoint `/crm/*` disajikan dari database lokal dan **tidak** memanggil AYO.
 Kontrak lengkap (parameter, bentuk respons, definisi metrik) ada di
@@ -422,7 +435,14 @@ Kontrak lengkap (parameter, bentuk respons, definisi metrik) ada di
 - nilai transaksi hanya dari harga booking yang diketahui (`price > 1`), jadi
   tampilkan cakupannya;
 - kontak (telepon/email/`wa_link`) hanya muncul bila
-  `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
+  `AYO_EXPOSE_CUSTOMER_CONTACT=true`;
+- P2 menambah segmen, follow-up, interaksi, kampanye, dan gabung/pisah tamu.
+  Endpoint tulis (interaksi, kampanye, merge/unmerge) hanya mengubah tabel CRM
+  lokal dan menuntut `CRM_WRITE_ENABLED=true`; selain itu `403 feature_disabled`.
+  Gabung/pisah juga menuntut `CRM_ALIAS_ENABLED=true`;
+- gabung hanya berlaku untuk tamu (`g:`); kontak berakun (`c:`) tidak pernah
+  digabung lewat nama. Baris `bookings` tidak diubah — alias dipetakan saat
+  pembacaan.
 
 ---
 
