@@ -34,7 +34,7 @@ Seluruh logika memakai `clock.now()` (waktu UTC, dapat diganti saat test) dan `c
 
 Sumber data kedua (opsional, milestone M6): daftar pelanggan dari `gateway.ayo.co.id` (§3.6, §5.7). Fitur ini **dimatikan** secara bawaan; pola `signature` dan izin dikonfirmasi pemilik 2026-11-28, dan aktivasi production menunggu validasi terkontrol (PRD OD-9 dan OD-10).
 
-Sumber data ketiga (milestone M8): **kelola data lapangan** lewat aplikasi internal AVM (`venue-owner/venue-field` dan `field-list`, §3.8). Ini satu-satunya jalur **tulis** ke AYO di layanan ini; dimatikan secara bawaan (`AVM_WRITE_ENABLED=false`) dan production menuntut `AVM_ALLOW_PRODUCTION=true`. Booking tetap hanya dibaca.
+Sumber data ketiga (milestone M8): **kelola data lapangan** lewat aplikasi internal AVM (`venue-owner/venue-field` dan `field-list`, §3.8). Penulisan **booking** dilakukan lewat **AYO Open API resmi** (`create-reservation`/`cancel-reservation`, §3.7) dan diteruskan dari dashboard lewat API layanan ini (§7.10). Keduanya **dimatikan secara bawaan**: lapangan lewat `AVM_WRITE_ENABLED` (+ `AVM_ALLOW_PRODUCTION` di production), booking lewat `AYO_WRITE_ENABLED` (+ `confirm`/`confirm_production`). Selain keduanya, layanan hanya membaca.
 
 ## 2. Konfigurasi
 
@@ -57,7 +57,7 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | `AYO_VENUE_CODE` | (wajib bila memakai Open API) | Kode venue 10 karakter untuk Open API |
 | `AYO_PRIVATE_KEY` | (wajib bila memakai Open API) | Kunci penanda tangan HMAC-SHA512. Rahasia; jangan di-commit |
 | `AYO_API_TOKEN` | (wajib bila memakai Open API) | Token API Open API. Rahasia; jangan di-commit |
-| `AYO_WRITE_ENABLED` | `false` | Pengaman tambahan endpoint tulis (`create-reservation`, `cancel-reservation`). Harus `true` **dan** `--confirm-write` (dan `--confirm-production` saat production) sebelum request tulis dikirim |
+| `AYO_WRITE_ENABLED` | `false` | Pengaman tulis booking (`create-reservation`, `cancel-reservation`). Lewat API layanan: harus `true`, body memuat `"confirm": true` (production juga `"confirm_production": true`). Lewat CLI: `true` + `--confirm-write` (production juga `--confirm-production`) |
 | `AVM_WRITE_ENABLED` | `false` | Mengaktifkan **kelola lapangan** (tulis `venue-owner/venue-field`, §3.8, §7.9). Saat `AYO_ENV=production` juga wajib `AVM_ALLOW_PRODUCTION=true`, jika tidak aplikasi menolak start |
 | `AVM_ALLOW_PRODUCTION` | `false` | Pengaman ganda: menyetujui tulis AVM di `AYO_ENV=production` |
 | `AYO_AVM_BASE_URL` | host AVM sesuai `AYO_ENV` | Akar host AVM internal (tanpa path). Sandbox `https://beta-1.ayodev.xyz`, production `https://api-new.ayo.co.id` |
@@ -260,6 +260,14 @@ menampilkan body dan signing string teredaksi lalu keluar dengan kode 3
 `create-reservation` ke sandbox (data dummy,
 `booking_id MN/1330/261125/0000001`), lalu booking dummy itu dibatalkan lewat
 `cancel-reservation` dan hilang dari `list-bookings` (`count=0`).
+
+Sejak FR-23, dua endpoint tulis ini juga dapat dipanggil **lewat API layanan
+ini** (bukan hanya CLI): `POST /bookings`, `POST /bookings/{order_detail_id}/
+cancel`, dan `POST /bookings/{order_detail_id}/replace` (§7.10). Pengamannya
+sama berlapis: `AYO_WRITE_ENABLED=true`, `"confirm": true` di body, dan di
+`AYO_ENV=production` juga `"confirm_production": true`. Setiap penulisan dicatat
+di tabel audit `booking_writes`; `source_ref` (id pesanan dashboard) mencegah
+pengiriman dobel.
 
 Aturan §3.1 berlaku sama: URL, body, `token`, dan `signature` tidak pernah
 dicetak atau di-log. Data pelanggan (`booker_name`, `booker_phone`,
@@ -602,6 +610,9 @@ Dasar: JSON, UTF-8. Seluruh endpoint kecuali `/health` dan webhook (§7.8) memer
 | POST | `/fields/sync` | Segarkan tabel `fields` lokal dari AYO (`field-list`) | 7.9 |
 | POST | `/fields` | Tambah lapangan (tulis ke AYO; gate `AVM_WRITE_ENABLED`) | 7.9 |
 | PATCH | `/fields/{field_id}` | Ubah lapangan (tulis ke AYO; gate `AVM_WRITE_ENABLED`) | 7.9 |
+| POST | `/bookings` | Buat booking manual (reservasi) lewat AYO Open API; gate `AYO_WRITE_ENABLED` + `confirm` | 7.10 |
+| POST | `/bookings/{order_detail_id}/cancel` | Batalkan reservasi lewat AYO Open API; gate `AYO_WRITE_ENABLED` + `confirm` | 7.10 |
+| POST | `/bookings/{order_detail_id}/replace` | Ubah booking = batal lalu buat ulang; gate `AYO_WRITE_ENABLED` + `confirm` | 7.10 |
 
 Path dengan dan tanpa garis miring akhir (`/schedule` dan `/schedule/`) wajib dilayani langsung **tanpa redirect**, karena redirect dapat menghilangkan header `X-API-Key` pada sebagian klien HTTP. Rute `/schedule/availability` dan `/schedule/availability/day` tidak boleh bentrok dengan `/schedule`.
 
@@ -614,18 +625,22 @@ Format error:
 | HTTP | `code` | Kapan |
 |---|---|---|
 | 401 | `unauthorized` | Kunci tidak ada atau salah |
+| 400 | `confirm_required` | Endpoint tulis booking tanpa `"confirm": true` |
 | 403 | `feature_disabled` | `GET /customer` dipanggil saat `AYO_EXPOSE_CUSTOMER=false` |
-| 403 | `write_disabled` | `POST /fields`/`PATCH /fields/{id}` saat `AVM_WRITE_ENABLED=false` |
+| 403 | `write_disabled` | Endpoint tulis saat saklar mati: `POST /fields`/`PATCH /fields/{id}` (`AVM_WRITE_ENABLED=false`) atau booking (`AYO_WRITE_ENABLED=false`) |
+| 403 | `confirm_production_required` | Endpoint tulis booking saat `AYO_ENV=production` tanpa `"confirm_production": true` |
 | 403 | `ayo_no_access` | Token AYO sah tetapi tidak punya hak akses ke venue |
-| 404 | `not_found` | `PATCH /fields/{id}` untuk field yang tidak ada di tabel lokal |
+| 404 | `not_found` | `PATCH /fields/{id}` atau `POST /bookings` untuk lapangan yang tidak ada di tabel lokal |
+| 409 | `slot_taken` | `POST /bookings`/`replace`: slot sudah terisi booking aktif lain |
 | 422 | `invalid_parameter` | Parameter tidak valid |
 | 422 | `date_out_of_window` | Tanggal melebihi jendela (hanya untuk `/schedule/availability*`) |
 | 422 | `image_required` | Create/update lapangan tanpa gambar (`image` atau `image_id`) |
 | 422 | `ayo_rejected` | Payload ditolak AYO (pesan AYO ditampilkan apa adanya) |
-| 502 | `ayo_auth_failed` | Token AYO ditolak/kedaluwarsa saat kelola lapangan |
+| 502 | `ayo_auth_failed` | Token/kredensial AYO ditolak/kedaluwarsa (kelola lapangan atau Open API) |
 | 502 | `ayo_unavailable` | Gagal menghubungi AYO |
 | 503 | `service_unavailable` | Database tidak dapat diakses |
 | 503 | `ayo_token_missing` | Berkas token AYO belum ada/kosong |
+| 503 | `ayo_not_configured` | Kredensial Open API (`AYO_API_TOKEN`/`AYO_PRIVATE_KEY`) belum diisi |
 | 500 | `internal_error` | Kesalahan tak terduga (pesan generik, tanpa detail internal) |
 
 ### 7.1 `GET /health` (tanpa kunci)
@@ -868,6 +883,88 @@ Catatan:
 - Tidak ada penghapusan lapangan. Lapangan yang hilang di AYO dibiarkan apa
   adanya.
 
+### 7.10 Penulisan booking (Open API resmi)
+
+Memerlukan `X-API-Key`. Menulis **booking** ke AYO lewat **Open API resmi**
+(§3.7) atas perintah dashboard. Bukan endpoint internal dan bukan hasil sadapan.
+"Booking" di sini selalu **reservasi** (`booking_source=reservation`); Open API
+tidak dapat membuat `order`.
+
+**Pengaman berlapis** (semuanya wajib, dicek berurutan):
+
+| Kondisi | Respons |
+|---|---|
+| `AYO_WRITE_ENABLED=false` | `403 write_disabled` (AYO tidak dipanggil) |
+| `"confirm"` bukan `true` | `400 confirm_required` |
+| `AYO_ENV=production` dan `"confirm_production"` bukan `true` | `403 confirm_production_required` |
+| `AYO_API_TOKEN` atau `AYO_PRIVATE_KEY` kosong | `503 ayo_not_configured` |
+
+**`POST /bookings`** — buat reservasi. Body JSON:
+
+```json
+{ "field_id": 10479, "date": "2026-12-05", "start_time": "10:00", "end_time": "11:00",
+  "total_price": 150000,
+  "user": { "name": "Nama Pemesan", "email": "opsional@example.com", "phone": "0812..." },
+  "source_ref": "ORDER-123", "confirm": true }
+```
+
+Validasi (422 `invalid_parameter`): `field_id` bilangan bulat; `date` format
+`YYYY-MM-DD`; `start_time`/`end_time` format `HH:MM` dan `end_time > start_time`;
+`total_price` bilangan bulat ≥ 0; `user.name` wajib. Lapangan wajib ada di tabel
+`fields` lokal (selain itu 404 `not_found`). Jam dikirim ke AYO dalam format
+`HH:MM:SS` (tambahan `:00`) sesuai dokumen Open API.
+
+- **Anti-dobel**: bila `source_ref` sudah ada untuk tenant ini, layanan tidak
+  memanggil AYO dan mengembalikan hasil tersimpan dengan `"duplicate": true`.
+- **Bentrok slot**: ditolak `409 slot_taken` bila ada booking aktif (`removed_at`
+  kosong) pada lapangan & tanggal sama yang tumpang tindih.
+- Sukses 200:
+
+```json
+{ "saved": true, "action": "created", "order_detail_id": 50586,
+  "booking_id": "MN/1330/261201/0000001", "field_id": 10479, "date": "2026-12-05",
+  "start_time": "10:00", "end_time": "11:00", "status": "SUCCESS",
+  "message": "Success", "duplicate": false, "refreshed": true }
+```
+
+`refreshed` = data lokal tanggal itu berhasil disegarkan dari kalender AYO
+setelah tulis (best-effort; `false` tidak berarti tulis gagal).
+
+**`POST /bookings/{order_detail_id}/cancel`** — batalkan reservasi. Body JSON
+`{ "confirm": true }`. Sukses 200:
+
+```json
+{ "saved": true, "action": "cancelled", "order_detail_id": 50586,
+  "booking_id": "MN/1330/261201/0000001", "message": "Success",
+  "refreshed": true }
+```
+
+**`POST /bookings/{order_detail_id}/replace`** — ubah booking (batal lalu buat
+ulang). Body sama seperti `POST /bookings`. Urutan: panggil `cancel-reservation`
+lebih dulu; bila AYO menolak, booking baru **tidak** dibuat. Lalu
+`create-reservation` dengan pengecualian bentrok untuk `order_detail_id` yang
+sedang diganti. Sukses 200:
+
+```json
+{ "saved": true, "action": "replaced",
+  "cancelled": { "order_detail_id": 50586, "booking_id": "MN/...", "message": "Success" },
+  "created": { "saved": true, "action": "created", "order_detail_id": 50587 },
+  "duplicate": false, "refreshed": true }
+```
+
+Rujukan lengkap untuk dashboard (semua endpoint, parameter, contoh respons):
+`docs/API_SERVICE.md`.
+
+Pemetaan error AYO: `AuthError` → `502 ayo_auth_failed`; `FetchError` → `502
+ayo_unavailable`; respons HTTP sukses tetapi `error` bernilai `true` → `422
+ayo_rejected` (pesan AYO apa adanya).
+
+**Audit & anti-dobel.** Setiap penulisan dicatat di tabel `booking_writes`
+(kunci `(tenant_id, source_ref)`). Bila `source_ref` tidak diisi, layanan membuat
+ref internal dari aksi + `order_detail_id`/`booking_id`. Kolom `raw` menyimpan
+respons AYO **tanpa** `token`/`signature` (dibuang sebelum disimpan); nama dan
+kontak pemesan tidak pernah masuk log.
+
 ## 8. Keamanan
 
 - Aplikasi bind ke `127.0.0.1`; hanya Caddy (443) yang terbuka ke internet. Firewall: 22, 80, 443.
@@ -883,6 +980,7 @@ Catatan:
 - Token pelanggan **memakai berkas yang sama** dengan kalender, `/etc/ayo-sync/mobile_token` (izin 600, milik `ayo`). Kredensial penanda tangan (`customer_private_key`) memakai file terpisah dengan aturan yang sama.
 - Token AVM (kelola lapangan) memakai berkas **terpisah per lingkungan** (`/etc/ayo-sync/avm_mobile_token.<env>`, izin 600, milik `ayo`) agar token sandbox tidak pernah terpakai di production. Token ini tidak pernah diteruskan ke klien API dan tidak muncul di log atau respons.
 - Penulisan lapangan gagal-tertutup: `AVM_WRITE_ENABLED=false` secara bawaan, dan production menuntut `AVM_ALLOW_PRODUCTION=true` (aplikasi menolak start bila tidak).
+- Penulisan booking (Open API resmi) gagal-tertutup: `AYO_WRITE_ENABLED=false` secara bawaan, wajib `"confirm": true`, dan production menuntut `"confirm_production": true`. `token`/`signature` dari respons AYO dibuang sebelum disimpan ke tabel audit `booking_writes`.
 - Database dan berkas backup berisi data pribadi bila fitur pelanggan aktif: direktori backup berizin 700 milik `ayo`, dan backup tidak boleh disalin ke layanan pihak ketiga tanpa persetujuan pemilik.
 
 ## 9. Deploy

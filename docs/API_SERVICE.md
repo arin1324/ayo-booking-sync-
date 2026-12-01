@@ -1,0 +1,744 @@
+# API Layanan AYO Booking Sync
+
+Dokumen ini adalah rujukan **lengkap** API layanan ini untuk dashboard pemilik
+dan agen/aplikasi lain. Semua endpoint, parameter, dan bentuk respons di sini
+diambil dari kode `app/api.py` dan sudah diuji dengan mock (`pytest`).
+
+- Versi layanan: `1.0.0` (lihat `GET /health` → `version`)
+- Versi dokumen: 1.1 — 1 Desember 2026 (menambah endpoint tulis booking)
+- Dokumen terkait: `SPECS.md` (spesifikasi), `docs/RUNBOOK.md` (operasional),
+  `docs/API_CRM.md` (kebutuhan dashboard), `docs/AYO_API_DOC.md` (dokumen
+  vendor AYO — **rahasia**, tidak di-commit).
+
+> Dokumen ini **bukan** dokumentasi AYO. Layanan ini hanya perantara: membaca
+> kalender AYO, mengelola data lapangan lewat AVM, dan menulis booking lewat
+> AYO Open API resmi.
+
+---
+
+## 1. Umum
+
+### 1.1 Base URL
+
+| Lingkungan | Base URL |
+|---|---|
+| Produksi (HTTPS, Caddy) | `https://api.fitcitypadel.com` |
+| Di dalam VPS (tanpa TLS) | `http://127.0.0.1:8000` |
+
+Aplikasi hanya mendengarkan di `127.0.0.1`; akses dari server lain harus lewat
+Caddy (443). Tidak ada `/docs`, `/redoc`, atau `/openapi.json` — gunakan dokumen
+ini.
+
+### 1.2 Autentikasi
+
+Semua endpoint **kecuali** `GET /health` dan webhook memerlukan header:
+
+```
+X-API-Key: <kunci API layanan>
+```
+
+Kunci dibandingkan waktu-konstan. Kunci yang salah/tidak ada → `401
+unauthorized`. Kunci ini **berbeda** dari token AYO dan tidak pernah diteruskan
+ke AYO.
+
+### 1.3 Format, tanggal, dan zona waktu
+
+- Body: JSON UTF-8 (`Content-Type: application/json`), kecuali tambah lapangan
+  yang juga menerima `multipart/form-data`.
+- Tanggal: `YYYY-MM-DD`. Jam: `HH:MM` (detik opsional pada input; respons
+  selalu `HH:MM`).
+- Tanggal/jam booking adalah **waktu lokal venue** (`AYO_TZ`, bawaan
+  `Asia/Makassar`).
+- Timestamp sistem (`created_at`, `updated_at`, `checked_at`, `ts`) adalah UTC
+  ISO 8601 berakhiran `Z`.
+- Nama field JSON memakai `snake_case`.
+
+### 1.4 Format error
+
+Semua error memakai amplop yang sama:
+
+```json
+{
+  "error": {
+    "code": "kode_snake_case",
+    "message": "Pesan untuk manusia (bahasa Indonesia)."
+  }
+}
+```
+
+`code` stabil untuk program; `message` boleh berubah. Daftar lengkap ada di
+§7.
+
+### 1.5 Batas laju
+
+Bawaan: **60 permintaan per 60 detik per kunci API** (`API_RATE_LIMIT`,
+`API_RATE_WINDOW`). Melebihi batas → `429 rate_limited`. Webhook punya batas
+sendiri (`AYO_WEBHOOK_RATE_LIMIT`, bawaan 120/60 detik).
+
+### 1.6 Mode sandbox dan production
+
+Layanan memakai satu saklar `AYO_ENV`:
+
+| | `AYO_ENV=sandbox` | `AYO_ENV=production` |
+|---|---|---|
+| Kalender (baca) | **selalu production** | **selalu production** |
+| Lapangan (AVM) | `beta-1.ayodev.xyz`, venue `1330` | `api-new.ayo.co.id`, venue `3749` |
+| Booking (Open API) | host sandbox AYO | host production AYO |
+| Database | `/var/lib/ayo-sync/sandbox.db` | `/var/lib/ayo-sync/bookings.db` |
+
+Artinya: data booking yang dibaca **selalu data production**, sedangkan
+penulisan lapangan/booking mengikuti `AYO_ENV`. Saat menguji tulis booking,
+pastikan dashboard tidak menampilkan data sandbox sebagai data asli.
+
+---
+
+## 2. Daftar endpoint
+
+| Method | Path | Auth | Fungsi |
+|---|---|---|---|
+| GET | `/health` | — | Status layanan |
+| GET | `/fields` | ✓ | Daftar lapangan lokal |
+| POST | `/fields/sync` | ✓ | Segarkan lapangan dari AYO |
+| POST | `/fields` | ✓ | Tambah lapangan (tulis AYO) |
+| PATCH | `/fields/{field_id}` | ✓ | Ubah lapangan (tulis AYO) |
+| POST | `/bookings` | ✓ | Buat booking (tulis AYO) |
+| POST | `/bookings/{order_detail_id}/cancel` | ✓ | Batalkan booking (tulis AYO) |
+| POST | `/bookings/{order_detail_id}/replace` | ✓ | Ubah booking = batal + buat ulang |
+| GET | `/schedule` | ✓ | Jadwal booking tersimpan |
+| GET | `/changes` | ✓ | Perubahan booking (polling) |
+| GET | `/schedule/availability` | ✓ | Cek ketersediaan satu slot |
+| GET | `/schedule/availability/day` | ✓ | Ketersediaan seharian |
+| GET | `/customer` | ✓ | Daftar pelanggan (fitur opsional) |
+| POST | `/webhooks/ayo/{token}` | signature/path | Webhook AYO (bawaan mati) |
+
+---
+
+## 3. Endpoint baca
+
+### 3.1 `GET /health` (tanpa kunci)
+
+Status layanan dan kesegaran data.
+
+```bash
+curl -s https://api.fitcitypadel.com/health
+```
+
+```json
+{
+  "status": "ok",
+  "auth_ok": true,
+  "last_success_at": "2026-12-01T03:12:00Z",
+  "baseline_done": true,
+  "version": "1.0.0",
+  "webhook": {
+    "enabled": false,
+    "last_received_at": null,
+    "last_count": 0
+  },
+  "customers": {
+    "enabled": false,
+    "auth_ok": null,
+    "last_full_sync_at": null
+  }
+}
+```
+
+| Field | Arti |
+|---|---|
+| `status` | `ok` (data segar), `stale` (terlalu lama), `auth_failed` (token AYO ditolak) |
+| `auth_ok` | `false` bila token kalender AYO ditolak |
+| `baseline_done` | `true` bila pengambilan awal 30 hari sudah selesai |
+| `last_success_at` | UTC; null bila belum pernah sukses |
+
+### 3.2 `GET /fields`
+
+Daftar lapangan dari tabel lokal. Jalankan `POST /fields/sync` lebih dulu bila
+masih kosong.
+
+| Query | Tipe | Bawaan | Arti |
+|---|---|---|---|
+| `detail` | bool | `false` | `true` menampilkan kolom manajemen |
+
+```bash
+curl -s -H "X-API-Key: $KUNCI" \
+  "https://api.fitcitypadel.com/fields?detail=true"
+```
+
+```json
+{
+  "fields": [
+    {
+      "field_id": 10479,
+      "name": "Lapangan A",
+      "sport": "Padel",
+      "session_duration": 60,
+      "open_time": "08:00",
+      "close_time": "23:00",
+      "description": "",
+      "base_price": 150000,
+      "strike_price": 0,
+      "is_active": true,
+      "field_type": "indoor",
+      "field_mat_type": "vinyl",
+      "sport_ids": [12],
+      "image_id": 123456,
+      "managed_at": "2026-12-01T02:00:00Z"
+    }
+  ]
+}
+```
+
+Tanpa `detail`, hanya `field_id`, `name`, `sport`, `session_duration`,
+`open_time`, `close_time`.
+
+### 3.3 `GET /schedule`
+
+Jadwal booking yang tersimpan (hasil sinkronisasi kalender + webhook).
+
+| Query | Tipe | Bawaan | Arti |
+|---|---|---|---|
+| `from` | `YYYY-MM-DD` | hari ini (venue) | Awal rentang |
+| `to` | `YYYY-MM-DD` | `from + 29` hari | Akhir rentang (maks. 62 hari) |
+| `field_id` | int (boleh diulang) | semua | Filter lapangan |
+| `include_removed` | bool | `false` | Ikutkan booking yang sudah hilang di AYO |
+
+```bash
+curl -s -H "X-API-Key: $KUNCI" \
+  "https://api.fitcitypadel.com/schedule?from=2026-12-01&to=2026-12-07&field_id=10479"
+```
+
+```json
+{
+  "from": "2026-12-01",
+  "to": "2026-12-07",
+  "count": 1,
+  "bookings": [
+    {
+      "source": "reservation",
+      "booking_id": 1001,
+      "date": "2026-12-05",
+      "field_id": 10479,
+      "field_name": "Lapangan A",
+      "start_time": "07:00",
+      "end_time": "08:00",
+      "customer_id": 0,
+      "customer": "Nama Tamu",
+      "status": "MANUAL",
+      "price": 0,
+      "payment_method": "",
+      "payment_rule": "",
+      "addons": "",
+      "created_at": "2026-11-30T10:00:00Z",
+      "updated_at": "2026-12-01T02:00:00Z",
+      "removed": false
+    }
+  ]
+}
+```
+
+Catatan:
+
+- `source` = `reservation` (reservasi manual) atau `order` (pesanan aplikasi
+  AYO). Kunci unik = `(source, booking_id)`; ID bisa sama di kedua sumber.
+- `booking_id` adalah ID AYO, **bukan** ID pesanan dashboard.
+- `customer` dan `customer_id` hanya muncul bila `AYO_EXPOSE_CUSTOMER=true`.
+- `removed: true` berarti booking tidak lagi muncul di AYO (tidak dihapus dari
+  database).
+- Satu booking dua jam muncul sebagai dua baris (satu slot per baris).
+- `status` untuk `reservation` berasal dari `final_status` (mis. `MANUAL`,
+  `FINISHED`); nilai batal bergantung pada data AYO.
+
+### 3.4 `GET /changes`
+
+Perubahan booking sejak ID event tertentu; cocok untuk polling dashboard
+(hemat, tanpa menarik seluruh jadwal).
+
+| Query | Tipe | Bawaan | Arti |
+|---|---|---|---|
+| `since` | int | `0` | Ambil event dengan `id > since` |
+| `limit` | int | `500` (1–1000) | Jumlah maksimum |
+
+```json
+{
+  "events": [
+    {
+      "id": 91,
+      "ts": "2026-12-01T03:00:00Z",
+      "event": "created",
+      "source": "reservation",
+      "booking_id": 1001,
+      "date": "2026-12-05",
+      "field_id": 10479,
+      "start_time": "07:00",
+      "end_time": "08:00",
+      "status": "MANUAL"
+    }
+  ],
+  "next_since": 91,
+  "latest_event_id": 91,
+  "has_more": false
+}
+```
+
+Alur polling: simpan `next_since`, kirim sebagai `since` pada permintaan
+berikutnya. `event` berisi `created`, `updated`, `removed`, atau `restored`.
+
+### 3.5 `GET /schedule/availability`
+
+Cek satu slot pada satu tanggal untuk semua/beberapa lapangan.
+
+| Query | Wajib | Arti |
+|---|---|---|
+| `date` | ya | `YYYY-MM-DD` (maks. jendela 30 hari) |
+| `time` | ya | Jam mulai `HH:MM` |
+| `duration` | tidak | Menit (15–480); bawaan durasi sesi lapangan |
+| `field_id` | tidak | Boleh diulang untuk beberapa lapangan |
+
+```bash
+curl -s -H "X-API-Key: $KUNCI" \
+  "https://api.fitcitypadel.com/schedule/availability?date=2026-12-05&time=10:00&duration=60"
+```
+
+```json
+{
+  "date": "2026-12-05",
+  "time": "10:00",
+  "duration_minutes": 60,
+  "checked_at": "2026-12-01T03:00:00Z",
+  "data_age_seconds": 12,
+  "data_source": "live",
+  "fields": [
+    { "field_id": 10479, "name": "Lapangan A", "status": "available" },
+    { "field_id": 10480, "name": "Lapangan B", "status": "booked", "next_available": "11:00" }
+  ]
+}
+```
+
+`data_source`: `live` (baru diambil dari AYO), `cache` (masih segar),
+`stale` (gagal menyegarkan; data lama dipakai).
+
+Status slot (urutan prioritas):
+
+| Status | Arti |
+|---|---|
+| `past` | Waktu sudah lewat |
+| `unknown` | Lapangan tidak dikenal ATAU data terlalu lama |
+| `closed` | Di luar jam buka |
+| `booked` | Sudah terisi booking aktif |
+| `available` | Bisa dipesan |
+
+`next_available` hanya ada saat `booked`: perkiraan jam mulai berikutnya yang
+masih muat satu durasi.
+
+### 3.6 `GET /schedule/availability/day`
+
+Ketersediaan seharian per lapangan (slot per durasi sesi).
+
+| Query | Wajib | Arti |
+|---|---|---|
+| `date` | ya | `YYYY-MM-DD` |
+| `duration` | tidak | Menit (15–480) |
+| `field_id` | tidak | Boleh diulang |
+
+```json
+{
+  "date": "2026-12-05",
+  "data_age_seconds": 12,
+  "data_source": "cache",
+  "fields": [
+    {
+      "field_id": 10479,
+      "name": "Lapangan A",
+      "slots": [
+        { "start": "08:00", "end": "09:00", "status": "available" },
+        { "start": "09:00", "end": "10:00", "status": "booked" }
+      ]
+    }
+  ]
+}
+```
+
+### 3.7 `GET /customer`
+
+Daftar pelanggan gabungan: akun (dari booking) + tamu (tanpa akun) + profil AYO
+bila sinkronisasi pelanggan aktif.
+
+| Query | Bawaan | Arti |
+|---|---|---|
+| `q` | — | Cari nama/username (min. 2 karakter); telepon/email hanya bila kontak diekspos |
+| `type` | `all` | `all`, `account`, `guest` |
+| `include_deleted` | `false` | Ikutkan akun yang dihapus di AYO |
+| `from`, `to` | — | Filter tanggal booking (keduanya harus diisi) |
+| `updated_since` | — | Hanya yang berubah setelah timestamp ini |
+| `sort` | `latest` | `latest` atau `name` |
+| `limit` | `100` (1–500) | Ukuran halaman |
+| `offset` | `0` | Mulai halaman |
+
+```json
+{
+  "total": 1,
+  "count": 1,
+  "limit": 100,
+  "offset": 0,
+  "customers": [
+    {
+      "customer_id": 0,
+      "type": "guest",
+      "name": "Nama Tamu",
+      "slot_count": 3,
+      "active_slot_count": 2,
+      "first_booking_date": "2026-11-10",
+      "last_booking_date": "2026-12-05",
+      "sources": ["reservation"]
+    }
+  ]
+}
+```
+
+Bila `AYO_EXPOSE_CUSTOMER=false` → `403 feature_disabled`. Telepon/email hanya
+muncul bila `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
+
+---
+
+## 4. Kelola lapangan (tulis ke AYO lewat AVM)
+
+Endpoint ini meneruskan perintah dashboard ke **aplikasi internal AYO (AVM)**
+`venue-owner/venue-field`. Dimatikan secara bawaan
+(`AVM_WRITE_ENABLED=false`); di `AYO_ENV=production` juga menuntut
+`AVM_ALLOW_PRODUCTION=true` (kalau tidak, layanan menolak start).
+
+### 4.1 `POST /fields/sync`
+
+Segarkan tabel lokal dari `field-list` AYO. **Tidak menulis ke AYO.**
+Panggil ini dulu sebelum memakai `field_id` untuk booking.
+
+```json
+{ "synced": true, "created": 8, "updated": 0, "total": 8, "at": "2026-12-01T03:00:00Z" }
+```
+
+### 4.2 `POST /fields`
+
+Tambah lapangan. Body JSON **atau** `multipart/form-data` (untuk file gambar).
+
+| Field | Tipe | Wajib | Arti |
+|---|---|---|---|
+| `name` | string | ya | Nama lapangan |
+| `description` | string | tidak | Deskripsi |
+| `sport_ids` | int[] | tidak | Bawaan `[12]` (Padel) |
+| `field_type` | string | tidak | Bawaan `indoor` |
+| `field_mat_type` | string | tidak | Jenis alas |
+| `duration_per_session` | int | tidak | Bawaan `60` menit |
+| `base_price` | int | tidak | Harga dasar (rupiah) |
+| `strike_price` | int | tidak | Harga coret |
+| `specific_prices` | array | tidak | Daftar harga khusus |
+| `is_active` | bool | tidak | Bawaan `true` |
+| `image_id` | int | tidak* | ID gambar yang sudah ada |
+| `special_notes` | string | tidak | Catatan |
+| `image` | file | tidak* | Part `image`, `images[0]`, atau `file` |
+
+\* Salah satu dari `image` atau `image_id` wajib; tanpa keduanya →
+`422 image_required`. Format yang terbukti diterima AYO sandbox: **PNG**;
+JPEG belum diuji. Tanpa file valid, AYO membalas pesan `"Wajib Upload
+Gambar"`.
+
+Contoh JSON:
+
+```bash
+curl -s -X POST -H "X-API-Key: $KUNCI" -H "Content-Type: application/json" \
+  -d '{"name":"Lapangan G","field_type":"indoor","base_price":150000,
+       "duration_per_session":60,"sport_ids":[12],"image_id":123456}' \
+  https://api.fitcitypadel.com/fields
+```
+
+Contoh multipart:
+
+```bash
+curl -s -X POST -H "X-API-Key: $KUNCI" \
+  -F "name=Lapangan G" -F "base_price=150000" -F "duration_per_session=60" \
+  -F "image=@lapangan-g.png" \
+  https://api.fitcitypadel.com/fields
+```
+
+Respons:
+
+```json
+{ "saved": true, "action": "created", "field_id": 1688, "message": "Success", "synced": true }
+```
+
+Catatan:
+
+- Respons create AYO **tidak** mengembalikan `field_id`; layanan menebaknya
+  dengan membandingkan `field-list` sebelum/sesudah. Bila gagal menebak,
+  `field_id` bernilai `null` — jalankan `POST /fields/sync` lalu cari dari
+  `GET /fields`.
+- `synced` = apakah baris lokal berhasil disegarkan setelah simpan. `false`
+  tidak berarti penulisan AYO gagal.
+
+### 4.3 `PATCH /fields/{field_id}`
+
+Ubah lapangan. Body sama seperti create; semua field **opsional** (nilai yang
+tidak dikirim diambil dari baris lokal). `name` tidak boleh kosong.
+
+```json
+{ "saved": true, "action": "updated", "field_id": 10479, "message": "Success", "synced": true }
+```
+
+Error penting: `404 not_found` (lapangan tidak ada di tabel lokal),
+`422 image_required` (lapangan belum punya gambar dan tidak ada `image`/
+`image_id`).
+
+---
+
+## 5. Booking (tulis ke AYO lewat Open API resmi)
+
+Menulis **reservasi** (`booking_source=reservation`) lewat AYO Open API
+`create-reservation` / `cancel-reservation`. **Bukan** endpoint internal dan
+bukan untuk membuat `order` aplikasi AYO.
+
+### 5.1 Pengaman berlapis
+
+Semua dicek berurutan; AYO **tidak** dipanggil bila gagal:
+
+| Kondisi | Respons |
+|---|---|
+| `AYO_WRITE_ENABLED=false` (bawaan) | `403 write_disabled` |
+| `"confirm"` bukan `true` | `400 confirm_required` |
+| `AYO_ENV=production` dan `"confirm_production"` bukan `true` | `403 confirm_production_required` |
+| `AYO_API_TOKEN`/`AYO_PRIVATE_KEY` kosong | `503 ayo_not_configured` |
+
+### 5.2 `POST /bookings` — buat booking
+
+| Field | Tipe | Wajib | Arti |
+|---|---|---|---|
+| `field_id` | int | ya | Harus ada di tabel `fields` lokal |
+| `date` | `YYYY-MM-DD` | ya | Tanggal booking |
+| `start_time` | `HH:MM` | ya | Jam mulai |
+| `end_time` | `HH:MM` | ya | Jam selesai, harus > `start_time` |
+| `total_price` | int ≥ 0 | ya | Total harga (rupiah) |
+| `user.name` | string | ya | Nama pemesan |
+| `user.email` | string | tidak | Email pemesan |
+| `user.phone` | string | tidak | Telepon pemesan |
+| `source_ref` | string | tidak* | ID pesanan dashboard untuk anti-dobel |
+| `confirm` | bool | ya | Harus `true` |
+| `confirm_production` | bool | di production | Harus `true` |
+
+\* Sangat disarankan. Tanpa `source_ref`, pengiriman ulang bisa membuat booking
+ganda.
+
+```bash
+curl -s -X POST -H "X-API-Key: $KUNCI" -H "Content-Type: application/json" \
+  -d '{
+        "field_id": 10479,
+        "date": "2026-12-05",
+        "start_time": "10:00",
+        "end_time": "11:00",
+        "total_price": 150000,
+        "user": {"name": "Nama Pemesan", "phone": "081200000000"},
+        "source_ref": "ORDER-2026-0001",
+        "confirm": true
+      }' \
+  https://api.fitcitypadel.com/bookings
+```
+
+Sukses `200`:
+
+```json
+{
+  "saved": true,
+  "action": "created",
+  "order_detail_id": 50586,
+  "booking_id": "MN/1330/261201/0000001",
+  "field_id": 10479,
+  "date": "2026-12-05",
+  "start_time": "10:00",
+  "end_time": "11:00",
+  "status": "SUCCESS",
+  "message": "Success",
+  "duplicate": false,
+  "refreshed": true
+}
+```
+
+- `order_detail_id` dipakai untuk cancel/replace. Bila AYO tidak
+  mengembalikannya, nilainya `null` — simpan `booking_id` dan cari lewat
+  `GET /schedule`.
+- `duplicate: true` berarti `source_ref` sudah pernah ditulis; AYO **tidak**
+  dipanggil lagi dan hasil tersimpan dikembalikan.
+- `refreshed` = data lokal tanggal itu berhasil disegarkan dari kalender AYO.
+
+Perilaku:
+
+- **Anti-dobel** per tenant berdasarkan `source_ref`.
+- **Bentrok slot**: `409 slot_taken` bila ada booking aktif yang tumpang tindih
+  di lapangan/tanggal sama (booking batal tidak dihitung). Pengecekan memakai
+  salinan lokal, jadi AYO tetap penentu akhir; bila AYO menolak → `422
+  ayo_rejected`.
+- Semua penulisan dicatat di tabel audit `booking_writes` (tanpa
+  token/signature).
+
+### 5.3 `POST /bookings/{order_detail_id}/cancel` — batal
+
+Body:
+
+```json
+{ "confirm": true, "source_ref": "ORDER-2026-0001-BATAL" }
+```
+
+`source_ref` opsional (jejak audit). Sukses `200`:
+
+```json
+{
+  "saved": true,
+  "action": "cancelled",
+  "order_detail_id": 50586,
+  "booking_id": "MN/1330/261201/0000001",
+  "message": "Success",
+  "refreshed": true
+}
+```
+
+Hanya berlaku untuk `booking_source=reservation`. Pesanan aplikasi AYO
+(`order`) tidak dapat dibatalkan lewat Open API; AYO akan menolak
+(`422 ayo_rejected`).
+
+### 5.4 `POST /bookings/{order_detail_id}/replace` — ubah
+
+Body **sama** seperti `POST /bookings` (field/tanggal/jam/harga/pemesan +
+`confirm`). Alur: **batalkan dulu**, lalu buat ulang.
+
+```json
+{
+  "saved": true,
+  "action": "replaced",
+  "cancelled": {
+    "order_detail_id": 50586,
+    "booking_id": "MN/1330/261201/0000001",
+    "message": "Success"
+  },
+  "created": {
+    "saved": true,
+    "action": "created",
+    "order_detail_id": 50587,
+    "booking_id": "MN/1330/261201/0000002",
+    "field_id": 10479,
+    "date": "2026-12-06",
+    "start_time": "10:00",
+    "end_time": "11:00",
+    "status": "SUCCESS",
+    "message": "Success",
+    "duplicate": false
+  },
+  "duplicate": false,
+  "refreshed": true
+}
+```
+
+Peringatan penting untuk dashboard:
+
+- **Bersifat destruktif.** Bila pembatalan ditolak AYO, booking baru tidak
+  dibuat (aman). Tetapi bila pembatalan **berhasil** lalu pembuatan gagal
+  (mis. AYO menolak slot), booking lama sudah batal. Tampilkan pesan yang jelas
+  dan sarankan pengguna membuat ulang secara manual.
+- Validasi lokal (field, format, bentrok slot) dilakukan **sebelum**
+  pembatalan, untuk mengurangi risiko itu.
+- Slot booking yang sedang diganti dikecualikan dari cek bentrok.
+
+---
+
+## 6. Webhook AYO (`POST /webhooks/ayo/{token}`)
+
+Bawaan **mati** (`AYO_WEBHOOK_ENABLED=false`) → `404 not_found`.
+
+Dua mode (`AYO_WEBHOOK_AUTH`):
+
+| Mode | Cara verifikasi |
+|---|---|
+| `signature` (bawaan) | Path harus `/webhooks/ayo/booking`; header `X-AYO-Signature` = HMAC-SHA512(body mentah, `AYO_WEBHOOK_SECRET`) hex |
+| `path` | `{token}` harus sama dengan `AYO_WEBHOOK_SECRET` |
+
+Body: array JSON berisi objek booking (bentuk sama seperti respons kalender
+AYO). Respons sukses:
+
+```json
+{ "error": false, "status_code": 200, "message": "Success" }
+```
+
+Error: `400 invalid_request`, `401 unauthorized`, `413 payload_too_large`,
+`415 unsupported_media_type`, `422` (payload tidak valid), `429 rate_limited`,
+`503 service_unavailable`.
+
+---
+
+## 7. Kode error
+
+| HTTP | `code` | Arti |
+|---|---|---|
+| 400 | `confirm_required` | Endpoint tulis booking tanpa `"confirm": true` |
+| 400 | `invalid_request` | Header `Content-Length` webhook tidak valid |
+| 401 | `unauthorized` | `X-API-Key` salah/tidak ada |
+| 403 | `feature_disabled` | `GET /customer` saat `AYO_EXPOSE_CUSTOMER=false` |
+| 403 | `write_disabled` | Saklar tulis mati (`AYO_WRITE_ENABLED` / `AVM_WRITE_ENABLED`) |
+| 403 | `confirm_production_required` | Production tanpa `"confirm_production": true` |
+| 403 | `ayo_no_access` | Token AYO sah tetapi tidak punya akses venue |
+| 404 | `not_found` | Lapangan/booking tidak ada di salinan lokal |
+| 409 | `slot_taken` | Slot sudah terisi booking aktif lain |
+| 413 | `payload_too_large` | Body webhook melebihi batas ukuran |
+| 415 | `unsupported_media_type` | Webhook bukan JSON |
+| 422 | `invalid_parameter` | Parameter tidak valid / format salah |
+| 422 | `date_out_of_window` | Tanggal di luar jendela data |
+| 422 | `image_required` | Tambah/ubah lapangan tanpa gambar |
+| 422 | `ayo_rejected` | AYO menolak payload; `message` dari AYO |
+| 429 | `rate_limited` | Melebihi batas laju |
+| 500 | `internal_error` | Kesalahan tak terduga (tanpa detail internal) |
+| 502 | `ayo_auth_failed` | Token/kredensial AYO ditolak |
+| 502 | `ayo_unavailable` | Gagal menghubungi AYO |
+| 503 | `service_unavailable` | Database sementara tidak tersedia |
+| 503 | `ayo_token_missing` | Berkas token AYO belum ada/kosong |
+| 503 | `ayo_not_configured` | Kredensial Open API/AVM belum diisi |
+
+---
+
+## 8. Catatan integrasi dashboard
+
+1. **Urutan awal**: `GET /health` → `POST /fields/sync` → `GET /fields` (isi
+   dropdown lapangan). `POST /bookings` menolak `field_id` yang belum ada di
+   tabel lokal.
+2. **Idempotensi**: buat `source_ref` sekali per pesanan (mis. `ORDER-2026-0001`)
+   dan pakai nilai yang sama saat retry. Jangan membuat `source_ref` baru untuk
+   percobaan ulang.
+3. **Jangan kirim ulang replace otomatis** setelah timeout: status bisa tidak
+   pasti. Cek `GET /schedule`/`GET /changes` dulu.
+4. **Konfirmasi pengguna**: tampilkan ringkasan lapangan, tanggal, jam, harga,
+   dan nama pemesan sebelum mengirim `confirm: true`.
+5. **Production**: kirim `confirm_production: true` hanya setelah pengguna
+   menyetujui dialog konfirmasi kedua.
+6. **Privasi**: jangan tampilkan telepon/email pelanggan kecuali
+   `AYO_EXPOSE_CUSTOMER_CONTACT=true`; jangan menaruh `X-API-Key` di URL,
+   log browser, atau repositori.
+7. **Polling**: gunakan `GET /changes?since=<next_since>` setiap 30–60 detik;
+   jauh lebih ringan daripada menarik `/schedule` berulang.
+8. **Zona waktu**: semua tanggal/jam booking adalah waktu venue
+   (`Asia/Makassar`), bukan UTC.
+
+### Alur create
+
+```
+dashboard → POST /bookings (confirm=true, source_ref=ORDER-…)
+          → 200 saved=true, order_detail_id=50586
+          → simpan order_detail_id + booking_id di pesanan dashboard
+```
+
+### Alur cancel
+
+```
+dashboard → POST /bookings/50586/cancel (confirm=true)
+          → 200 action=cancelled
+```
+
+### Alur replace
+
+```
+dashboard → POST /bookings/50586/replace (body booking baru + confirm=true)
+          → 200 action=replaced, created.order_detail_id=50587
+          → perbarui order_detail_id pesanan dashboard
+```

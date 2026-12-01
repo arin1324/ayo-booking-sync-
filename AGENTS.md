@@ -17,9 +17,10 @@ Layanan kecil di VPS yang:
 1. mengambil kalender booking venue milik pemilik dari AYO untuk 30 hari ke depan (rolling),
 2. menyimpannya di database dan mencatat setiap perubahan booking,
 3. menyediakan REST API agar aplikasi pemilik (di server lain) dapat membaca jadwal dan mengecek ketersediaan lapangan berdasarkan tanggal dan jam,
-4. mengelola (menambah dan mengubah) **data lapangan** milik venue sendiri lewat dashboard pemilik, yang diteruskan ke AYO (lihat §4.2a).
+4. mengelola (menambah dan mengubah) **data lapangan** milik venue sendiri lewat dashboard pemilik, yang diteruskan ke AYO (lihat §4.2a),
+5. membuat, mengubah (replace: batal lalu buat ulang), dan membatalkan **booking** lewat **AYO Open API resmi** (`create-reservation`/`cancel-reservation`) atas perintah pemilik dari dashboard; sandbox lebih dulu, production bergerbang (lihat §4.2b).
 
-Layanan ini **tidak** membuat, mengubah, atau membatalkan **booking** di AYO. Yang boleh ditulis hanya **data lapangan** (venue-field) dan hanya atas perintah pemilik dari dashboard. Booking tetap hanya dibaca.
+Di luar **data lapangan** (§4.2a) dan **booking** lewat **Open API resmi** (§4.2b) di atas, layanan tidak menulis apa pun ke AYO. Penulisan booking **dimatikan secara bawaan** (`AYO_WRITE_ENABLED=false`) dan selalu bergerbang ganda (lihat aturan keselamatan di bawah). Sumber baca kalender tetap hanya dibaca.
 
 Data venue (bukan rahasia, tetapi jangan dipakai di luar proyek ini):
 
@@ -49,6 +50,7 @@ ayo-booking-sync/
     config.py        # baca environment, validasi
     clock.py         # now() yang bisa diganti saat test
     ayo_client.py    # panggil AYO (kalender), validasi respons, deteksi error token
+    ayo_openapi.py   # AYO Open API resmi: list-fields, list-bookings, create/cancel-reservation
     ayo_avm.py       # klien AYO AVM internal: venue-field (baca/tulis) & field-list
     fields_sync.py   # upsert tabel fields lokal + save_and_sync (tulis lalu segarkan)
     field_payload.py # normalisasi input dashboard -> payload AVM
@@ -63,6 +65,8 @@ ayo-booking-sync/
     test_*.py
   deploy/
     ayo-sync.service  Caddyfile  env.example   # setelan lengkap; ganti AYO_ENV = pindah mode
+  docs/
+    API_SERVICE.md   # rujukan API layanan ini untuk dashboard/agen lain
   requirements.txt
   .gitignore         # wajib memuat: .env, *.db, *.db-wal, *.db-shm, token, __pycache__
 ```
@@ -81,7 +85,7 @@ Lokasi di server (lihat SPECS §9): kode `/opt/ayo-sync`, data `/var/lib/ayo-syn
 
 ### 4.2 Interaksi dengan AYO
 
-- Hanya request `GET` ke endpoint kalender, hanya untuk venue ID dan field ID dari konfigurasi. Jangan menjelajah ID lain dan jangan memanggil endpoint lain, kecuali daftar pelanggan (`gateway.ayo.co.id`, `customer-lists`) **setelah** OD-9 dan OD-10 terjawab dan pemilik mengaktifkan fitur itu.
+- Hanya request `GET` ke endpoint kalender, hanya untuk venue ID dan field ID dari konfigurasi. Jangan menjelajah ID lain dan jangan memanggil endpoint lain, kecuali daftar pelanggan (`gateway.ayo.co.id`, `customer-lists`) **setelah** OD-9 dan OD-10 terjawab dan pemilik mengaktifkan fitur itu, dan penulisan lewat **Open API resmi** yang diatur di §4.2a/§4.2b.
 - Patuhi batas laju di SPECS §5. Jangan menaikkan frekuensi atau paralelisme tanpa persetujuan pemilik. Maksimal 3 request bersamaan ke AYO.
 - Pengujian memakai `tests/mock_ayo.py`, bukan AYO asli. Uji ke AYO asli hanya jika pemilik memintanya, dan hanya beberapa request (satu putaran `--once` sudah cukup).
 - Jika AYO membalas 401 atau 403, anggap token kedaluwarsa: berhenti polling agresif, tandai `auth_failed`, dan beri tahu pemilik. Jangan mencoba menebak atau mengambil token dengan cara lain.
@@ -89,12 +93,27 @@ Lokasi di server (lihat SPECS §9): kode `/opt/ayo-sync`, data `/var/lib/ayo-syn
 
 ### 4.2a Interaksi tulis dengan AYO (kelola lapangan)
 
-- Yang boleh ditulis ke AYO **hanya data lapangan** (endpoint internal `venue-owner/venue-field`) dan hanya sebagai terusan perintah pemilik dari dashboard. Booking tidak boleh ditulis.
+- Yang boleh ditulis ke AYO **hanya data lapangan** (endpoint internal `venue-owner/venue-field`) dan hanya sebagai terusan perintah pemilik dari dashboard. Booking **tidak** boleh ditulis lewat endpoint AVM ini (booking hanya lewat Open API resmi, §4.2b).
 - Hanya dua endpoint lapangan yang boleh dipanggil: `venue-owner/venue-field` (simpan) dan `field-list` (baca). Jangan menjelajah endpoint AVM lain.
 - Penulisan **dimatikan secara bawaan** (`AVM_WRITE_ENABLED=false`). Di `AYO_ENV=production` penulisan juga menuntut `AVM_ALLOW_PRODUCTION=true`, jika tidak aplikasi menolak start.
 - Token AVM dibaca dari berkas terpisah per lingkungan (`AYO_AVM_TOKEN_FILE`, bawaan `/etc/ayo-sync/avm_mobile_token.<env>`). Jangan menaruh token di kode, git, log, atau chat.
 - Uji tulis memakai `tests/mock_ayo.py`. Uji ke AVM asli hanya bila pemilik meminta, maksimal beberapa request (satu update no-op dan satu create di sandbox), dan hasilnya dilaporkan.
 - Jangan menebak algoritma `signature` AVM. Endpoint lapangan ini tidak memakai `signature` (dikirim kosong); bila AYO menuntutnya, minta pemilik menanyakan ke AYO.
+
+### 4.2b Interaksi tulis dengan AYO (booking lewat Open API resmi)
+
+- Penulisan booking hanya lewat **AYO Open API resmi**: `create-reservation` dan `cancel-reservation` (`docs/AYO_API_DOC.md`), dengan `api_token` + `private_key` dan tanda tangan HMAC-SHA512. Jangan memakai endpoint internal atau hasil sadapan untuk menulis booking.
+- Yang boleh dibuat lewat Open API **hanya `reservation`** (booking manual). **Tidak** ada endpoint untuk membuat `order` (pesanan aplikasi AYO).
+- "Ubah" booking = **replace**: batalkan (`cancel-reservation`) lalu buat ulang (`create-reservation`). Bila pembatalan ditolak AYO, booking baru **tidak** dibuat.
+- Pengaman berlapis, semuanya wajib:
+  - `AYO_WRITE_ENABLED=true` (bawaan `false`) — bila tidak, jawab `403 write_disabled` tanpa memanggil AYO;
+  - `"confirm": true` di body — bila tidak, `400 confirm_required`;
+  - di `AYO_ENV=production` juga `"confirm_production": true` — bila tidak, `403 confirm_production_required`;
+  - kredensial terisi — bila tidak, `503 ayo_not_configured`.
+- **Anti-dobel**: `source_ref` (id pesanan dari dashboard) unik per tenant. Bila sudah pernah ditulis, layanan **tidak** memanggil AYO lagi dan mengembalikan hasil tersimpan dengan `"duplicate": true`.
+- **Cek bentrok slot**: sebelum membuat, layanan menolak bila ada booking aktif yang tumpang tindih (`409 slot_taken`). Saat replace, booking yang sedang diganti dikecualikan.
+- Uji tulis memakai `tests/mock_ayo.py`. Uji ke Open API asli hanya bila pemilik meminta, mulai dari **sandbox**, dengan jumlah request minimal, dan hasilnya dilaporkan.
+- Jangan mencetak/menyimpan rahasia: URL/body yang memuat `token`/`signature` tidak pernah di-log, dan `token`/`signature` dari respons dibuang sebelum disimpan ke tabel audit `booking_writes`.
 
 ### 4.3 Data
 

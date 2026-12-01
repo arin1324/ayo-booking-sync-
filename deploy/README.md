@@ -4,6 +4,8 @@ Semua perintah `sudo` dijalankan **oleh pemilik** di sesi SSH. Agen tidak
 menjalankan perintah berhak istimewa. Ganti `NAMA_USER_SSH` dengan user SSH Anda
 (mis. `fitcitypadel`).
 
+Rujukan endpoint untuk dashboard/aplikasi lain: `docs/API_SERVICE.md`.
+
 ## 0. Prasyarat
 
 ```bash
