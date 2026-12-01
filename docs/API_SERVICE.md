@@ -559,9 +559,9 @@ Sukses `200`:
 }
 ```
 
-- `order_detail_id` dipakai untuk cancel/replace. Bila AYO tidak
-  mengembalikannya, nilainya `null` — simpan `booking_id` dan cari lewat
-  `GET /schedule`.
+- `order_detail_id` dipakai untuk cancel/replace. Simpan nilainya di pesanan
+  dashboard. Untuk booking lama yang tidak pernah dibuat lewat layanan ini,
+  dashboard belum tentu punya `order_detail_id`; lihat catatan di §8.
 - `duplicate: true` berarti `source_ref` sudah pernah ditulis; AYO **tidak**
   dipanggil lagi dan hasil tersimpan dikembalikan.
 - `refreshed` = data lokal tanggal itu berhasil disegarkan dari kalender AYO.
@@ -719,6 +719,11 @@ Error: `400 invalid_request`, `401 unauthorized`, `413 payload_too_large`,
    jauh lebih ringan daripada menarik `/schedule` berulang.
 8. **Zona waktu**: semua tanggal/jam booking adalah waktu venue
    (`Asia/Makassar`), bukan UTC.
+9. **Booking lama**: `order_detail_id` hanya dikembalikan saat create. Untuk
+   reservasi yang sudah ada, `GET /schedule` memberikan `booking_id` numerik
+   AYO; nilainya **belum diverifikasi** sama dengan `order_detail_id`. Sebelum
+   mengandalkan cancel/replace booking lama, uji satu kasus di sandbox dan
+   catat hasilnya di sini.
 
 ### Alur create
 
