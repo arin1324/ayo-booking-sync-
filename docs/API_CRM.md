@@ -144,6 +144,7 @@ Aturan:
 - Angka yang sensitif terhadap identitas (mis. "jumlah pelanggan berakun") dihitung hanya dari akun. Laporan aktivitas menampilkan keduanya dengan keterangan, mis. "12 dari akun + 37 tamu belum terverifikasi".
 - Setiap respons pelanggan memuat `identity_verified` dan `identity` (`account` atau `guest`).
 - `include_guests` (default `true`, lihat §7.3) mengatur apakah kontak tamu ikut ditampilkan.
+- **Cakupan `customer-lists` (dikonfirmasi pemilik 1 Des 2026):** hanya user yang mendaftar di aplikasi AYO (`order`); reservasi manual tidak masuk. Karena itu CRM tetap dihitung dari `bookings` lokal; `customer-lists` hanya pelengkap profil akun, bukan sumber utama.
 
 ### 3.8 Riwayat data
 
@@ -1655,6 +1656,7 @@ GET https://gateway.ayo.co.id/api/v1/venue-owner/venue/{venue_id}/customer-lists
 - Respons memuat `total` (seluruh pelanggan) dan `data[]`. `with_trashed=true` menyertakan akun terhapus.
 - **Keterangan AYO (30 Nov 2026):** `customer-lists` bukan API publik (hanya aplikasi AVM internal). Namun **Open API resmi** `list-bookings` mengembalikan `booker_name`/`booker_phone`/`booker_email`, jadi produksi memakai jalur itu (§18.2) dan `customer-lists` tidak diperlukan.
 - **Uji sandbox (1 Des 2026):** host `beta-3.ayodev.xyz`, venue `1330`, `user_id=321105` merespons. Token AVM sandbox valid (`field-list` 200, 9 lapangan), tetapi `signature` dengan `AYO_PRIVATE_KEY` — tiga variasi awal (key terurut, urutan parameter contoh, hanya parameter autentikasi) **dan empat subset** (`start_from+limit`, `token+start_from+limit`, `token+user_id+venue_id+start_from+limit`, tanpa `token`) — semuanya ditolak `401` non-JSON. `start_from` dan `limit` sudah ikut ditandatangani dan dihitung ulang per halaman. Pemilik mengonfirmasi kunci = private key Open API sandbox. Kandidat tersisa: token/`user_id` tidak cocok, header tambahan, atau formula signature internal yang belum didokumentasikan. **Uji berhenti; jangan menebak lagi.** Sinkronisasi pelanggan tetap mati.
+- **Cakupan data (pemilik, 1 Des 2026):** `customer-lists` hanya memuat user yang mendaftar di aplikasi AYO (`order`); reservasi manual tidak ikut. CRM tetap memakai `bookings` lokal sebagai sumber aktivitas, sehingga endpoint ini bersifat pelengkap.
 
 ### 14.3 `venue-owner/venue-field` — kelola lapangan (internal AVM, diuji sandbox)
 
