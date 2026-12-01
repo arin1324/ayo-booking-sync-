@@ -1654,6 +1654,7 @@ GET https://gateway.ayo.co.id/api/v1/venue-owner/venue/{venue_id}/customer-lists
 - `signature` = HMAC-SHA512 (hex) atas query string ter-urlencode tanpa `signature`; dihitung ulang per halaman (SPECS §3.6).
 - Respons memuat `total` (seluruh pelanggan) dan `data[]`. `with_trashed=true` menyertakan akun terhapus.
 - **Keterangan AYO (30 Nov 2026):** `customer-lists` bukan API publik (hanya aplikasi AVM internal). Namun **Open API resmi** `list-bookings` mengembalikan `booker_name`/`booker_phone`/`booker_email`, jadi produksi memakai jalur itu (§18.2) dan `customer-lists` tidak diperlukan.
+- **Uji sandbox (1 Des 2026):** host `beta-3.ayodev.xyz`, venue `1330`, `user_id=321105` merespons. Token AVM sandbox valid (`field-list` 200, 9 lapangan), tetapi `signature` dengan `AYO_PRIVATE_KEY` — tiga variasi (key terurut, urutan parameter contoh, hanya parameter autentikasi) — ditolak `401` non-JSON. `start_from` dan `limit` sudah ikut ditandatangani dan dihitung ulang per halaman. Kunci/format signature belum terkonfirmasi; sinkronisasi pelanggan tetap mati.
 
 ### 14.3 `venue-owner/venue-field` — kelola lapangan (internal AVM, diuji sandbox)
 
