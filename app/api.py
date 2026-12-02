@@ -1015,6 +1015,13 @@ def create_app(
         openapi_url=None,
         redirect_slashes=False,
     )
+
+    @app.middleware("http")
+    async def _no_store(request: Request, call_next: Any) -> Any:
+        """Respons API tidak boleh di-cache browser/proxy (data sering berubah)."""
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
     app.state.cfg = cfg
     app.state.db = provider
     app.state.avm_db = avm_provider
