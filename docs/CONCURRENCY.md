@@ -23,8 +23,13 @@ pengguna". Dokumen ini juga mencatat risiko dan rencana peningkatan.
   agar event loop tidak terblokir.
 - Kunci tulis per DB (`FetchCoordinator.db_lock`): DB serve dan DB sync produksi
   terpisah, jadi tidak saling mengunci.
-- `FetchCoordinator`: lock per tanggal (`asyncio.Lock`) + semaphore global
-  `MAX_CONCURRENT_FETCHES = 3` **per koordinator**.
+- `FetchCoordinator`: lock per tanggal (`asyncio.Lock`) + **semaphore global
+  bersama** `MAX_CONCURRENT_FETCHES = 3` yang dipakai kedua koordinator, Open API
+  tulis (`create`/`cancel`/`replace`), dan AVM (kelola lapangan/sync).
+- **Kunci per lapangan+tanggal** `(tenant, field_id, date)` untuk `create` dan
+  `replace`. Cakupan per tanggal (bukan per jam) sengaja dipilih agar dua slot
+  yang tumpang tindih tetap terserialkan; kunci dipegang sampai penyegaran
+  kalender selesai sehingga permintaan berikutnya melihat kondisi terbaru.
 - Indeks DB untuk `bookings (tenant, booking_date, field_id)`, `booking_events
   (tenant, ts)`, dan lainnya.
 - Idempotensi tulis booking: `booking_writes` unik `(tenant, source_ref)`.
@@ -34,23 +39,19 @@ pengguna". Dokumen ini juga mencatat risiko dan rencana peningkatan.
 
 ## 3. Risiko saat banyak pengguna bersamaan
 
-1. **Batas AYO bisa terlampaui.**
-   - Di mode sandbox ada **dua** koordinator (sandbox + produksi), masing-masing
-     semaphore 3 → hingga **6** fetch kalender bersamaan.
-   - Panggilan **Open API tulis** (`create`/`cancel`/`replace`) **belum**
-     dibatasi semaphore global → banyak pengguna bisa memicu banyak request AYO
-     sekaligus.
-   - AVM (kelola lapangan) juga belum dibatasi.
-2. **Balapan slot.** Dua pengguna memesan slot sama: cek bentrok lokal tidak
-   atomik dengan panggilan AYO. Keduanya bisa lolos cek lokal; AYO menolak salah
-   satu bila AYO menegakkan aturan. Perlu lock per slot agar hanya satu proses
-   per slot berjalan di proses ini.
+1. **Batas AYO.** Sudah dimitigasi: satu semaphore global (maks 3) dipakai
+   kalender (kedua koordinator), Open API tulis, dan AVM. Permintaan keempat
+   menunggu, bukan ditolak.
+2. **Balapan slot.** Sudah dimitigasi: kunci per `(tenant, field_id, date)`
+   menyerialkan cek bentrok + tulis + penyegaran. Di luar proses ini AYO tetap
+   menjadi penentu akhir; bila AYO menolak, tidak ada booking ganda.
 3. **Kontensi tulis SQLite.** Banyak tulis (booking, audit, state) mengantre di
    `db_lock`. Latensi naik saat ramai; `busy_timeout=30s` menahan request.
 4. **Banyak cek ketersediaan tanggal berbeda.** Setiap tanggal berbeda dapat
-   memicu fetch sendiri; batas global harus dijaga agar total ≤ 3.
-5. **Rate limit API.** Dashboard yang polling intensif bisa kena `429`; naikkan
-   batas atau koordinasikan interval polling.
+   memicu fetch sendiri; semaphore global menjaga total ≤ 3, tetapi antrean
+   menunggu bisa terasa bila banyak tanggal basi sekaligus.
+5. **Rate limit API.** Bawaan 600/menit per kunci; dashboard yang polling
+   intensif tetap bisa kena `429`. Koordinasikan interval polling (≥30–60 dtk).
 6. **Memori/CPU.** 1 vCPU dengan 16 thread: pekerjaan DB singkat aman, tetapi
    jangan menambah pekerjaan CPU berat di event loop.
 7. **Multi-worker.** Jangan jalankan lebih dari satu worker uvicorn dengan
@@ -58,14 +59,15 @@ pengguna". Dokumen ini juga mencatat risiko dan rencana peningkatan.
 
 ## 4. Rencana peningkatan
 
-### Segera (kecil, aman)
-- **Semaphore AYO global (maks 3)** yang dipakai bersama oleh kalender (kedua
-  koordinator), Open API tulis, dan AVM.
-- **Lock per slot** `(tenant, field_id, date, start, end)` untuk `create` dan
-  `replace`, sehingga cek bentrok + panggilan AYO terjadi berurutan per slot.
-- **Log/metrik** durasi tunggu kunci dan durasi request untuk memantau antrean.
-- Pastikan semua query panas memakai indeks (sudah ada; tinjau bila menambah
-  filter baru).
+### Sudah selesai
+- **Semaphore AYO global (maks 3)** dipakai kalender (kedua koordinator),
+  Open API tulis, dan AVM.
+- **Kunci per lapangan+tanggal** untuk `create`/`replace`, dipegang sampai
+  penyegaran selesai.
+- **Log/metrik** durasi request (`X-Response-Time-Ms`, log WARNING ≥1 dtk) dan
+  durasi panggilan AYO pada level DEBUG.
+- **Batas laju API** dinaikkan ke 600/menit per kunci agar puluhan pengguna
+  dashboard tidak saling menghabiskan kuota.
 
 ### Menengah
 - **Antrean tulis** (single writer) dengan metrik panjang antrean; pertimbangkan

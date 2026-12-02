@@ -71,9 +71,15 @@ Semua error memakai amplop yang sama:
 
 ### 1.5 Batas laju
 
-Bawaan: **60 permintaan per 60 detik per kunci API** (`API_RATE_LIMIT`,
+Bawaan: **600 permintaan per 60 detik per kunci API** (`API_RATE_LIMIT`,
 `API_RATE_WINDOW`). Melebihi batas → `429 rate_limited`. Webhook punya batas
 sendiri (`AYO_WEBHOOK_RATE_LIMIT`, bawaan 120/60 detik).
+
+Terlepas dari batas API, layanan membatasi **maksimal 3 request AYO
+bersamaan** untuk semua jalur (kalender, booking tulis, kelola lapangan).
+Permintaan tambahan menunggu, bukan ditolak. Permintaan `POST /bookings` dan
+`POST /bookings/{id}/replace` untuk **lapangan dan tanggal yang sama**
+diproses berurutan agar dua pengguna tidak memesan slot yang sama.
 
 ### 1.6 Mode sandbox dan production
 

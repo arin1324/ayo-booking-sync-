@@ -197,7 +197,7 @@ Format error:
 | 503 | `service_unavailable` | Database layanan bermasalah; tampilkan "coba lagi" |
 | 5xx | `internal_error` | Tampilkan pesan umum, catat log |
 
-Batas laju: **60 permintaan / 60 detik per kunci**. Jangan polling lebih cepat
+Batas laju: **600 permintaan / 60 detik per kunci**. Jangan polling lebih cepat
 dari itu. Layanan sendiri sudah menyegarkan data (≤ 30 detik) sehingga polling
 tiap beberapa detik tidak menambah akurasi.
 
@@ -371,7 +371,7 @@ Server Action dan kirim hasilnya ke client; tidak perlu route proxy sama sekali.
 - [ ] Sebelum menyimpan pesanan, `/schedule/availability` dipanggil ulang.
 - [ ] Date picker dibatasi maksimal `hari ini + 29`.
 - [ ] Error 401/422/429/503 ditangani dengan pesan yang sesuai.
-- [ ] Tidak ada polling lebih cepat dari 60 permintaan/menit.
+- [ ] Tidak ada polling lebih cepat dari 600 permintaan/menit.
 
 ## 9. Uji cepat dari server Next.js
 

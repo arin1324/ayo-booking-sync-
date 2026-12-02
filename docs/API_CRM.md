@@ -171,7 +171,7 @@ Aturan untuk dashboard:
 - Header wajib: `X-API-Key: <kunci>` untuk semua endpoint `/crm/*`.
 - `GET /health` tidak memakai kunci.
 - Tidak ada CORS. Dashboard memanggil dari server (BFF), bukan langsung dari browser.
-- Rate limit: 60 request / 60 detik per kunci (default `API_RATE_LIMIT`, `API_RATE_WINDOW`). Dashboard sebaiknya menyimpan hasil `GET /crm/meta` dan tidak melakukan polling lebih cepat dari 60 detik. Batas dapat dinaikkan lewat konfigurasi bila perlu.
+- Rate limit: 600 request / 60 detik per kunci (default `API_RATE_LIMIT`, `API_RATE_WINDOW`). Dashboard sebaiknya menyimpan hasil `GET /crm/meta` dan tidak melakukan polling lebih cepat dari 60 detik. Batas dapat diubah lewat konfigurasi bila perlu.
 
 ### 4.2 Format
 

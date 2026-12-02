@@ -103,7 +103,7 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | `AYO_CUSTOMER_FULL_POLL` | `21600` | Detik; sinkronisasi penuh |
 | `AYO_CUSTOMER_LIGHT_POLL` | `900` | Detik; pembaruan ringan (halaman pertama) |
 | `EVENT_RETENTION_DAYS` | `60` | |
-| `API_RATE_LIMIT` | `60` | Maksimum permintaan ber-kunci per jendela, per kunci API (§8). `/health` tidak dibatasi |
+| `API_RATE_LIMIT` | `600` | Maksimum permintaan ber-kunci per jendela, per kunci API (§8). `/health` tidak dibatasi |
 | `API_RATE_WINDOW` | `60` | Detik; panjang jendela batas laju API |
 | `BIND_HOST` / `BIND_PORT` | `127.0.0.1` / `8000` | |
 | `LOG_LEVEL` | `INFO` | |
@@ -995,7 +995,7 @@ kontak pemesan tidak pernah masuk log.
 - Token AYO di `/etc/ayo-sync/mobile_token`, izin 600, dimiliki user `ayo`. Tidak pernah diteruskan ke klien API dan tidak pernah muncul dalam respons atau log.
 - Dokumentasi otomatis FastAPI dimatikan (`docs_url=None`, `redoc_url=None`, `openapi_url=None`). Tidak ada CORS (komunikasi server ke server).
 - Pesan error ke klien tidak memuat jejak tumpukan (stack trace), path internal, atau detail AYO.
-- Rate limit sederhana pada API (bawaan 60 request per menit per kunci, `API_RATE_LIMIT`/`API_RATE_WINDOW`) agar bug di aplikasi pemilik tidak membanjiri AYO lewat pengambilan ulang; pembagian pengambilan di §6.5 sudah membatasi dampaknya ke AYO. `/health` tidak dibatasi.
+- Rate limit sederhana pada API (bawaan 600 request per menit per kunci, `API_RATE_LIMIT`/`API_RATE_WINDOW`) agar bug di aplikasi pemilik tidak membanjiri AYO lewat pengambilan ulang; pembagian pengambilan di §6.5 sudah membatasi dampaknya ke AYO. `/health` tidak dibatasi.
 - Pekerjaan SQLite (parser/diff, ketersediaan, scheduler) dipindahkan ke thread lewat `db.run_blocking` (`asyncio.to_thread`) agar event loop tidak terblokir oleh transaksi tulis. Koneksi memakai `check_same_thread=False`; akses ke satu koneksi bersama dijaga kunci eksplisit (`FetchCoordinator.db_lock`).
 - Logger `httpx`, `httpcore`, `urllib3` diset ke WARNING. Ada test yang memastikan token uji tidak muncul di log.
 - Nama dan ID pelanggan hanya di `/schedule`, `/changes`, dan `/customer` (bila `AYO_EXPOSE_CUSTOMER=true`). `/schedule/availability` dan `/schedule/availability/day` tidak pernah memuatnya.
@@ -1019,8 +1019,9 @@ satu orang". Batasan yang mengikat:
 - Satu proses uvicorn (satu worker). Semua kunci/semaphore/rate-limiter bersifat
   in-process; jangan menambah worker tanpa memindahkan state bersama.
 - Pembuatan booking harus **idempoten** (`source_ref` unik) dan dicek bentrok
-  per slot; cek lokal tidak atomik dengan panggilan AYO, jadi perlu lock per
-  slot agar tidak terjadi balapan antar pengguna.
+  per slot; cek lokal tidak atomik dengan panggilan AYO, jadi ada kunci per
+  `(tenant, field_id, date)` yang menyerialkan cek bentrok, tulis, dan
+  penyegaran agar tidak terjadi balapan antar pengguna.
 
 Rincian model, risiko, dan rencana ada di `docs/CONCURRENCY.md`.
 

@@ -1299,7 +1299,7 @@ def create_app(
 
     # --- /fields/sync ----------------------------------------------------
     @app.post("/fields/sync", dependencies=[Depends(require_api_key)])
-    def fields_sync(request: Request) -> Any:
+    async def fields_sync(request: Request) -> Any:
         """Sinkronkan tabel ``fields`` lokal dari AVM ``field-list``.
 
         Dipakai tombol "Sinkron" di dashboard. Read-only terhadap AYO.
@@ -1322,14 +1322,17 @@ def create_app(
             user_id=app_cfg.user_id,
         )
         try:
-            summary = sync_fields(
-                conn,
-                client,
-                app_cfg.avm_venue_id,
-                ts=clock.utc_iso(),
-                tenant_id=app_cfg.tenant_id,
-                lock=request.app.state.avm_write_lock,
-            )
+            # Baca AVM ikut batas global 3 request AYO.
+            async with request.app.state.ayo_sem:
+                summary = await db.run_blocking(
+                    sync_fields,
+                    conn,
+                    client,
+                    app_cfg.avm_venue_id,
+                    ts=clock.utc_iso(),
+                    tenant_id=app_cfg.tenant_id,
+                    lock=request.app.state.avm_write_lock,
+                )
         except AvmAuthError:
             raise HTTPException(
                 status_code=502,
@@ -1403,15 +1406,17 @@ def create_app(
                 },
             )
         try:
-            body, summary, new_id = await db.run_blocking(
-                _save_field_blocking,
-                app_cfg,
-                request.app.state.avm_db,
-                request.app.state.avm_write_lock,
-                field,
-                image,
-                True,
-            )
+            # Tulis AVM ikut batas global 3 request AYO.
+            async with request.app.state.ayo_sem:
+                body, summary, new_id = await db.run_blocking(
+                    _save_field_blocking,
+                    app_cfg,
+                    request.app.state.avm_db,
+                    request.app.state.avm_write_lock,
+                    field,
+                    image,
+                    True,
+                )
         except AyoError as exc:
             raise _avm_http_error(exc) from None
         return {
@@ -1460,15 +1465,17 @@ def create_app(
                 },
             )
         try:
-            body, summary, _ = await db.run_blocking(
-                _save_field_blocking,
-                app_cfg,
-                request.app.state.avm_db,
-                request.app.state.avm_write_lock,
-                field,
-                image,
-                False,
-            )
+            # Tulis AVM ikut batas global 3 request AYO.
+            async with request.app.state.ayo_sem:
+                body, summary, _ = await db.run_blocking(
+                    _save_field_blocking,
+                    app_cfg,
+                    request.app.state.avm_db,
+                    request.app.state.avm_write_lock,
+                    field,
+                    image,
+                    False,
+                )
         except AyoError as exc:
             raise _avm_http_error(exc) from None
         return {
@@ -1498,11 +1505,13 @@ def create_app(
                 field_db=request.app.state.avm_db,
                 sem=request.app.state.ayo_sem,
             )
-        result["refreshed"] = (
-            False
-            if result.get("duplicate")
-            else await _refresh_booking_day(request, result.get("date"))
-        )
+            # Segarkan masih di dalam kunci: permintaan kedua untuk lapangan dan
+            # tanggal yang sama harus melihat booking pertama di DB lokal.
+            result["refreshed"] = (
+                False
+                if result.get("duplicate")
+                else await _refresh_booking_day(request, result.get("date"))
+            )
         return result
 
     @app.post(
@@ -1600,13 +1609,16 @@ def create_app(
                 audit_action="replaced",
                 sem=request.app.state.ayo_sem,
             )
+            # Segarkan di dalam kunci agar pemesanan berikutnya untuk lapangan
+            # dan tanggal yang sama melihat kondisi terbaru.
+            refreshed = await _refresh_booking_day(request, created.get("date"))
         return {
             "saved": True,
             "action": "replaced",
             "cancelled": _cancel_result(order_detail_id, cancel_body),
             "created": created,
             "duplicate": False,
-            "refreshed": await _refresh_booking_day(request, created.get("date")),
+            "refreshed": refreshed,
         }
 
     # --- /schedule -------------------------------------------------------
