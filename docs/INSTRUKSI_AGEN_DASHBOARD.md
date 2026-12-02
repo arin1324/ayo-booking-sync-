@@ -63,3 +63,25 @@ Semua butuh header `X-API-Key`.
 - Jangan menulis data produksi atau mengubah layanan `ayo-sync`.
 - Jangan menampilkan/menyimpan rahasia (`mobile_token`, `api_token`,
   `private_key`, `X-API-Key`) di frontend, log, atau commit.
+## 6. Kelola lapangan (nama, tambah, ubah) lewat API layanan
+
+Kedepannya dashboard AYO (AVM) **tidak dipakai**; semua perubahan lapangan
+dilakukan dari dashboard Anda melalui API layanan:
+
+- Tambah lapangan: `POST /fields`
+- Ubah lapangan (termasuk nama): `PATCH /fields/{field_id}`
+
+Setelah setiap tulis, layanan langsung membaca ulang `field-list` dan
+memperbarui tabel `fields` lokal (`save_and_sync`). Karena `/fields` dan
+`/schedule` memakai DB yang sama, perubahan **langsung** terlihat di keduanya —
+tanpa `/fields/sync` dan tanpa sync berkala.
+
+Yang perlu diperhatikan:
+1. Jangan mengubah lapangan langsung di AYO; perubahan di luar layanan tidak
+   otomatis terdeteksi (butuh `POST /fields/sync` manual).
+2. `PATCH /fields/{id}` memakai `field_id` dari `GET /fields`.
+3. Tambah lapangan: respons AYO tidak mengembalikan `field_id` baru; layanan
+   menebaknya dari selisih `field-list`. Bila hasil `field_id` null, jalankan
+   `POST /fields/sync` sekali lalu ambil ID-nya dari `GET /fields`.
+4. Tulis lapangan bergerbang `AVM_WRITE_ENABLED` (production juga butuh
+   `AVM_ALLOW_PRODUCTION`).
