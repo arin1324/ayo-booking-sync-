@@ -44,7 +44,7 @@ from .fields_sync import save_and_sync, sync_fields
 from .customer_signature import make_signer
 from .customer_sync import customer_scheduler_loop
 from .rate_limit import RateLimiter
-from .sync import FetchCoordinator, scheduler_loop
+from .sync import MAX_CONCURRENT_FETCHES, FetchCoordinator, scheduler_loop
 from .webhook import install_access_log_redaction, register_webhook_routes
 
 logger = logging.getLogger("ayo.api")
@@ -649,11 +649,19 @@ def _record_booking_write(
             )
 
 
-async def _call_cancel(cfg: Config, order_detail_id: int) -> dict[str, Any]:
+async def _call_cancel(
+    cfg: Config, order_detail_id: int, *, sem: asyncio.Semaphore | None = None
+) -> dict[str, Any]:
     """Panggil ``cancel-reservation``; angkat error atau kembalikan body sukses."""
     client = _new_openapi_client(cfg)
     try:
-        _, body = await client.cancel_reservation(order_detail_id=order_detail_id)
+        if sem is None:
+            _, body = await client.cancel_reservation(order_detail_id=order_detail_id)
+        else:
+            async with sem:
+                _, body = await client.cancel_reservation(
+                    order_detail_id=order_detail_id
+                )
     except AuthError as exc:
         raise _booking_http_error(exc) from None
     except FetchError as exc:
@@ -674,6 +682,7 @@ async def _perform_create(
     field_db: db.Database | None = None,
     replace_order_detail_id: int | None = None,
     audit_action: str = "created",
+    sem: asyncio.Semaphore | None = None,
 ) -> dict[str, Any]:
     """Validasi, anti-dobel, cek bentrok, lalu kirim ``create-reservation``."""
     _require_booking_write(cfg, payload)
@@ -708,14 +717,26 @@ async def _perform_create(
 
     client = _new_openapi_client(cfg)
     try:
-        _, body = await client.create_reservation(
-            field_id=values["field_id"],
-            date=values["date"],
-            start_time=f"{values['start_time']}:00",
-            end_time=f"{values['end_time']}:00",
-            total_price=values["total_price"],
-            user=values["user"],
-        )
+        if sem is None:
+            _, body = await client.create_reservation(
+                field_id=values["field_id"],
+                date=values["date"],
+                start_time=f"{values['start_time']}:00",
+                end_time=f"{values['end_time']}:00",
+                total_price=values["total_price"],
+                user=values["user"],
+            )
+        else:
+            # Batas konkurensi AYO bersama (maks 3) untuk semua jalur.
+            async with sem:
+                _, body = await client.create_reservation(
+                    field_id=values["field_id"],
+                    date=values["date"],
+                    start_time=f"{values['start_time']}:00",
+                    end_time=f"{values['end_time']}:00",
+                    total_price=values["total_price"],
+                    user=values["user"],
+                )
     except AuthError as exc:
         raise _booking_http_error(exc) from None
     except FetchError as exc:
@@ -758,6 +779,19 @@ def _field_ids(provider: db.Database) -> list[int]:
     except sqlite3.Error:
         return []
     return [int(row[0]) for row in rows]
+
+
+def _slot_lock(state: Any, key: tuple[Any, ...]) -> asyncio.Lock:
+    """Kunci per (tenant, lapangan, tanggal) agar cek bentrok + tulis berurutan.
+
+    Batas ukuran mencegah kamus tumbuh tanpa henti; hanya kunci yang tidak
+    sedang dipakai yang dibuang.
+    """
+    locks: dict[tuple[Any, ...], asyncio.Lock] = state.slot_locks
+    if len(locks) > 10000:
+        for stale in [k for k, lk in locks.items() if not lk.locked()][:5000]:
+            locks.pop(stale, None)
+    return locks.setdefault(key, asyncio.Lock())
 
 
 def create_app(
@@ -888,12 +922,17 @@ def create_app(
         serve_task: asyncio.Task[None] | None = None
 
         serve_client = sandbox_client or prod_client
+        ayo_sem = asyncio.Semaphore(MAX_CONCURRENT_FETCHES)
+        app.state.ayo_sem = ayo_sem
+        app.state.slot_locks = {}
+
         serve_coordinator = (
             FetchCoordinator(
                 conn,
                 serve_client,
                 serve_cfg,
                 token_file=TokenFile(serve_cfg.token_file),
+                sem=ayo_sem,
             )
             if serve_client is not None
             else None
@@ -906,6 +945,7 @@ def create_app(
                 prod_client,
                 prod_cfg,
                 token_file=TokenFile(prod_cfg.token_file),
+                sem=ayo_sem,
             )
         else:
             prod_coordinator = None
@@ -1025,6 +1065,9 @@ def create_app(
     app.state.cfg = cfg
     app.state.db = provider
     app.state.avm_db = avm_provider
+    # Pembatas konkurensi AYO dan kunci per slot (diisi ulang di lifespan).
+    app.state.ayo_sem = asyncio.Semaphore(MAX_CONCURRENT_FETCHES)
+    app.state.slot_locks = {}
     # Satu jalur tulis: scheduler, availability, dan webhook memakai kunci ini
     # agar penulisan SQLite tidak saling berebut (satu penulis pada satu waktu).
     app.state.write_lock = threading.Lock()
@@ -1408,13 +1451,19 @@ def create_app(
         """Buat reservasi AYO lewat ``create-reservation`` (gate AYO_WRITE_ENABLED)."""
         app_cfg: Config = request.app.state.cfg
         payload = await _read_json_object(request)
-        result = await _perform_create(
-            app_cfg,
-            request.app.state.db,
-            request.app.state.write_lock,
-            payload,
-            field_db=request.app.state.avm_db,
+        slot = _slot_lock(
+            request.app.state,
+            (app_cfg.tenant_id, payload.get("field_id"), payload.get("date")),
         )
+        async with slot:
+            result = await _perform_create(
+                app_cfg,
+                request.app.state.db,
+                request.app.state.write_lock,
+                payload,
+                field_db=request.app.state.avm_db,
+                sem=request.app.state.ayo_sem,
+            )
         result["refreshed"] = (
             False
             if result.get("duplicate")
@@ -1430,7 +1479,9 @@ def create_app(
         app_cfg: Config = request.app.state.cfg
         payload = await _read_json_object(request)
         _require_booking_write(app_cfg, payload)
-        body = await _call_cancel(app_cfg, order_detail_id)
+        body = await _call_cancel(
+            app_cfg, order_detail_id, sem=request.app.state.ayo_sem
+        )
         result = _cancel_result(order_detail_id, body)
         audit_ref = _source_ref(payload) or f"cancel:{order_detail_id}"
         await db.run_blocking(
@@ -1483,30 +1534,38 @@ def create_app(
             app_cfg.tenant_id,
             values["field_id"],
         )
-        if _slot_conflict(
-            conn,
-            app_cfg.tenant_id,
-            day=values["date"],
-            field_id=values["field_id"],
-            start=values["start_time"],
-            end=values["end_time"],
-            exclude_order_detail_id=order_detail_id,
-            free_statuses=app_cfg.free_statuses,
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail={"code": "slot_taken", "message": "Slot sudah terisi."},
-            )
-        cancel_body = await _call_cancel(app_cfg, order_detail_id)
-        created = await _perform_create(
-            app_cfg,
-            request.app.state.db,
-            request.app.state.write_lock,
-            payload,
-            field_db=request.app.state.avm_db,
-            replace_order_detail_id=order_detail_id,
-            audit_action="replaced",
+        slot = _slot_lock(
+            request.app.state,
+            (app_cfg.tenant_id, values["field_id"], values["date"]),
         )
+        async with slot:
+            if _slot_conflict(
+                conn,
+                app_cfg.tenant_id,
+                day=values["date"],
+                field_id=values["field_id"],
+                start=values["start_time"],
+                end=values["end_time"],
+                exclude_order_detail_id=order_detail_id,
+                free_statuses=app_cfg.free_statuses,
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "slot_taken", "message": "Slot sudah terisi."},
+                )
+            cancel_body = await _call_cancel(
+                app_cfg, order_detail_id, sem=request.app.state.ayo_sem
+            )
+            created = await _perform_create(
+                app_cfg,
+                request.app.state.db,
+                request.app.state.write_lock,
+                payload,
+                field_db=request.app.state.avm_db,
+                replace_order_detail_id=order_detail_id,
+                audit_action="replaced",
+                sem=request.app.state.ayo_sem,
+            )
         return {
             "saved": True,
             "action": "replaced",

@@ -438,6 +438,7 @@ class FetchCoordinator:
         cfg: Config,
         *,
         token_file: TokenFile | None = None,
+        sem: asyncio.Semaphore | None = None,
     ) -> None:
         self.conn = conn
         self.client = client
@@ -446,7 +447,9 @@ class FetchCoordinator:
         # Melindungi ``conn`` agar tidak dipakai dua thread sekaligus saat
         # pekerjaan SQLite dipindahkan ke thread (SPECS §8).
         self.db_lock = threading.Lock()
-        self._sem = asyncio.Semaphore(MAX_CONCURRENT_FETCHES)
+        # Semaphore bersama (global) bila diberikan, agar batas AYO dihitung
+        # lintas koordinator (sandbox + produksi), bukan per instance.
+        self._sem = sem or asyncio.Semaphore(MAX_CONCURRENT_FETCHES)
         self._locks: dict[str, asyncio.Lock] = {}
         self._in_flight: dict[str, asyncio.Task[Any]] = {}
 
