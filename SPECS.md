@@ -623,6 +623,7 @@ Dasar: JSON, UTF-8. Seluruh endpoint kecuali `/health` dan webhook (§7.8) memer
 | Method | Path | Fungsi | Bagian |
 |---|---|---|---|
 | GET | `/health` | Status sinkronisasi: `ok`, `stale`, `auth_failed` (tanpa kunci) | 7.1 |
+| GET | `/meta` | Lingkungan aktif (sandbox/production), venue, dan saklar tulis untuk dashboard | 7.1a |
 | GET | `/fields` | Daftar lapangan (opsional `detail=true`) | 7.2 |
 | GET | `/schedule` | Jadwal per rentang tanggal | 7.3 |
 | GET | `/changes?since=` | Sinkronisasi inkremental memakai nomor urut event | 7.4 |
@@ -674,6 +675,23 @@ Format error:
 ```
 
 `status`: `auth_failed` bila `auth_ok = 0`; `stale` bila tidak ada keberhasilan dalam 15 menit; selain itu `ok`. HTTP 200 untuk ketiganya; 503 hanya bila database tidak dapat diakses. `status` hanya menilai sinkronisasi **kalender** pada DB serve. Blok `production_sync` (muncul di mode sandbox) melaporkan status sync kalender produksi di DB terpisah, sehingga pemilik tetap tahu data produksi terkumpul. Blok `customers` melaporkan sinkronisasi pelanggan secara terpisah (`enabled: false` bila dimatikan; `auth_ok` dan `last_full_sync_at` bernilai `null` bila belum pernah berjalan). `/health` tidak pernah memuat data pelanggan (termasuk jumlah).
+
+### 7.1a `GET /meta` (butuh kunci)
+
+Identitas lingkungan aktif untuk dashboard. **Dashboard wajib memakai `env`
+dari endpoint ini** untuk memilih kumpulan data sandbox/production; jangan
+menebak dari `field_id`.
+
+```json
+{ "env": "sandbox", "venue_id": 1330, "timezone": "Asia/Makassar",
+  "window_days": 30, "booking_write_enabled": true,
+  "field_write_enabled": false, "fields_count": 9 }
+```
+
+`env` = `sandbox` atau `production`; `venue_id` = venue AVM lingkungan aktif;
+`fields_count` = jumlah lapangan di DB serve mode aktif. Bila endpoint gagal,
+dashboard menampilkan "mode tidak diketahui" dan memblokir penulisan. Rincian
+ada di `docs/API_SERVICE.md` §3.1a.
 
 ### 7.2 `GET /fields`
 
@@ -1154,17 +1172,19 @@ Test memakai `tests/mock_ayo.py` (server lokal yang meniru endpoint kalender, re
 | T34 | `POST /fields/sync`: `field-list` dipanggil, tabel lokal di-upsert; `open_time`/`close_time` **tidak** ditimpa; tanpa kunci → 401; token ditolak → 502; token belum ada → 503 | M8 |
 | T35 | Migrasi `fields`: `init_schema` menambah kolom manajemen ke tabel lama lewat `ALTER TABLE ADD COLUMN` dan idempoten | M8 |
 | T36 | `POST /fields`: multipart `image` → body AYO memuat part `images[0]`; create JSON dengan `image_id`; tanpa gambar → 422 `image_required`; body AYO memuat `field_id`; ID baru ditebak dari `field-list` | M8 |
-| T37 | `PATCH /fields/{id}`: body form-urlencoded penuh (memuat `field_id`), nilai tak dikirim memakai baris lokal; field tak ada → 404 `not_found`; `AYO_WRITE_ENABLED=false` → 403 `write_disabled` tanpa memanggil AYO | M8 |
+| T37 | `PATCH /fields/{id}`: body form-urlencoded penuh (memuat `field_id`), nilai tak dikirim memakai baris lokal; field tak ada → 404 `not_found`; `AVM_WRITE_ENABLED=false` → 403 `write_disabled` tanpa memanggil AYO | M8 |
 | T38 | Pemetaan error AYO: `ayo_rejected` (422, pesan AYO), `ayo_auth_failed` (502), `ayo_no_access` (403); token AVM uji tidak muncul di log | M8 |
+| T39 | `GET /meta`: butuh kunci; `env`, `venue_id`, `fields_count`, dan saklar tulis sesuai mode/DB serve; tanpa kunci → 401 | M3/M8 |
+| T40 | Respons API mengirim `Cache-Control: no-store` dan `X-Response-Time-Ms` (diuji pada `GET /health`; middleware berlaku global) | M5 |
 
 Kriteria penerimaan per milestone:
 
 - **M0**: user `ayo` dan direktori ada dengan izin benar; virtualenv jalan; Caddy terpasang; firewall aktif tanpa memutus SSH.
 - **M1 sampai M4**: seluruh test pada tabel untuk milestone itu lulus; tidak ada test lama yang rusak.
 - **M2 tambahan**: satu putaran `python -m app.sync --once` terhadap AYO asli (atas persetujuan pemilik) berhasil; hasilnya dilaporkan, termasuk status booking yang terlihat.
-- **M5**: layanan hidup otomatis setelah `reboot`; `https://api.fitcitypadel.com/health` merespons; backup pertama terbentuk; uji 20 pemanggil bersamaan `/schedule/availability` memenuhi NFR-3; RAM total ≤ ~200 MB; token uji tidak ada di `journalctl`.
+- **M5**: layanan hidup otomatis setelah `reboot`; `https://api.fitcitypadel.com/health` merespons; backup pertama terbentuk; uji 20 pemanggil bersamaan `/schedule/availability` memenuhi NFR-3; RAM total ≤ ~200 MB; token uji tidak ada di `journalctl`; T40 lulus.
 - **M6** (hanya setelah OD-9 dan OD-10 terjawab): T23 sampai T31 lulus; satu sinkronisasi penuh terhadap AYO asli atas persetujuan pemilik, dengan jumlah pelanggan tersimpan mendekati `total` dari AYO; batas `limit` yang diterima AYO dicatat (OD-11); `/health.customers` sehat; tidak ada data pribadi di `journalctl`.
-- **M8**: T34 sampai T38 lulus; uji terkontrol di **sandbox AYO** (satu update no-op dan satu create lapangan uji, atas persetujuan pemilik) berhasil; production hanya setelah OD-12 disetujui; token AVM tidak ada di `journalctl`.
+- **M8**: T34 sampai T39 lulus; uji terkontrol di **sandbox AYO** (satu update no-op dan satu create lapangan uji, atas persetujuan pemilik) berhasil; production hanya setelah OD-12 disetujui; token AVM tidak ada di `journalctl`.
 
 ---
 

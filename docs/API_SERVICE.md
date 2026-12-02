@@ -5,7 +5,7 @@ dan agen/aplikasi lain. Semua endpoint, parameter, dan bentuk respons di sini
 diambil dari kode `app/api.py` dan sudah diuji dengan mock (`pytest`).
 
 - Versi layanan: `1.0.0` (lihat `GET /health` → `version`)
-- Versi dokumen: 1.1 — 1 Desember 2026 (menambah endpoint tulis booking)
+- Versi dokumen: 1.2 — 3 Desember 2026 (menambah `/meta`, header no-store, dan catatan idempotensi per slot)
 - Dokumen terkait: `SPECS.md` (spesifikasi), `docs/RUNBOOK.md` (operasional),
   `docs/API_CRM.md` (kebutuhan dashboard), `docs/AYO_API_DOC.md` (dokumen
   vendor AYO — **rahasia**, tidak di-commit).
@@ -80,6 +80,10 @@ bersamaan** untuk semua jalur (kalender, booking tulis, kelola lapangan).
 Permintaan tambahan menunggu, bukan ditolak. Permintaan `POST /bookings` dan
 `POST /bookings/{id}/replace` untuk **lapangan dan tanggal yang sama**
 diproses berurutan agar dua pengguna tidak memesan slot yang sama.
+
+Semua respons API mengirim `Cache-Control: no-store` agar browser/proxy tidak
+menyajikan data mode lama, dan `X-Response-Time-Ms` berisi durasi pemrosesan
+dalam milidetik.
 
 ### 1.6 Mode sandbox dan production
 
@@ -691,7 +695,9 @@ Body:
 { "confirm": true, "source_ref": "ORDER-2026-0001-BATAL" }
 ```
 
-`source_ref` opsional (jejak audit). Sukses `200`:
+`source_ref` opsional (jejak audit). Jangan memakai `source_ref` create di sini;
+gunakan nilai terpisah (mis. `...-BATAL`) atau kosongkan, agar baris audit
+create tidak tertimpa. Sukses `200`:
 
 ```json
 {
@@ -831,6 +837,20 @@ Error: `400 invalid_request`, `401 unauthorized`, `413 payload_too_large`,
    AYO; nilainya **belum diverifikasi** sama dengan `order_detail_id`. Sebelum
    mengandalkan cancel/replace booking lama, uji satu kasus di sandbox dan
    catat hasilnya di sini.
+
+### Idempotensi per slot
+
+Untuk coaching yang dikirim per slot, `source_ref` harus unik per reservasi:
+`coaching:<order_id>:<sesi_id>:<slot_index>`. Jangan memakai satu `source_ref`
+untuk dua slot. Retry create yang gagal memakai nilai yang sama; `duplicate:
+true` mengembalikan `order_detail_id` tersimpan tanpa memanggil AYO lagi.
+
+- **Cancel**: jangan kirim `source_ref` create; layanan memakai
+  `cancel:<order_detail_id>`.
+- **Replace**: kirim `source_ref` yang sama; layanan memperbarui baris audit ke
+  id baru. Replace tidak atomik: bila create pengganti gagal, slot lama sudah
+  batal. Tandai `replace_failed` dan gunakan akhiran percobaan baru (`:r2`),
+  bukan `source_ref` lama.
 
 ### Alur create
 
