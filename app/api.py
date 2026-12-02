@@ -12,6 +12,7 @@ import json
 import logging
 import sqlite3
 import threading
+import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date as date_cls
@@ -654,6 +655,7 @@ async def _call_cancel(
 ) -> dict[str, Any]:
     """Panggil ``cancel-reservation``; angkat error atau kembalikan body sukses."""
     client = _new_openapi_client(cfg)
+    ayo_start = time.perf_counter()
     try:
         if sem is None:
             _, body = await client.cancel_reservation(order_detail_id=order_detail_id)
@@ -668,6 +670,10 @@ async def _call_cancel(
         raise _booking_http_error(exc) from None
     finally:
         await client.aclose()
+        logger.debug(
+            "ayo cancel-reservation %.0fms",
+            (time.perf_counter() - ayo_start) * 1000.0,
+        )
     if body.get("error") is True:
         _raise_ayo_rejected(body)
     return body
@@ -716,6 +722,7 @@ async def _perform_create(
         )
 
     client = _new_openapi_client(cfg)
+    ayo_start = time.perf_counter()
     try:
         if sem is None:
             _, body = await client.create_reservation(
@@ -743,6 +750,10 @@ async def _perform_create(
         raise _booking_http_error(exc) from None
     finally:
         await client.aclose()
+        logger.debug(
+            "ayo create-reservation %.0fms",
+            (time.perf_counter() - ayo_start) * 1000.0,
+        )
     if body.get("error") is True:
         _raise_ayo_rejected(body)
 
@@ -1061,6 +1072,29 @@ def create_app(
         """Respons API tidak boleh di-cache browser/proxy (data sering berubah)."""
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.middleware("http")
+    async def _timing(request: Request, call_next: Any) -> Any:
+        """Catat durasi request; tandai yang lambat untuk pemantauan antrean."""
+        start = time.perf_counter()
+        response = await call_next(request)
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        response.headers["X-Response-Time-Ms"] = f"{elapsed_ms:.0f}"
+        if elapsed_ms >= 1000:
+            logger.warning(
+                "request lambat %s %s %.0fms",
+                request.method,
+                request.url.path,
+                elapsed_ms,
+            )
+        else:
+            logger.debug(
+                "request %s %s %.0fms",
+                request.method,
+                request.url.path,
+                elapsed_ms,
+            )
         return response
     app.state.cfg = cfg
     app.state.db = provider

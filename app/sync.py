@@ -14,6 +14,7 @@ import logging
 import random
 import sqlite3
 import threading
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable
@@ -461,17 +462,25 @@ class FetchCoordinator:
 
     async def fetch(self, date: str, *, emit_events: bool) -> dict[str, int]:
         """Ambil satu tanggal dengan kunci per tanggal dan semaphore global."""
+        start = time.perf_counter()
         async with self._lock(date):
             async with self._sem:
-                return await fetch_and_apply(
-                    self.conn,
-                    self.client,
-                    date,
-                    emit_events=emit_events,
-                    ts=clock.utc_iso(),
-                    db_lock=self.db_lock,
-                    tenant_id=self.cfg.tenant_id,
-                )
+                try:
+                    return await fetch_and_apply(
+                        self.conn,
+                        self.client,
+                        date,
+                        emit_events=emit_events,
+                        ts=clock.utc_iso(),
+                        db_lock=self.db_lock,
+                        tenant_id=self.cfg.tenant_id,
+                    )
+                finally:
+                    logger.debug(
+                        "ayo calendar date=%s %.0fms",
+                        date,
+                        (time.perf_counter() - start) * 1000.0,
+                    )
 
     def start(self, date: str, *, emit_events: bool) -> asyncio.Task[Any]:
         """Mulai (atau pakai ulang) satu task pengambilan untuk ``date``."""
