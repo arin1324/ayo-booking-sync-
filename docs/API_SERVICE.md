@@ -112,6 +112,7 @@ lapangan, bukan syarat agar nama tampil.
 | Method | Path | Auth | Fungsi |
 |---|---|---|---|
 | GET | `/health` | — | Status layanan |
+| GET | `/meta` | ✓ | Lingkungan aktif (sandbox/production) |
 | GET | `/fields` | ✓ | Daftar lapangan lokal |
 | POST | `/fields/sync` | ✓ | Segarkan lapangan dari AYO |
 | POST | `/fields` | ✓ | Tambah lapangan (tulis AYO) |
@@ -193,6 +194,38 @@ curl -s https://api.fitcitypadel.com/health
 > angka) membaca **database sandbox**; blok `production_sync` memastikan sync
 > produksi tetap berjalan. Ganti `AYO_ENV=production` untuk menampilkan data
 > produksi.
+
+### 3.1a `GET /meta` (butuh kunci)
+
+Identitas lingkungan aktif. **Dashboard wajib memakai ini** untuk memilih
+kumpulan data lokal (sandbox vs production), bukan menebak dari ID lapangan.
+
+```bash
+curl -s -H "X-API-Key: $KUNCI" https://api.fitcitypadel.com/meta
+```
+
+```json
+{
+  "env": "sandbox",
+  "venue_id": 1330,
+  "timezone": "Asia/Makassar",
+  "window_days": 30,
+  "booking_write_enabled": true,
+  "field_write_enabled": false,
+  "fields_count": 9
+}
+```
+
+| Field | Arti |
+|---|---|
+| `env` | `sandbox` atau `production`; penentu kumpulan data dashboard |
+| `venue_id` | Venue lingkungan aktif (sandbox `1330`, production `3749`) |
+| `booking_write_enabled` | `AYO_WRITE_ENABLED`; `false` → tombol tulis booking harus nonaktif |
+| `field_write_enabled` | `AVM_WRITE_ENABLED`; `false` → tombol kelola lapangan nonaktif |
+| `fields_count` | Jumlah lapangan di DB lingkungan aktif |
+
+Bila `/meta` tidak dapat dihubungi, dashboard **tidak boleh menebak mode**:
+tampilkan status "mode tidak diketahui" dan blokir penulisan.
 
 ### 3.2 `GET /fields`
 

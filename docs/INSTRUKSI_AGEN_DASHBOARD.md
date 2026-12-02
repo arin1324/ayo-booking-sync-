@@ -10,6 +10,7 @@ perpindahan mode (`AYO_ENV`) **tidak** memerlukan perubahan kode dashboard.
   - `AYO_ENV=sandbox` → lapangan (`1664`+), jadwal, booking = data sandbox.
   - `AYO_ENV=production` → lapangan (`10479`+), jadwal, booking = data produksi.
 - Endpoint baca yang dipakai dashboard:
+  - `GET /meta` → lingkungan aktif (`env`), venue, dan saklar tulis.
   - `GET /fields` → daftar lapangan lingkungan aktif (sumber `field_id`).
   - `GET /schedule?from=&to=` → booking pada rentang tanggal.
   - `GET /schedule/availability` / `.../day` → status slot.
@@ -23,16 +24,19 @@ perpindahan mode (`AYO_ENV`) **tidak** memerlukan perubahan kode dashboard.
 ## 2. Aturan wajib di dashboard
 
 1. **Sumber `field_id` = `GET /fields`.** Jangan hardcode `10479`+ atau `1664`+.
-2. **Jangan meng-cache daftar lapangan** melewati muat ulang halaman. Bila
+2. **Sumber mode = `GET /meta`.** Jangan menebak mode dari ID lapangan atau dari
+   konfigurasi browser. Bila `/meta` gagal, tampilkan "mode tidak diketahui" dan
+   blokir penulisan sampai berhasil.
+3. **Jangan meng-cache daftar lapangan** melewati muat ulang halaman. Bila
    memakai localStorage, sertakan penanda mode/waktu dan refetch saat halaman
    dibuka; jangan menahan daftar lama setelah mode berubah.
-3. **Dropdown lapangan** di semua form diisi dari `GET /fields`; simpan
+4. **Dropdown lapangan** di semua form diisi dari `GET /fields`; simpan
    `field_id` (angka), bukan nama.
-4. **Tangani `status: "unknown"`** (artinya id tidak dikenal pada mode aktif):
+5. **Tangani `status: "unknown"`** (artinya id tidak dikenal pada mode aktif):
    tampilkan "muat ulang daftar lapangan", panggil ulang `GET /fields`, lalu
    ulangi. Jangan menganggap `unknown` = tersedia.
-5. **Jangan mencampur** data sandbox dan produksi dalam satu tampilan.
-6. **Jangan memanggil endpoint internal AYO** dari browser; cukup API layanan.
+6. **Jangan mencampur** data sandbox dan produksi dalam satu tampilan.
+7. **Jangan memanggil endpoint internal AYO** dari browser; cukup API layanan.
 
 ## 3. Kontrak singkat
 
@@ -241,3 +245,65 @@ Langkah wajib:
 6. Pindah `AYO_ENV` → daftar lapangan dan pemetaan ikut environment baru,
    tanpa deploy ulang dashboard.
 
+
+## 10. Isolasi data dashboard per environment (wajib)
+
+Prinsip: **satu mode = satu kumpulan data**, termasuk data internal dashboard.
+Saat layanan `AYO_ENV=sandbox`, pesanan coaching, pemetaan lapangan, dan semua
+data terkait AYO harus disimpan/dibaca dari kumpulan data **sandbox**. Saat
+`production`, gunakan kumpulan data **production**. Jangan mencampur.
+
+### 10.1 Sumber mode
+- Panggil `GET /meta` (butuh `X-API-Key`) di server dashboard.
+- Gunakan `env` dari respons sebagai penentu kumpulan data.
+- Jangan menebak dari ID lapangan (`1664`/`10479`), nama host, atau env browser.
+- Bila `/meta` gagal: tampilkan "mode tidak diketahui" dan **blokir penulisan**
+  booking/coaching sampai mode berhasil dibaca. Jangan memakai mode terakhir
+  secara diam-diam.
+
+### 10.2 Model data
+Pilih salah satu, dan terapkan konsisten:
+
+- **Opsi A (paling aman): database/schema terpisah per environment**
+  (`dashboard_sandbox`, `dashboard_production`). Koneksi dipilih dari `env`.
+  Sandbox dapat di-reset tanpa menyentuh production.
+- **Opsi B: kolom `env` pada tabel terkait AYO/coaching**, dengan repository
+  terpusat yang selalu menambahkan `WHERE env = :active_env`; unique constraint
+  juga menyertakan `env`. Jangan menulis query filter secara ad hoc.
+
+Tabel yang wajib ter-scope:
+- `coaching_order`, `coaching_session`
+- `coaching_lapangan_ayo` (pemetaan lapangan)
+- `ayo_fields` (cermin `GET /fields`)
+- referensi `ayo_order_detail_id`/`ayo_booking_id`
+- audit/retry log yang menyebut booking AYO
+
+Data login/admin/pengaturan umum boleh dibagi, tetapi **data coaching tidak
+boleh tampil lintas environment**.
+
+### 10.3 Alur pesanan coaching
+1. Server dashboard membaca `GET /meta` → `env`.
+2. Pilih kumpulan data `env` tersebut.
+3. Simpan `coaching_order`/`coaching_session` dengan `env` yang sama.
+4. Panggil `POST /bookings` hanya untuk sesi yang memakai lapangan.
+5. Simpan `order_detail_id`/`booking_id` pada baris `env` tersebut.
+6. Jika mode berubah di tengah proses: batalkan penulisan, jangan menyimpan
+   hasil ke environment lain.
+
+### 10.4 Saat mode berubah
+- Kosongkan cache daftar lapangan dan hasil ketersediaan.
+- Muat ulang `GET /fields` dan pemetaan environment baru.
+- Hentikan/ubah retry worker: **hanya** proses baris dengan `env` yang sedang
+  aktif. Jangan pernah mengirim ulang booking production saat layanan sandbox.
+- Jangan memindahkan data antar environment secara otomatis.
+
+### 10.5 Uji wajib
+1. Buat pesanan coaching di sandbox → baris hanya ada di dataset sandbox,
+   `order_detail_id` tersimpan, dan `/schedule` sandbox menampilkan booking.
+2. Pindah ke production → pesanan sandbox **tidak terlihat** dan retry sandbox
+   tidak berjalan.
+3. Buat pesanan production → hanya di dataset production.
+4. Matikan `/meta` (mock 503) → dashboard menolak menulis, bukan memakai mode
+   lama.
+5. Dua sesi bersamaan di environment sama → tidak ada booking ganda
+   (`source_ref` unik per slot).

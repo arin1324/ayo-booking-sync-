@@ -1252,6 +1252,35 @@ def create_app(
             "customers": customers_block,
         }
 
+    # --- /meta -----------------------------------------------------------
+    @app.get("/meta", dependencies=[Depends(require_api_key)])
+    def meta(request: Request) -> Any:
+        """Identitas lingkungan aktif untuk dashboard (bukan rahasia).
+
+        Dashboard wajib memakai nilai ini untuk memilih kumpulan data lokal
+        (sandbox vs production), bukan menebak dari ID lapangan.
+        """
+        app_cfg: Config = request.app.state.cfg
+        try:
+            conn = request.app.state.avm_db.conn()
+            fields_count = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM fields WHERE tenant_id = ?",
+                    (app_cfg.tenant_id,),
+                ).fetchone()[0]
+            )
+        except sqlite3.Error:
+            fields_count = 0
+        return {
+            "env": app_cfg.env,
+            "venue_id": app_cfg.avm_venue_id,
+            "timezone": app_cfg.tz,
+            "window_days": app_cfg.window_days,
+            "booking_write_enabled": app_cfg.write_enabled,
+            "field_write_enabled": app_cfg.avm_write_enabled,
+            "fields_count": fields_count,
+        }
+
     # --- /fields ---------------------------------------------------------
     @app.get("/fields", dependencies=[Depends(require_api_key)])
     def fields(request: Request, detail: bool = Query(default=False)) -> Any:
