@@ -159,6 +159,23 @@ curl -s http://127.0.0.1:8000/health
 Bila `requirements.txt` berubah, pasang dulu di venv:
 `.venv/bin/pip install -r requirements.txt`.
 
+### Verifikasi cepat setelah deploy
+
+```bash
+# 1) Kesehatan umum + sync produksi tetap jalan di mode apa pun
+curl -s http://127.0.0.1:8000/health
+
+# 2) Header no-store dan durasi (ganti <kunci> dengan AYO_API_KEY)
+curl -sI -H "X-API-Key: <kunci>" http://127.0.0.1:8000/fields \
+  | grep -iE "cache-control|x-response-time"
+
+# 3) Daftar lapangan harus milik lingkungan aktif (sandbox 1664+, production 10479+)
+curl -s -H "X-API-Key: <kunci>" http://127.0.0.1:8000/fields
+
+# 4) Satu putaran sync produksi tidak boleh berhenti
+curl -s http://127.0.0.1:8000/health | grep -o '"production_sync":{[^}]*}'
+```
+
 ## Aturan yang tidak boleh dilanggar
 
 - Rahasia tidak pernah masuk git/log/chat/laporan. Jangan mencetak URL AYO lengkap.
@@ -166,8 +183,11 @@ Bila `requirements.txt` berubah, pasang dulu di venv:
 - Respons AYO yang tidak valid tidak boleh membuat data dihapus/ditandai hilang.
 - Hanya port 22/80/443 terbuka; aplikasi bind ke `127.0.0.1`.
 - Uji dengan mock (`tests/mock_ayo.py`), bukan AYO asli, kecuali diminta pemilik.
-- Tulis ke AYO **hanya** data lapangan (`venue-owner/venue-field`), mati secara
-  bawaan. Booking tidak pernah ditulis. Production menunggu persetujuan (OD-12).
+- Tulis ke AYO **hanya** lewat jalur resmi: data lapangan via AVM
+  (`venue-owner/venue-field`, mati secara bawaan) dan booking via Open API
+  (`create-reservation`/`cancel-reservation`, mati secara bawaan). Booking tidak
+  boleh ditulis lewat endpoint internal/AVM. Tulis production menunggu
+  persetujuan pemilik (OD-12 dan kredensial Open API production).
 
 ## Catatan kapasitas
 
