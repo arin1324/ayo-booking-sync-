@@ -52,6 +52,14 @@ def test_calendar_base_url_default_unchanged():
     assert cfg.base_url.startswith("https://api-new.ayo.co.id")
 
 
+def test_api_rate_limit_default_supports_many_dashboard_users():
+    """Bawaan 600/menit agar puluhan pengguna tidak saling kena 429."""
+    cfg = load_config(BASE_ENV)
+    assert cfg.api_rate_limit == 600
+    assert cfg.api_rate_window == 60
+    assert load_config({**BASE_ENV, "API_RATE_LIMIT": "120"}).api_rate_limit == 120
+
+
 def test_calendar_base_url_legacy_fallback():
     """AYO_BASE_URL lama (endpoint kalender) tetap dihormati; Open API tetap default."""
     legacy = "https://kalender.test/api/v2/venue_booking/path"
