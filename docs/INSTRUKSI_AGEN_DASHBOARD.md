@@ -13,10 +13,11 @@ perpindahan mode (`AYO_ENV`) **tidak** memerlukan perubahan kode dashboard.
   - `GET /fields` → daftar lapangan lingkungan aktif (sumber `field_id`).
   - `GET /schedule?from=&to=` → booking pada rentang tanggal.
   - `GET /schedule/availability` / `.../day` → status slot.
-- **Nama lapangan diperbarui otomatis** oleh sync kalender layanan; perubahan
-  nama di aplikasi AYO muncul di `/fields` **dan** `/schedule` tanpa langkah
-  manual. `POST /fields/sync` hanya untuk melengkapi detail lapangan
-  (deskripsi/harga/gambar) — bukan syarat agar nama tampil.
+- **Sumber daftar lapangan = tabel lokal layanan.** Perubahan lewat API layanan
+  (`POST /fields`, `PATCH /fields/{field_id}`) langsung memperbarui `/fields`
+  **dan** `/schedule` setelah request selesai. Perubahan yang dilakukan langsung
+  di dashboard AYO (AVM) **tidak** otomatis terdeteksi; jalankan
+  `POST /fields/sync` sekali untuk menyegarkan.
 - Semua respons API mengirim `Cache-Control: no-store`.
 
 ## 2. Aturan wajib di dashboard
@@ -47,9 +48,9 @@ Semua butuh header `X-API-Key`.
 ## 4. Verifikasi (laporkan bukti)
 
 1. `GET /fields` → hanya id lingkungan aktif.
-2. Ubah nama lapangan di aplikasi AYO (sandbox), lalu tunggu satu siklus sync
-   (≤ ±2 menit untuk tanggal dekat) atau buka ulang halaman: nama baru tampil di
-   `/fields` dan `/schedule` tanpa `/fields/sync`.
+2. Ubah nama lapangan **lewat API layanan** (`PATCH /fields/{field_id}`), lalu
+   `GET /fields` dan `/schedule`: nama baru langsung tampil tanpa
+   `POST /fields/sync`.
 3. Availability dengan `field_id` dari `/fields` → `available`/`booked`/`past`,
    bukan `unknown`.
 4. Di DevTools → Network, pastikan dashboard memakai `field_id` dari `/fields`
@@ -153,3 +154,82 @@ Kontrak layanan yang mendukung: `GET /fields` (id/nama lingkungan aktif),
 - Saran struktur: `coaching_order` + `coaching_session(order_id, field_id NULL,
   date, start_time, end_time, field_price, ayo_order_detail_id, ayo_booking_id,
   ayo_status)`.
+
+## 9. Daftar tugas dashboard (prioritas)
+
+### 9.1 Sebelum dipakai operator
+1. **Deploy perbaikan yang sudah dibuat**: hapus peta hardcode, selalu baca
+   `GET /fields`, cache diberi sidik lingkungan, banner "muat ulang daftar".
+   Jalankan `ops/deploy-dashboard.sh` lalu `ops/verify_dashboard.sh`; kirim
+   keluaran bagian 6.
+2. **Tampilkan penanda lingkungan aktif** (SANDBOX/PRODUCTION) di header atau
+   dekat pemilih lapangan, supaya operator tidak salah mengira sedang di
+   production.
+3. **Pastikan tidak ada `10479`** di request dashboard saat `AYO_ENV=sandbox`
+   (cek DevTools → Network).
+4. **Jangan pernah menaruh `X-API-Key` di browser**; semua panggilan layanan
+   lewat server dashboard.
+
+### 9.2 Samakan daftar lapangan dengan AYO
+Pilih salah satu bentuk, lalu selesaikan migrasinya:
+
+- **Opsi A (rekomendasi): cermin penuh.** Tabel lapangan dashboard diisi dari
+  `GET /fields`; kunci = `field_id` AYO. FK coaching tetap ke baris cermin.
+- **Opsi B: master lokal + pemetaan eksplisit** per environment
+  (`lapangan_id, env, ayo_field_id`).
+
+Langkah wajib:
+1. Tambahkan `ayo_field_id` (atau tabel pemetaan) dan isi **sekali secara
+   eksplisit** dari `GET /fields`; admin memverifikasi. Jangan menebak lewat
+   nama/token.
+2. Jangan hapus lapangan yang hilang dari `/fields`; tandai nonaktif agar
+   riwayat coaching utuh.
+3. Dropdown hanya menampilkan lapangan yang aktif di environment aktif.
+4. Bila pemetaan kosong: **jangan** mengirim booking; tampilkan pesan dan
+   biarkan operator memilih/menghubungi admin.
+
+### 9.3 Coaching → AYO (per sesi)
+1. Tambahkan `coaching_session` (atau kolom setara) dengan `field_id` boleh
+   NULL, `field_price`, `ayo_order_detail_id`, `ayo_booking_id`, `ayo_status`.
+2. Saat sesi memakai lapangan: `POST /bookings` dengan `field_id` hasil
+   pemetaan, `total_price = field_price`, `source_ref =
+   coaching:<order_id>:<session_id>`, `confirm: true`.
+3. Saat sesi tanpa lapangan: **tidak ada** panggilan ke AYO.
+4. Simpan `order_detail_id`/`booking_id`; status `ayo_pending` →
+   `ayo_created`/`ayo_failed`. Jangan tandai terbooking sebelum AYO sukses.
+5. Cancel/reschedule memakai `POST /bookings/{order_detail_id}/cancel` atau
+   `/replace`, bukan membuat booking baru.
+6. Retry dengan `source_ref` yang sama; `duplicate: true` berarti sudah pernah
+   dibuat, jangan kirim ulang.
+
+### 9.4 Penanganan error yang harus dibedakan
+| Respons layanan | Tindakan dashboard |
+|---|---|
+| `403 write_disabled` | Tampilkan "tulis booking dimatikan"; jangan retry |
+| `400 confirm_required` / `403 confirm_production_required` | Perbaiki request server; jangan retry |
+| `404 not_found` | Pemetaan lapangan salah/kosong; minta admin perbaiki |
+| `409 slot_taken` | Tampilkan slot terisi; minta operator pilih jam lain |
+| `429 rate_limited` | Tunggu `Retry-After`; jangan spam |
+| `502 ayo_auth_failed` / `503 ayo_not_configured` | Tandai `ayo_failed`; beri tahu admin |
+| `duplicate: true` | Anggap sukses; pakai hasil tersimpan |
+
+### 9.5 Optimasi
+- `GET /fields` **sekali per halaman**, bukan per ketikan/komponen.
+- Gunakan `/schedule/availability/day` (1 request per hari), bukan per slot.
+- Debounce 300–500 ms; polling minimal 30–60 detik atau tombol refresh.
+- Jangan menyimpan daftar lapangan lintas mode; `Cache-Control: no-store`
+  sudah dikirim layanan.
+- Pantau `X-Response-Time-Ms`; hindari request ganda dalam satu render.
+
+### 9.6 Verifikasi akhir
+1. Sandbox: semua `field_id` berasal dari `GET /fields` (1664+), tidak ada
+   `10479`.
+2. Ubah nama lewat `PATCH /fields/{id}` → `/fields` dan `/schedule` langsung
+   berubah.
+3. Buat pesanan coaching memakai lapangan → cek `order_detail_id` tersimpan,
+   slot menjadi `booked`, dan booking tampil di `/schedule`.
+4. Batalkan → slot kembali `available`.
+5. Pesanan coaching tanpa lapangan → tidak ada request booking ke layanan.
+6. Pindah `AYO_ENV` → daftar lapangan dan pemetaan ikut environment baru,
+   tanpa deploy ulang dashboard.
+
