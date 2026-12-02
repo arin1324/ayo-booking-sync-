@@ -30,10 +30,15 @@ def _seed_field(app: Any, field_id: int) -> None:
         )
 
 
-def _body(field_id: int, start: str = "10:00", end: str = "11:00") -> dict[str, Any]:
+def _body(
+    field_id: int,
+    start: str = "10:00",
+    end: str = "11:00",
+    day: str = "2026-12-05",
+) -> dict[str, Any]:
     return {
         "field_id": field_id,
-        "date": "2026-12-05",
+        "date": day,
         "start_time": start,
         "end_time": end,
         "total_price": 150000,
@@ -72,6 +77,10 @@ def _app(make_config, tmp_path: Any) -> Any:
         avm_db_path=str(tmp_path / "app.db"),
         api_key=API_KEY,
         api_rate_limit=1000,
+        write_enabled=True,
+        api_token="T",
+        private_key="K",
+        venue_code="V",
     )
     return api.create_app(cfg, start_scheduler=False)
 
@@ -88,6 +97,26 @@ def test_same_field_and_date_is_serialized(make_config, tmp_path, monkeypatch):
             return await asyncio.gather(
                 client.post("/bookings", json=_body(10479, "10:00", "11:00"), headers=HEADERS),
                 client.post("/bookings", json=_body(10479, "11:00", "12:00"), headers=HEADERS),
+            )
+
+    responses = asyncio.run(scenario())
+    assert [r.status_code for r in responses] == [200, 200]
+    assert peak["max"] == 1
+
+
+def test_date_is_normalized_in_lock_key(make_config, tmp_path, monkeypatch):
+    """Tanggal dengan spasi harus memakai kunci yang sama setelah validasi."""
+    app = _app(make_config, tmp_path)
+    _seed_field(app, 10479)
+    peak = {"max": 0}
+    monkeypatch.setattr(api, "_perform_create", _fake_perform_factory(peak))
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await asyncio.gather(
+                client.post("/bookings", json=_body(10479, day="2026-12-05"), headers=HEADERS),
+                client.post("/bookings", json=_body(10479, day=" 2026-12-05 "), headers=HEADERS),
             )
 
     responses = asyncio.run(scenario())

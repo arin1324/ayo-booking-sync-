@@ -1492,9 +1492,13 @@ def create_app(
         """Buat reservasi AYO lewat ``create-reservation`` (gate AYO_WRITE_ENABLED)."""
         app_cfg: Config = request.app.state.cfg
         payload = await _read_json_object(request)
+        # Validasi lebih dulu agar kunci memakai tanggal yang sudah dinormalisasi
+        # (mis. " 2026-12-05 " vs "2026-12-05" tidak boleh jadi dua kunci).
+        _require_booking_write(app_cfg, payload)
+        values = _validate_booking_payload(payload)
         slot = _slot_lock(
             request.app.state,
-            (app_cfg.tenant_id, payload.get("field_id"), payload.get("date")),
+            (app_cfg.tenant_id, values["field_id"], values["date"]),
         )
         async with slot:
             result = await _perform_create(
