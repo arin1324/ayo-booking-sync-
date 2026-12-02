@@ -42,24 +42,17 @@ AVM_TOKEN_FILES = {
 }
 
 # Berkas database per lingkungan. Dipakai sebagai bawaan AYO_DB_PATH agar
-# memilih AYO_ENV otomatis memilih database yang benar; instance sandbox tidak
-# mencampur data lapangan (16xx) ke database produksi. Dapat ditimpa lewat
+# memilih AYO_ENV otomatis memilih database yang benar. Dapat ditimpa lewat
 # AYO_DB_PATH.
 DB_PATHS = {
     "sandbox": "/var/lib/ayo-sync/sandbox.db",
     "production": "/var/lib/ayo-sync/bookings.db",
 }
 
-# Berkas database khusus tabel ``fields`` saat kelola lapangan (AVM) di
-# sandbox. Tujuannya: data lapangan venue uji (1330) tidak pernah masuk ke
-# database produksi, termasuk saat layanan dijalankan dengan AYO_ENV=sandbox
-# tetapi AYO_DB_PATH menunjuk bookings.db (mis. CRM memakai data produksi).
-# Di production tidak ada berkas terpisah: lapangan memakai database utama
-# karena dibutuhkan perhitungan ketersediaan/jadwal. Dapat ditimpa lewat
-# AYO_AVM_DB_PATH.
-AVM_DB_PATHS = {
-    "sandbox": "/var/lib/ayo-sync/avm-sandbox.db",
-}
+# Catatan: tabel ``fields`` memakai database serve (AYO_SERVE_DB_PATH), sama
+# seperti production. Dengan begitu sync kalender (yang menulis ``field_name``)
+# memperbarui ``/fields`` dan ``/schedule`` sekaligus. Bila suatu saat perlu
+# memisahkan, gunakan AYO_AVM_DB_PATH.
 
 # Venue AVM (numerik) per lingkungan. Berbeda dari venue kalender AYO
 # (AYO_VENUE_ID, selalu venue nyata milik pemilik). Dapat ditimpa lewat
@@ -596,11 +589,7 @@ def load_config(
             db_path if env_name == "production" else DB_PATHS["production"]
         )
 
-    avm_db_path = (e.get("AYO_AVM_DB_PATH") or "").strip()
-    if not avm_db_path:
-        avm_db_path = (
-            db_path if env_name == "production" else AVM_DB_PATHS["sandbox"]
-        )
+    avm_db_path = (e.get("AYO_AVM_DB_PATH") or "").strip() or serve_db_path
 
     # Kalender AVM sandbox (venue 1330) untuk mode sandbox sebagai sumber
     # tampilan. Diturunkan dari host AVM sandbox; dapat ditimpa.

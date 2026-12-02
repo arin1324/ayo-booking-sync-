@@ -81,21 +81,23 @@ Layanan memakai satu saklar `AYO_ENV`:
 
 | | `AYO_ENV=sandbox` | `AYO_ENV=production` |
 |---|---|---|
-| Kalender (baca) | **selalu production** | **selalu production** |
-| Lapangan (AVM) | `beta-1.ayodev.xyz`, venue `1330` | `api-new.ayo.co.id`, venue `3749` |
+| Sumber tampilan (dashboard) | AVM sandbox `beta-1.ayodev.xyz`, venue `1330` | AVM produksi `api-new.ayo.co.id`, venue `3749` |
+| Lapangan (AVM) | sandbox, venue `1330` | produksi, venue `3749` |
 | Booking (Open API) | host sandbox AYO | host production AYO |
-| Database | `/var/lib/ayo-sync/sandbox.db` | `/var/lib/ayo-sync/bookings.db` |
-| Database lapangan (`fields`) | `/var/lib/ayo-sync/avm-sandbox.db` | sama dengan database utama |
+| Database serve (dibaca dashboard) | `/var/lib/ayo-sync/sandbox.db` | `/var/lib/ayo-sync/bookings.db` |
+| Tabel `fields` | sama dengan DB serve | sama dengan DB serve |
+| Sync kalender produksi | tetap jalan ke `/var/lib/ayo-sync/bookings.db` | DB serve yang sama |
 
-Artinya: data booking yang dibaca **selalu data production**, sedangkan
-penulisan lapangan/booking mengikuti `AYO_ENV`. Saat menguji tulis booking,
-pastikan dashboard tidak menampilkan data sandbox sebagai data asli.
+Artinya: **satu mode = satu kumpulan data**. Di mode sandbox, seluruh tampilan
+(lapangan, jadwal, booking, angka) berasal dari sandbox; sync kalender produksi
+tetap berjalan di latar ke `bookings.db` (terlihat di
+`/health.production_sync`). Di mode production, tampilan dan sync memakai
+`bookings.db`.
 
-Tabel `fields` (dipakai `GET /fields` dan tulis lapangan) memakai database
-terpisah di sandbox (`AYO_AVM_DB_PATH`), sehingga data lapangan venue uji
-`1330` tidak masuk `bookings.db` — termasuk bila `AYO_DB_PATH` sengaja
-diarahkan ke database produksi agar CRM menampilkan data asli. Booking,
-pelanggan, jadwal, dan ketersediaan tetap memakai database utama.
+Tabel `fields` menyatu dengan DB serve, sehingga nama lapangan yang berubah di
+AYO ikut diperbarui oleh sync kalender pada `/fields` **dan** `/schedule`
+(alur sama di kedua mode). `POST /fields/sync` hanya untuk melengkapi detail
+lapangan, bukan syarat agar nama tampil.
 
 ---
 
@@ -576,7 +578,7 @@ sebagai `HH:MM:SS` (body API tetap menerima `HH:MM`).
 
 | Field | Tipe | Wajib | Arti |
 |---|---|---|---|
-| `field_id` | int | ya | Harus ada di tabel `fields` lokal: database utama, atau database lapangan saat sandbox (`avm-sandbox.db`) |
+| `field_id` | int | ya | Harus ada di tabel `fields` pada DB serve mode aktif (ambil dari `GET /fields`) |
 | `date` | `YYYY-MM-DD` | ya | Tanggal booking |
 | `start_time` | `HH:MM` | ya | Jam mulai |
 | `end_time` | `HH:MM` | ya | Jam selesai, harus > `start_time` |
@@ -766,10 +768,9 @@ Error: `400 invalid_request`, `401 unauthorized`, `413 payload_too_large`,
 
 ## 8. Catatan integrasi dashboard
 
-1. **Urutan awal**: `GET /health` → `POST /fields/sync` → `GET /fields` (isi
-   dropdown lapangan). `POST /bookings` menerima `field_id` yang ada di
-   database utama atau database lapangan sandbox (`avm-sandbox.db`); jika tidak
-   ada di keduanya, ditolak `404 not_found`.
+1. **Urutan awal**: `GET /health` → `GET /fields` (isi dropdown lapangan).
+   `POST /bookings` menerima `field_id` yang ada di tabel `fields` pada DB serve
+   mode aktif (`GET /fields`); jika tidak ada, ditolak `404 not_found`.
 2. **Idempotensi**: buat `source_ref` sekali per pesanan (mis. `ORDER-2026-0001`)
    dan pakai nilai yang sama saat retry. Jangan membuat `source_ref` baru untuk
    percobaan ulang.

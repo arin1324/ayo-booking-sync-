@@ -100,15 +100,15 @@ dan berkas token AVM (venue kalender `AYO_VENUE_ID` tidak terpengaruh):
 
 | `AYO_ENV` | Host AVM | Venue AVM | Berkas token AVM | Database lapangan |
 | --- | --- | --- | --- | --- |
-| `sandbox` | `beta-1.ayodev.xyz` | `1330` | `/etc/ayo-sync/avm_mobile_token.sandbox` | `/var/lib/ayo-sync/avm-sandbox.db` |
-| `production` | `api-new.ayo.co.id` | `3749` | `/etc/ayo-sync/mobile_token` (token kalender, sama) | sama dengan database utama (`bookings.db`) |
+| `sandbox` | `beta-1.ayodev.xyz` | `1330` | `/etc/ayo-sync/avm_mobile_token.sandbox` | `/var/lib/ayo-sync/sandbox.db` (sama dengan DB serve) |
+| `production` | `api-new.ayo.co.id` | `3749` | `/etc/ayo-sync/mobile_token` (token kalender, sama) | sama dengan DB serve (`bookings.db`) |
 
-**Database lapangan dipisah di sandbox.** Tabel `fields` (hasil
-`/fields/sync` dan tulis lapangan) memakai `AYO_AVM_DB_PATH`, bukan database
-utama. Jadi data lapangan venue uji `1330` tidak masuk `bookings.db` meskipun
-layanan dijalankan dengan `AYO_ENV=sandbox` dan `AYO_DB_PATH` menunjuk
-`bookings.db`. Cadangkan juga `avm-sandbox.db` bila ingin menyimpan hasil uji
-lapangan.
+**Tabel lapangan menyatu dengan DB serve.** Tabel `fields` memakai
+`AYO_AVM_DB_PATH` yang bawaannya = DB serve. Dengan begitu sync kalender
+(memuat `field_name`) memperbarui `/fields` **dan** `/schedule` sekaligus —
+alur yang sama di sandbox maupun production. `POST /fields/sync` hanya
+melengkapi detail lapangan (deskripsi/harga/gambar), bukan syarat agar nama
+tampil.
 
 **Mode tampilan = satu kumpulan data (2026-12-02).** Endpoint dashboard membaca
 `AYO_SERVE_DB_PATH`. Di `AYO_ENV=sandbox`, DB serve adalah

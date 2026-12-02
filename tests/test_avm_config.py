@@ -137,24 +137,26 @@ def test_db_path_follows_env_by_default():
     assert load_config({**base, "AYO_DB_PATH": "/tmp/lain.db"}).db_path == "/tmp/lain.db"
 
 
-def test_avm_db_path_separated_in_sandbox_only():
-    """Database lapangan terpisah di sandbox; production memakai database utama."""
+def test_avm_db_path_follows_serve_db():
+    """Tabel ``fields`` memakai DB serve agar nama ikut sync kalender."""
 
     base = {"AYO_API_KEY": "z" * 32}
 
-    # Sandbox: lapangan punya berkas sendiri, terpisah dari database utama.
+    # Sandbox: fields memakai DB serve (sandbox.db), bukan berkas terpisah.
     sandbox = load_config(base)
-    assert sandbox.avm_db_path == "/var/lib/ayo-sync/avm-sandbox.db"
-    assert sandbox.avm_db_path != sandbox.db_path
+    assert sandbox.avm_db_path == sandbox.serve_db_path == "/var/lib/ayo-sync/sandbox.db"
 
-    # Kasus pemilik: CRM memakai bookings.db tetapi AYO_ENV tetap sandbox.
+    # Meski AYO_DB_PATH diarahkan ke produksi, fields tetap di DB serve sandbox.
     mixed = load_config({**base, "AYO_DB_PATH": "/var/lib/ayo-sync/bookings.db"})
-    assert mixed.db_path == "/var/lib/ayo-sync/bookings.db"
-    assert mixed.avm_db_path == "/var/lib/ayo-sync/avm-sandbox.db"
+    assert mixed.avm_db_path == mixed.serve_db_path == "/var/lib/ayo-sync/sandbox.db"
 
-    # Production: lapangan memakai database utama (dibutuhkan jadwal).
+    # Production: fields memakai database utama.
     production = load_config({**base, "AYO_ENV": "production"})
-    assert production.avm_db_path == production.db_path == "/var/lib/ayo-sync/bookings.db"
+    assert (
+        production.avm_db_path
+        == production.serve_db_path
+        == "/var/lib/ayo-sync/bookings.db"
+    )
 
     # Boleh ditimpa eksplisit di mana pun.
     custom = load_config({**base, "AYO_AVM_DB_PATH": "/tmp/lapangan.db"})

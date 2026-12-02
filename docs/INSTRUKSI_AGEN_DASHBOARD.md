@@ -1,117 +1,65 @@
-# Instruksi untuk Agen Dashboard — Selaraskan Cek Ketersediaan dengan Mode Sandbox
+# Instruksi untuk Agen Dashboard — Satu Alur untuk Sandbox dan Production
 
 Dokumen ini untuk agen yang memelihara **aplikasi dashboard** (server terpisah),
-bukan layanan `ayo-sync`. Tujuannya: memperbaiki fitur "cek ketersediaan
-lapangan" agar memakai daftar lapangan dari API layanan sesuai mode aktif.
+bukan layanan `ayo-sync`. Prinsipnya: **satu mode = satu kumpulan data**, dan
+perpindahan mode (`AYO_ENV`) **tidak** memerlukan perubahan kode dashboard.
 
-## 1. Konteks (jangan diubah tanpa persetujuan pemilik)
+## 1. Perilaku layanan (berlaku sama di sandbox dan production)
 
-- Layanan `ayo-sync` di VPS sedang berjalan dengan `AYO_ENV=sandbox`.
-- Artinya `GET /fields`, `GET /schedule`, dan `GET /schedule/availability*`
-  menyajikan **data sandbox** (venue uji `1330`), bukan produksi.
-- Sinkron kalender **produksi tetap berjalan di latar** (untuk data saat
-  kembali ke mode production), tetapi **tidak ditampilkan** di dashboard saat
-  mode sandbox.
-- Jangan menyentuh server layanan, database, atau `/etc/ayo-sync`.
+- Layanan selalu menyajikan **satu lingkungan aktif**:
+  - `AYO_ENV=sandbox` → lapangan (`1664`+), jadwal, booking = data sandbox.
+  - `AYO_ENV=production` → lapangan (`10479`+), jadwal, booking = data produksi.
+- Endpoint baca yang dipakai dashboard:
+  - `GET /fields` → daftar lapangan lingkungan aktif (sumber `field_id`).
+  - `GET /schedule?from=&to=` → booking pada rentang tanggal.
+  - `GET /schedule/availability` / `.../day` → status slot.
+- **Nama lapangan diperbarui otomatis** oleh sync kalender layanan; perubahan
+  nama di aplikasi AYO muncul di `/fields` **dan** `/schedule` tanpa langkah
+  manual. `POST /fields/sync` hanya untuk melengkapi detail lapangan
+  (deskripsi/harga/gambar) — bukan syarat agar nama tampil.
+- Semua respons API mengirim `Cache-Control: no-store`.
 
-## 2. Gejala yang dilaporkan
+## 2. Aturan wajib di dashboard
 
-- Fitur cek ketersediaan lapangan di dashboard menampilkan **error/aneh**.
-- Penyebab terverifikasi: dashboard mengirim **`field_id` produksi**
-  (`10479`–`10484`) atau daftar lapangan lama/cache, padahal mode sandbox hanya
-  mengenal `1664`–`1669` dan `1686`–`1688`.
-- Endpoint membalas `"status": "unknown"` untuk `field_id` yang tidak ada di
-  `GET /fields`. Contoh nyata:
-  - `field_id=1664` → `{"status":"available", ...}` (benar)
-  - `field_id=10479` → `{"field_id":10479,"name":"","status":"unknown"}` (salah konteks)
+1. **Sumber `field_id` = `GET /fields`.** Jangan hardcode `10479`+ atau `1664`+.
+2. **Jangan meng-cache daftar lapangan** melewati muat ulang halaman. Bila
+   memakai localStorage, sertakan penanda mode/waktu dan refetch saat halaman
+   dibuka; jangan menahan daftar lama setelah mode berubah.
+3. **Dropdown lapangan** di semua form diisi dari `GET /fields`; simpan
+   `field_id` (angka), bukan nama.
+4. **Tangani `status: "unknown"`** (artinya id tidak dikenal pada mode aktif):
+   tampilkan "muat ulang daftar lapangan", panggil ulang `GET /fields`, lalu
+   ulangi. Jangan menganggap `unknown` = tersedia.
+5. **Jangan mencampur** data sandbox dan produksi dalam satu tampilan.
+6. **Jangan memanggil endpoint internal AYO** dari browser; cukup API layanan.
 
-## 3. Kontrak API (satu-satunya sumber kebenaran)
+## 3. Kontrak singkat
 
-Semua request memakai header `X-API-Key: <kunci layanan>`.
-
-| Endpoint | Kegunaan |
+| Endpoint | Keterangan |
 |---|---|
-| `GET /fields` | **Daftar lapangan lingkungan aktif.** Ini sumber `field_id` yang sah. |
-| `GET /schedule?from=YYYY-MM-DD&to=YYYY-MM-DD` | Booking pada rentang tanggal. |
-| `GET /schedule/availability?date=YYYY-MM-DD&time=HH:MM[&duration=..][&field_id=..]` | Status satu slot per lapangan. |
-| `GET /schedule/availability/day?date=YYYY-MM-DD[&duration=..][&field_id=..]` | Slot per jam sepanjang hari. |
+| `GET /fields` | `{ "fields": [ { "field_id", "name", "sport", "session_duration", "open_time", "close_time" } ] }` |
+| `GET /schedule/availability?date=YYYY-MM-DD&time=HH:MM[&duration][&field_id]` | `fields[].status`: `available`/`booked`/`past`/`unknown` |
+| `GET /schedule/availability/day?date=YYYY-MM-DD[&duration][&field_id]` | slot per jam |
+| `GET /schedule?from=&to=` | daftar booking (`field_name` sudah terisi) |
 
-Contoh `GET /fields` (mode sandbox):
-```json
-{"fields":[
-  {"field_id":1664,"name":"Padel #1","sport":"Padel","session_duration":60,"open_time":"00:00","close_time":"23:59"},
-  {"field_id":1665,"name":"Padel #2","sport":"Padel","session_duration":60,"open_time":"00:00","close_time":"23:59"}
-]}
-```
+Semua butuh header `X-API-Key`.
 
-Contoh `GET /schedule/availability?date=2026-12-02&time=18:00&field_id=1664`:
-```json
-{"date":"2026-12-02","time":"18:00","duration_minutes":60,
- "data_age_seconds":3,"data_source":"live",
- "fields":[{"field_id":1664,"name":"Padel #1","status":"available"}]}
-```
+## 4. Verifikasi (laporkan bukti)
 
-Nilai `status`: `available`, `booked`, `past`, `unknown`.
-`unknown` berarti `field_id` tidak dikenal pada mode aktif → **jangan dianggap
-tersedia**; muat ulang daftar lapangan.
+1. `GET /fields` → hanya id lingkungan aktif.
+2. Ubah nama lapangan di aplikasi AYO (sandbox), lalu tunggu satu siklus sync
+   (≤ ±2 menit untuk tanggal dekat) atau buka ulang halaman: nama baru tampil di
+   `/fields` dan `/schedule` tanpa `/fields/sync`.
+3. Availability dengan `field_id` dari `/fields` → `available`/`booked`/`past`,
+   bukan `unknown`.
+4. Di DevTools → Network, pastikan dashboard memakai `field_id` dari `/fields`
+   dan tidak ada `10479` saat mode sandbox.
+5. Uji mode production: `GET /fields` otomatis `10479`+; dashboard tidak perlu
+   diubah.
 
-## 4. Perbaikan yang harus dilakukan di dashboard
-
-1. **Hapus hardcode** `10479`–`10484` dan label "Lapangan A–F" dari halaman cek
-   ketersediaan, form booking, filter, maupun seed data.
-2. **Selalu ambil daftar lapangan dari `GET /fields`** sebelum cek ketersediaan
-   atau membuat booking. Gunakan `field_id` persis dari respons.
-3. **Jangan cache daftar lapangan lintas mode.** Simpan cache bersama penanda
-   mode/`build` (atau cukup refetch setiap halaman dibuka). Jika mode berubah di
-   server (sandbox ↔ production), dashboard harus ikut memuat ulang.
-4. **Tangani `status: "unknown"`**: tampilkan pesan "Lapangan tidak dikenal;
-   muat ulang daftar lapangan", lalu panggil ulang `GET /fields` dan ulangi.
-   Jangan tampilkan "tersedia" untuk `unknown`.
-5. **Dropdown lapangan** di semua form harus diisi dari `GET /fields`, bukan
-   konstanta. Simpan `field_id` (angka), bukan nama.
-6. **Jangan mencampur** data produksi dan sandbox di satu tampilan. Jika mode
-   sandbox, semua daftar/jadwal/booking berasal dari endpoint yang sama (yang
-   otomatis sandbox).
-7. **Kosongkan cache klien** (localStorage/sessionStorage/service worker) untuk
-   data lapangan agar daftar lama tidak dipakai lagi.
-
-Contoh alur yang benar (pseudocode):
-```js
-const { fields } = await api.get('/fields');        // selalu segar per mode
-const first = fields[0].field_id;                    // mis. 1664 (sandbox)
-const res = await api.get('/schedule/availability', {
-  params: { date: '2026-12-02', time: '18:00', field_id: first },
-});
-if (res.fields.some(f => f.status === 'unknown')) {
-  // daftar lapangan basi -> refetch /fields dan ulangi
-}
-```
-
-## 5. Verifikasi (wajib, laporkan bukti)
-
-1. `GET /fields` → hanya id lingkungan aktif (sandbox `1664`+).
-2. `GET /schedule/availability?...&field_id=<id dari /fields>` → `available`
-   atau `booked`/`past`, **bukan** `unknown`.
-3. `GET /schedule/availability?...&field_id=10479` → `unknown` (bukti id
-   produksi memang ditolak saat sandbox).
-4. Di DevTools → Network, pastikan request dari dashboard membawa `field_id`
-   sandbox dan tidak ada `10479`.
-5. Ulangi di mode production (bila diminta pemilik): `GET /fields` otomatis
-   mengembalikan `10479`+; dashboard tidak perlu diubah kode.
-
-## 6. Larangan
+## 5. Larangan
 
 - Jangan hardcode `venue_id`, `field_id`, atau host AYO di dashboard.
-- Jangan memanggil endpoint internal AYO langsung dari browser.
-- Jangan menulis/mengubah data produksi.
-- Jangan menampilkan atau menyimpan rahasia (`mobile_token`, `api_token`,
+- Jangan menulis data produksi atau mengubah layanan `ayo-sync`.
+- Jangan menampilkan/menyimpan rahasia (`mobile_token`, `api_token`,
   `private_key`, `X-API-Key`) di frontend, log, atau commit.
-- Jangan mengubah kode/database layanan `ayo-sync` dari sisi dashboard.
-
-## 7. Catatan mode
-
-- `AYO_ENV=sandbox` → `/fields` = `1664`–`1669`, `1686`–`1688`.
-- `AYO_ENV=production` → `/fields` = `10479`–`10484`.
-- Karena dashboard selalu membaca `/fields`, perpindahan mode **tidak** perlu
-  perubahan kode dashboard; cukup pastikan cache daftar lapangan tidak menahan
-  nilai lama.

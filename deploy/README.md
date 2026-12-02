@@ -52,7 +52,7 @@ berkas database. **Sync kalender production tetap berjalan di kedua mode.**
 
 | `AYO_ENV` | Sumber tampilan (dashboard) | DB serve | DB sync produksi |
 | --- | --- | --- | --- |
-| `sandbox` | AVM sandbox `beta-1.ayodev.xyz`, venue `1330`, `avm_mobile_token.sandbox`, `user_id=321105` | `/var/lib/ayo-sync/sandbox.db`; tabel `fields` di `/var/lib/ayo-sync/avm-sandbox.db` | `/var/lib/ayo-sync/bookings.db` (tetap disinkron dari produksi) |
+| `sandbox` | AVM sandbox `beta-1.ayodev.xyz`, venue `1330`, `avm_mobile_token.sandbox`, `user_id=321105` | `/var/lib/ayo-sync/sandbox.db` (termasuk tabel `fields`) | `/var/lib/ayo-sync/bookings.db` (tetap disinkron dari produksi) |
 | `production` | AVM produksi `api-new.ayo.co.id`, venue `3749`, token kalender, `user_id=1506075` | `/var/lib/ayo-sync/bookings.db` (termasuk tabel `fields`) | `/var/lib/ayo-sync/bookings.db` |
 
 `AYO_DB_PATH` = database **produksi** (tujuan sync). `AYO_SERVE_DB_PATH` =
