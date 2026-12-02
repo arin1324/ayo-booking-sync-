@@ -567,11 +567,22 @@ def set_state(
     *,
     tenant_id: int = DEFAULT_TENANT_ID,
 ) -> None:
-    conn.execute(
+    """Tulis satu state. Commit sendiri bila tidak berada dalam transaksi.
+
+    Tanpa commit, transaksi implisit sqlite3 tertahan dan memegang write lock
+    (gejala: ``database is locked`` pada penulis lain). Bila pemanggil sudah
+    membuka transaksi (``with conn:``), biarkan pemanggil yang commit.
+    """
+    sql = (
         "INSERT INTO sync_state (tenant_id, key, value) VALUES (?, ?, ?) "
-        "ON CONFLICT(tenant_id, key) DO UPDATE SET value = excluded.value",
-        (tenant_id, key, value),
+        "ON CONFLICT(tenant_id, key) DO UPDATE SET value = excluded.value"
     )
+    params = (tenant_id, key, value)
+    if conn.in_transaction:
+        conn.execute(sql, params)
+    else:
+        with conn:
+            conn.execute(sql, params)
 
 
 class Database:
