@@ -1006,6 +1006,24 @@ kontak pemesan tidak pernah masuk log.
 - Penulisan booking (Open API resmi) gagal-tertutup: `AYO_WRITE_ENABLED=false` secara bawaan, wajib `"confirm": true`, dan production menuntut `"confirm_production": true`. `token`/`signature` dari respons AYO dibuang sebelum disimpan ke tabel audit `booking_writes`.
 - Database dan berkas backup berisi data pribadi bila fitur pelanggan aktif: direktori backup berizin 700 milik `ayo`, dan backup tidak boleh disalin ke layanan pihak ketiga tanpa persetujuan pemilik.
 
+### 8.1 Konkurensi dan skala (prinsip)
+
+Rancangan harus tahan **banyak pengguna bersamaan**, bukan sekadar "jalan untuk
+satu orang". Batasan yang mengikat:
+
+- SQLite hanya punya **satu penulis**. WAL mengizinkan banyak pembaca, tetapi
+  setiap tulis diserialkan oleh `db_lock` (terpisah untuk DB serve dan DB sync
+  produksi). Tulis harus singkat dan tidak menahan `await` jaringan.
+- Batas AYO: **maksimal 3 request bersamaan**. Semua jalur (kalender, Open API
+  tulis, AVM) harus tunduk pada batas global yang sama.
+- Satu proses uvicorn (satu worker). Semua kunci/semaphore/rate-limiter bersifat
+  in-process; jangan menambah worker tanpa memindahkan state bersama.
+- Pembuatan booking harus **idempoten** (`source_ref` unik) dan dicek bentrok
+  per slot; cek lokal tidak atomik dengan panggilan AYO, jadi perlu lock per
+  slot agar tidak terjadi balapan antar pengguna.
+
+Rincian model, risiko, dan rencana ada di `docs/CONCURRENCY.md`.
+
 ## 9. Deploy
 
 ### 9.1 Lokasi dan user
