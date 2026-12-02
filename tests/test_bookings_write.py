@@ -321,6 +321,31 @@ def test_ayo_rejected_maps_to_422(make_config, mock, tmp_path):
         assert response.json()["error"]["message"] == "Slot tidak tersedia"
 
 
+def test_ayo_403_validation_maps_to_422(make_config, mock, tmp_path):
+    """AYO membalas 403 untuk kesalahan validasi (mis. format jam)."""
+
+    def responder(path: str):
+        return (
+            403,
+            json.dumps(
+                {
+                    "error": True,
+                    "message": "The start time does not match the format H:i:s.",
+                    "status_code": 403,
+                }
+            ).encode(),
+            "application/json",
+        )
+
+    mock.set_responder(responder)
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.post("/bookings", json=BOOKING_BODY, headers=HEADERS)
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "ayo_rejected"
+        assert "H:i:s" in response.json()["error"]["message"]
+
+
 def test_token_key_signature_never_leak(make_config, mock, tmp_path, caplog):
     token = "SECRET-TOKEN-XYZ"
     key = "SECRET-KEY-XYZ-ABCD"

@@ -64,6 +64,16 @@ def body_status_code(body: dict[str, Any]) -> int | None:
     return _int_or_none(body.get("status_code"))
 
 
+def message_mentions_auth(message: str) -> bool:
+    """True bila pesan body menyebut soal kredensial/token.
+
+    Dipakai untuk memisahkan 403 karena kredensial dari 403 yang sebenarnya
+    kesalahan validasi (AYO memakai 403 untuk keduanya).
+    """
+    text = message.lower()
+    return any(hint in text for hint in _AUTH_MESSAGE_HINTS)
+
+
 def auth_error_from_body(body: dict[str, Any]) -> AuthError | None:
     """``AuthError`` bila body menandakan token/kredensial ditolak.
 
@@ -74,8 +84,7 @@ def auth_error_from_body(body: dict[str, Any]) -> AuthError | None:
     if status in (401, 403):
         return AuthError(f"body_{status}")
     if body.get("error") is True:
-        message = str(body.get("message") or "").lower()
-        if any(hint in message for hint in _AUTH_MESSAGE_HINTS):
+        if message_mentions_auth(str(body.get("message") or "")):
             return AuthError("token_rejected")
     return None
 

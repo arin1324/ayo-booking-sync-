@@ -559,6 +559,12 @@ Semua dicek berurutan; AYO **tidak** dipanggil bila gagal:
 | `AYO_ENV=production` dan `"confirm_production"` bukan `true` | `403 confirm_production_required` |
 | `AYO_API_TOKEN`/`AYO_PRIVATE_KEY` kosong | `503 ayo_not_configured` |
 
+Catatan: AYO memakai **403** untuk dua hal — kredensial ditolak **dan** kesalahan
+validasi (mis. `start_time` bukan format `H:i:s`). Layanan memisahkannya dari
+pesan: 403 yang menyebut kredensial/token → `502 ayo_auth_failed`; 403 lain →
+`422 ayo_rejected` dengan `message` AYO. Layanan selalu mengirim jam ke AYO
+sebagai `HH:MM:SS` (body API tetap menerima `HH:MM`).
+
 ### 5.2 `POST /bookings` — buat booking
 
 | Field | Tipe | Wajib | Arti |

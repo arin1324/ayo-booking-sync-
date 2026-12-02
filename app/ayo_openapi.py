@@ -30,7 +30,14 @@ from typing import Any, Mapping
 
 import httpx
 
-from .ayo_client import AuthError, AyoError, FetchError, body_status_code, raise_for_body
+from .ayo_client import (
+    AuthError,
+    AyoError,
+    FetchError,
+    body_status_code,
+    message_mentions_auth,
+    raise_for_body,
+)
 from .ayo_signature import sign, signing_string
 from .config import ConfigError, load_config, mode_banner
 
@@ -218,12 +225,21 @@ class OpenApiClient:
             raise FetchError("invalid_json") from None
 
         if status in (401, 403):
-            message = ""
-            if isinstance(body, dict):
-                message = str(body.get("message") or "").strip()
-            if message:
-                raise AuthError(f"http_{status}: {message[:200]}")
-            raise AuthError(f"http_{status}")
+            if not isinstance(body, dict):
+                raise AuthError(f"http_{status}")
+            message = str(body.get("message") or "").strip()
+            # AYO memakai 403 juga untuk kesalahan validasi (mis. format jam).
+            # Hanya perlakukan sebagai AuthError bila status 401, pesannya
+            # menyebut kredensial/token, atau body bukan penolakan eksplisit.
+            if (
+                status == 401
+                or message_mentions_auth(message)
+                or body.get("error") is not True
+            ):
+                if message:
+                    raise AuthError(f"http_{status}: {message[:200]}")
+                raise AuthError(f"http_{status}")
+            return status, body
 
         if not isinstance(body, dict):
             raise FetchError("invalid_body")
@@ -293,13 +309,18 @@ def _redact(value: Any, secrets: list[str]) -> Any:
     return value
 
 
+def _hhmmss(value: str) -> str:
+    """AYO menuntut ``H:i:s``; tambahkan ``:00`` bila detik belum ada."""
+    return value if value.count(":") >= 2 else f"{value}:00"
+
+
 async def _create(cfg: Any, args: argparse.Namespace) -> int:
     """Tampilkan body (teredaksi) lalu kirim create-reservation bila dikonfirmasi."""
     payload: dict[str, Any] = {
         "field_id": args.field_id,
         "date": args.date,
-        "start_time": args.start_time,
-        "end_time": args.end_time,
+        "start_time": _hhmmss(args.start_time),
+        "end_time": _hhmmss(args.end_time),
         "total_price": args.total_price,
         "user": {
             "name": args.user_name,

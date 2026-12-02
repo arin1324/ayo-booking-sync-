@@ -355,6 +355,47 @@ def test_create_reservation_http_401_raises_auth_error():
     assert "Invalid Signature" in str(excinfo.value)
 
 
+def test_create_reservation_http_403_validation_body_returned():
+    """AYO memakai 403 untuk validasi; body validasi dikembalikan apa adanya."""
+    with MockOpenApi() as mock:
+        mock.set_json(
+            {
+                "error": True,
+                "message": "The start time does not match the format H:i:s.",
+                "status_code": 403,
+            },
+            status=403,
+        )
+        client = _client(mock)
+
+        async def run():
+            try:
+                return await client.create_reservation(**CREATE_ARGS)
+            finally:
+                await client.aclose()
+
+        status, body = asyncio.run(run())
+
+    assert status == 403
+    assert body["error"] is True
+    assert "H:i:s" in body["message"]
+
+
+def test_create_reservation_http_403_invalid_credential_is_auth_error():
+    with MockOpenApi() as mock:
+        mock.set_json({"error": True, "message": "Invalid Credential"}, status=403)
+        client = _client(mock)
+
+        async def run():
+            try:
+                await client.create_reservation(**CREATE_ARGS)
+            finally:
+                await client.aclose()
+
+        with pytest.raises(AuthError):
+            asyncio.run(run())
+
+
 def _fake_cfg(
     mock: MockOpenApi, *, env: str = "sandbox", write_enabled: bool = True
 ) -> SimpleNamespace:
@@ -424,6 +465,23 @@ def test_cli_create_with_confirm_write_sends_once(monkeypatch, capsys):
     assert TOKEN not in out
     assert KEY not in out
     assert mock.bodies[0]["signature"] not in out
+
+
+def test_cli_create_normalizes_time_to_hms(monkeypatch, capsys):
+    """CLI harus mengirim detik (H:i:s); hanya jam:menit ditambah ``:00``."""
+    with MockOpenApi() as mock:
+        mock.set_json({"error": False, "data": {"booking_id": "MN/1330/1"}})
+        monkeypatch.setattr(
+            ayo_openapi, "load_config", lambda **kwargs: _fake_cfg(mock)
+        )
+        argv = _create_argv("--confirm-write")
+        argv[argv.index("--start-time") + 1] = "10:00"
+        argv[argv.index("--end-time") + 1] = "11:00"
+        code = ayo_openapi.main(argv)
+
+    assert code == 0
+    assert mock.bodies[0]["start_time"] == "10:00:00"
+    assert mock.bodies[0]["end_time"] == "11:00:00"
 
 
 def test_cli_create_write_disabled_blocks_even_with_confirm(monkeypatch, capsys):
