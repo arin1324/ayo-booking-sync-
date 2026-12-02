@@ -1042,7 +1042,9 @@ def create_app(
 
     @app.exception_handler(sqlite3.Error)
     async def _db_error(request: Request, exc: sqlite3.Error) -> JSONResponse:
-        logger.error("db error=%s", type(exc).__name__)
+        logger.error(
+            "db error=%s msg=%s", type(exc).__name__, str(exc)[:200]
+        )
         return _error(503, "service_unavailable", "Database tidak dapat diakses.")
 
     def require_api_key(request: Request, x_api_key: str | None = Header(default=None)) -> None:
