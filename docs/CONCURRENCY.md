@@ -33,7 +33,7 @@ pengguna". Dokumen ini juga mencatat risiko dan rencana peningkatan.
 - Indeks DB untuk `bookings (tenant, booking_date, field_id)`, `booking_events
   (tenant, ts)`, dan lainnya.
 - Idempotensi tulis booking: `booking_writes` unik `(tenant, source_ref)`.
-- Rate limiter API: `API_RATE_LIMIT`/`API_RATE_WINDOW` (bawaan 60/menit per
+- Rate limiter API: `API_RATE_LIMIT`/`API_RATE_WINDOW` (bawaan 600/menit per
   kunci), in-memory.
 - Threadpool `AYO_API_THREADS` (bawaan 16) untuk pekerjaan SQLite.
 
