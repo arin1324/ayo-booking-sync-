@@ -35,3 +35,6 @@ __pycache__/
 # Dokumen pihak ketiga (mis. ringkasan API AYO — berstatus Confidential)
 *.xlsx
 *.xls
+
+# Tangkapan layar dashboard: memuat nama pelanggan (data pribadi) — jangan di-commit
+docs/dashboard/
