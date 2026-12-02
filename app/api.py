@@ -161,6 +161,7 @@ def _save_field_blocking(
         base_url=cfg.avm_base_url,
         token_provider=TokenFile(cfg.avm_token_file).read,
         timeout=cfg.http_timeout,
+        user_id=cfg.user_id,
     )
     try:
         return save_and_sync(
@@ -810,6 +811,7 @@ def create_app(
                 field_ids=cfg.field_ids,
                 timeout=cfg.http_timeout,
                 token_provider=token_file.read,
+                user_id=cfg.user_id,
             )
         coordinator = (
             FetchCoordinator(conn, ayo, cfg, token_file=token_file)
@@ -1084,6 +1086,7 @@ def create_app(
             base_url=app_cfg.avm_base_url,
             token_provider=token_file.read,
             timeout=app_cfg.http_timeout,
+            user_id=app_cfg.user_id,
         )
         try:
             summary = sync_fields(

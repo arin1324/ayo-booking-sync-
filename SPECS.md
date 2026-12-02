@@ -63,6 +63,7 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | `AYO_AVM_BASE_URL` | host AVM sesuai `AYO_ENV` | Akar host AVM internal (tanpa path). Sandbox `https://beta-1.ayodev.xyz`, production `https://api-new.ayo.co.id` |
 | `AYO_AVM_TOKEN_FILE` | `/etc/ayo-sync/avm_mobile_token.sandbox` (sandbox), `/etc/ayo-sync/mobile_token` (production) | Berkas token sesi AVM (satu baris). Sandbox terpisah agar token uji tidak terpakai di production; **production memakai token kalender yang sama** (dikonfirmasi pemilik 2026-12-01). Izin 600, milik `ayo`. Tidak pernah di-log |
 | `AYO_AVM_VENUE_ID` | venue AVM sesuai `AYO_ENV` (`1330` sandbox, `3749` production) | ID venue numerik untuk AVM, **terpisah dari** `AYO_VENUE_ID` (kalender). Artinya memilih `AYO_ENV` otomatis memilih venue AVM yang benar, tanpa mengubah venue kalender |
+| `AYO_USER_ID` | `321105` (sandbox), `1506075` (production) | ID akun pemilik untuk parameter `user_id` pada panggilan **AVM internal** (baca kalender `reservations-calendar` & `field-list`). Bukan rahasia. Diturunkan dari `AYO_ENV`; dapat ditimpa |
 | `AYO_AVM_DB_PATH` | mengikuti `AYO_ENV` (`sandbox` → `/var/lib/ayo-sync/avm-sandbox.db`, `production` → sama dengan `AYO_DB_PATH`) | Berkas database untuk tabel `fields` (kelola lapangan). Di sandbox dipisah agar data lapangan venue uji (`1330`) tidak pernah masuk database produksi, termasuk saat `AYO_DB_PATH` menunjuk `bookings.db`; di production memakai database utama karena lapangan dipakai perhitungan ketersediaan/jadwal |
 | `AYO_WEBHOOK_ENABLED` | `false` | Mengaktifkan penerima webhook "Notify Booking" dari AYO (§7.8). Bawaan mati sampai URL didaftarkan ke AYO |
 | `AYO_WEBHOOK_AUTH` | `signature` | Mode autentikasi webhook: `signature` (header `X-AYO-Signature`) atau `path` (secret di URL). Lihat §7.8 |
@@ -223,6 +224,14 @@ Pemetaan ke tabel `customers`:
 Pengamatan: `id` pelanggan sama dengan `user_id` pada booking kalender (empat pelanggan contoh cocok), sehingga `bookings.customer_id` dapat dihubungkan langsung ke `customers.customer_id`. `customer_id = 0` pada booking berarti reservasi manual atau tamu tanpa akun, dan tidak memiliki baris di `customers`.
 
 ### 3.7 AYO Open API resmi (sandbox/production)
+
+**Prinsip pemakaian API (ditetapkan pemilik 2026-12-02):** Open API resmi —
+baik sandbox maupun production — **hanya dipakai untuk CRUD booking**
+(`create-reservation`, `cancel-reservation`; replace = cancel lalu create).
+**Semua operasi baca** (kalender/jadwal, daftar lapangan, pelanggan) memakai
+**AVM internal** dengan `mobile_token` + `user_id` pengguna (`AYO_USER_ID`).
+Layanan tidak memakai `list-fields`/`list-bookings` Open API untuk menyajikan
+data; keduanya hanya untuk diagnostik CLI.
 
 Dokumen resmi: `docs/AYO_API_DOC.md` (Technical Documentation API v1.0).
 Dokumen vendor ini bertanda **CONFIDENTIAL** dan sengaja tidak di-commit

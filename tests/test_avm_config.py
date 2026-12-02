@@ -72,6 +72,22 @@ def test_avm_venue_can_be_overridden():
         load_config({**BASE_ENV, "AYO_AVM_VENUE_ID": "0"})
 
 
+def test_user_id_follows_env_and_can_be_overridden():
+    """user_id AVM diturunkan dari AYO_ENV; bisa ditimpa lewat AYO_USER_ID."""
+
+    from app.config import USER_IDS
+
+    sandbox = load_config(BASE_ENV)
+    assert sandbox.user_id == USER_IDS["sandbox"] == 321105
+
+    production = load_config({**BASE_ENV, "AYO_ENV": "production"})
+    assert production.user_id == USER_IDS["production"] == 1506075
+
+    assert load_config({**BASE_ENV, "AYO_USER_ID": "999"}).user_id == 999
+    with pytest.raises(ConfigError):
+        load_config({**BASE_ENV, "AYO_USER_ID": "-1"})
+
+
 def test_avm_host_can_be_overridden():
     cfg = load_config({**BASE_ENV, "AYO_AVM_BASE_URL": "https://contoh.test/"})
     assert cfg.avm_base_url == "https://contoh.test"

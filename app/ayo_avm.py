@@ -109,10 +109,12 @@ class AvmClient:
         base_url: str,
         token_provider: Callable[[], str],
         timeout: float = 15.0,
+        user_id: int = 0,
         client: httpx.Client | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._token_provider = token_provider
+        self._user_id = user_id
         self._owns_client = client is None
         self._client = client or httpx.Client(
             timeout=timeout, follow_redirects=False
@@ -143,6 +145,9 @@ class AvmClient:
             "url_path": f"venue/{venue_id}/{FIELD_LIST_PATH}",
             "mobile_token": token,
         }
+        if self._user_id > 0:
+            # ID akun pemilik (AVM internal). Bukan rahasia.
+            params["user_id"] = str(self._user_id)
         try:
             response = self._client.get(
                 url, params=params, headers={"Accept": "application/json"}

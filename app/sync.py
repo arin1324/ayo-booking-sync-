@@ -928,6 +928,7 @@ async def run_once(cfg: Config) -> int:
             field_ids=cfg.field_ids,
             timeout=cfg.http_timeout,
             token_provider=token_file.read,
+            user_id=cfg.user_id,
         )
         try:
             today = clock.venue_today()

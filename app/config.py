@@ -69,6 +69,14 @@ AVM_VENUE_IDS = {
     "production": 3749,
 }
 
+# ID akun pemilik (parameter ``user_id`` pada panggilan AVM internal) per
+# lingkungan. Bukan rahasia; dapat ditimpa lewat AYO_USER_ID. Sandbox dan
+# production berbeda karena akun uji dan akun nyata berbeda.
+USER_IDS = {
+    "sandbox": 321105,
+    "production": 1506075,
+}
+
 # Akar repo (untuk menemukan .env / .env.<AYO_ENV> pada mode dev/CLI).
 REPO_DIR = Path(__file__).resolve().parent.parent
 
@@ -141,6 +149,10 @@ class Config:
     # Venue AVM (numerik), diturunkan dari AYO_ENV (lihat AVM_VENUE_IDS).
     # Bisa berbeda dari venue kalender (AYO_VENUE_ID).
     avm_venue_id: int = 0
+    # ID akun pemilik untuk parameter ``user_id`` pada panggilan AVM internal
+    # (baca kalender/field-list). Diturunkan dari AYO_ENV (lihat USER_IDS);
+    # dapat ditimpa lewat AYO_USER_ID. Bukan rahasia.
+    user_id: int = 0
     # Pengaman endpoint tulis lapangan. Bawaan mati.
     avm_write_enabled: bool = False
     # Pengaman ganda: tulis AVM di production wajib disetujui eksplisit.
@@ -404,6 +416,9 @@ def load_config(
     avm_venue_id = _as_int(e, "AYO_AVM_VENUE_ID", AVM_VENUE_IDS[env_name])
     if avm_venue_id < 1:
         raise ConfigError("AYO_AVM_VENUE_ID minimal 1.")
+    user_id = _as_int(e, "AYO_USER_ID", USER_IDS[env_name])
+    if user_id < 0:
+        raise ConfigError("AYO_USER_ID tidak boleh negatif.")
     avm_write_enabled = _as_bool(e, "AVM_WRITE_ENABLED", False)
     avm_allow_production = _as_bool(e, "AVM_ALLOW_PRODUCTION", False)
     if avm_write_enabled and env_name == "production" and not avm_allow_production:
@@ -607,6 +622,7 @@ def load_config(
         avm_token_file=avm_token_file,
         avm_db_path=avm_db_path,
         avm_venue_id=avm_venue_id,
+        user_id=user_id,
         avm_write_enabled=avm_write_enabled,
         avm_allow_production=avm_allow_production,
         tenant_id=tenant_id,

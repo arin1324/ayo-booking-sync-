@@ -146,12 +146,14 @@ class AyoClient:
         field_ids: Sequence[int],
         timeout: float,
         token_provider: Callable[[], str],
+        user_id: int = 0,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._base_url = base_url
         self._venue_id = venue_id
         self._field_ids = tuple(field_ids)
         self._token_provider = token_provider
+        self._user_id = user_id
         self._client = client or httpx.AsyncClient(
             timeout=timeout, follow_redirects=False
         )
@@ -165,6 +167,9 @@ class AyoClient:
             ("date", date),
             ("mobile_token", token),
         ]
+        if self._user_id > 0:
+            # ID akun pemilik (AVM internal). Bukan rahasia.
+            params.append(("user_id", str(self._user_id)))
         params.extend(("field_ids[]", str(fid)) for fid in self._field_ids)
         return params
 

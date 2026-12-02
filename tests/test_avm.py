@@ -134,3 +134,25 @@ def test_empty_token_never_sends(mock: MockAyo):
     with pytest.raises(AvmError):
         client.save_field(UPDATE_FIELD)
     assert mock.requests == []
+
+
+def test_field_list_includes_user_id(mock: MockAyo):
+    """Baca AVM menyertakan mobile_token + user_id pengguna."""
+
+    mock.set_json({"error": False, "status_code": 200, "data": []})
+    client = AvmClient(
+        base_url=mock.root_url,
+        token_provider=lambda: TOKEN,
+        user_id=321105,
+    )
+    assert client.fetch_field_list(1330) == []
+    path = mock.requests[-1]
+    assert "user_id=321105" in path
+    assert "mobile_token=" in path
+
+
+def test_field_list_without_user_id_omits_param(mock: MockAyo):
+    mock.set_json({"error": False, "status_code": 200, "data": []})
+    client = AvmClient(base_url=mock.root_url, token_provider=lambda: TOKEN)
+    assert client.fetch_field_list(1330) == []
+    assert "user_id=" not in mock.requests[-1]

@@ -42,6 +42,34 @@ def _snapshot(conn) -> list[tuple]:
     return [tuple(r) for r in rows]
 
 
+def test_calendar_params_include_user_id():
+    """Baca kalender (AVM internal) menyertakan user_id bila dikonfigurasi."""
+
+    client = ayo_client.AyoClient(
+        base_url="http://contoh.test/path",
+        venue_id=1330,
+        field_ids=[1664],
+        timeout=1.0,
+        token_provider=lambda: "t",
+        user_id=321105,
+    )
+    params = dict(client._params(DATE, "t"))
+    assert params["user_id"] == "321105"
+    assert params["mobile_token"] == "t"
+
+
+def test_calendar_params_omit_user_id_when_zero():
+    client = ayo_client.AyoClient(
+        base_url="http://contoh.test/path",
+        venue_id=1330,
+        field_ids=[1664],
+        timeout=1.0,
+        token_provider=lambda: "t",
+    )
+    params = dict(client._params(DATE, "t"))
+    assert "user_id" not in params
+
+
 def test_valid_fetch_returns_data(conn, lampiran_a):
     with MockAyo() as mock:
         mock.set_json(lampiran_a)
