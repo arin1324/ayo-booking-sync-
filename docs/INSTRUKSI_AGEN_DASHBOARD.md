@@ -103,3 +103,34 @@ Tujuan: banyak pengguna tetap lancar tanpa membanjiri layanan/AYO.
    refetch saat halaman dibuka.
 6. Gunakan header `X-Response-Time-Ms` pada respons untuk memantau request yang
    lambat; hindari mengulang request yang sama berkali-kali dalam satu render.
+
+## 8. Pemetaan lapangan coaching → AYO (wajib eksplisit)
+
+Dropdown coaching boleh memakai master sendiri (`coaching_lapangan`, FK), tetapi
+**jangan pernah** memakai id/nama master coaching sebagai `field_id` AYO. Id
+coaching lokal (mis. 1,2,3) berbeda dari id AYO (`1664`+ sandbox, `10479`+
+production). Bila dikirim ke `POST /bookings`, layanan menolak `404 not_found`
+atau salah lapangan. Pencocokan lewat nama/token juga rapuh (nama bisa berubah).
+
+Rancangan:
+- Simpan pemetaan eksplisit per environment:
+  - tabel `coaching_lapangan_ayo (lapangan_id FK, env TEXT, ayo_field_id INTEGER)`
+    unik `(lapangan_id, env)`; atau
+  - kolom `ayo_field_id_sandbox` / `ayo_field_id_production` pada
+    `coaching_lapangan`.
+- Isi pemetaan dari `GET /fields` (admin memilih), **bukan** hardcode/tebak nama.
+- Cek ketersediaan: pakai `ayo_field_id` untuk `AYO_ENV` aktif.
+- Buat pesanan coaching → `POST /bookings` dengan:
+  `field_id = ayo_field_id`, `source_ref = <id pesanan coaching>`,
+  `confirm: true`, data pemesan. Simpan `order_detail_id`/`booking_id` hasilnya
+  ke pesanan coaching.
+- Bila pemetaan env aktif belum ada: **jangan menebak**; tandai pesanan
+  `pending`/blokir dengan pesan jelas sampai pemetaan diisi.
+- Cancel/replace memakai `order_detail_id` tersimpan; `source_ref` menjamin
+  idempotensi saat retry.
+- Pindah sandbox↔production: pilih pemetaan berdasarkan `AYO_ENV`; tidak perlu
+  ubah kode.
+
+Kontrak layanan yang mendukung: `GET /fields` (id/nama lingkungan aktif),
+`POST /bookings` (tolak `404 not_found` bila id bukan milik env aktif,
+`409 slot_taken` bila bentrok, `duplicate: true` bila `source_ref` diulang).
