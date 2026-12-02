@@ -122,9 +122,9 @@ Rancangan:
 - Isi pemetaan dari `GET /fields` (admin memilih), **bukan** hardcode/tebak nama.
 - Cek ketersediaan: pakai `ayo_field_id` untuk `AYO_ENV` aktif.
 - Buat pesanan coaching → `POST /bookings` dengan:
-  `field_id = ayo_field_id`, `source_ref = <id pesanan coaching>`,
+  `field_id = ayo_field_id`, `source_ref = coaching:<order_id>:<session_id>:<slot>`,
   `confirm: true`, data pemesan. Simpan `order_detail_id`/`booking_id` hasilnya
-  ke pesanan coaching.
+  ke sesi/slot coaching.
 - Bila pemetaan env aktif belum ada: **jangan menebak**; tandai pesanan
   `pending`/blokir dengan pesan jelas sampai pemetaan diisi.
 - Cancel/replace memakai `order_detail_id` tersimpan; `source_ref` menjamin
@@ -143,17 +143,23 @@ Kontrak layanan yang mendukung: `GET /fields` (id/nama lingkungan aktif),
   coaching/jasa coach).
 - **Coaching tanpa lapangan** → **jangan** kirim apa pun ke AYO.
 - Kirim **per sesi lapangan**, bukan per paket:
-  - satu sesi = satu reservasi; bila sesi melebihi satu slot
-    (`session_duration`), buat reservasi per slot (atau konfirmasi ke AYO bila
-    satu reservasi multi-jam diterima).
-  - `source_ref` per sesi: `coaching:<order_id>:<session_id>` (idempotensi).
-  - simpan `order_detail_id`/`booking_id` per sesi; cancel/reschedule per sesi.
+  - satu sesi = satu reservasi = satu slot; bila sesi melebihi satu slot
+    (`session_duration`), pecah menjadi beberapa baris sesi (satu per slot) atau
+    tambahkan tabel anak per slot — **jangan** menyimpan satu
+    `ayo_order_detail_id` untuk beberapa reservasi.
+  - `source_ref` unik **per reservasi slot**, bukan per sesi:
+    `coaching:<order_id>:<session_id>:<slot_index>` (atau `:<start_time>`).
+    Memakai `source_ref` sesi yang sama untuk dua slot akan dianggap
+    `duplicate: true` oleh layanan.
+  - simpan `order_detail_id`/`booking_id` per slot; cancel/reschedule per slot.
 - Tujuan AYO: mencatat pemakaian lapangan/okupansi agar slot tidak bisa
   dipesan lagi. Harga lapangan berasal dari DB internal dashboard; AYO hanya
   menerima porsi lapangan.
 - Saran struktur: `coaching_order` + `coaching_session(order_id, field_id NULL,
   date, start_time, end_time, field_price, ayo_order_detail_id, ayo_booking_id,
-  ayo_status)`.
+  ayo_status)`. Bila satu sesi lebih panjang dari satu slot, buat satu baris
+  `coaching_session` per slot (atau tabel anak `coaching_session_slot`) agar
+  setiap reservasi punya `order_detail_id` sendiri.
 
 ## 9. Daftar tugas dashboard (prioritas)
 
@@ -193,14 +199,16 @@ Langkah wajib:
    NULL, `field_price`, `ayo_order_detail_id`, `ayo_booking_id`, `ayo_status`.
 2. Saat sesi memakai lapangan: `POST /bookings` dengan `field_id` hasil
    pemetaan, `total_price = field_price`, `source_ref =
-   coaching:<order_id>:<session_id>`, `confirm: true`.
+   coaching:<order_id>:<session_id>:<slot_index>`, `confirm: true`.
+   Bila satu sesi memakai beberapa slot, **pecah menjadi beberapa baris sesi
+   (satu per slot)** atau gunakan tabel anak; `source_ref` harus unik per slot.
 3. Saat sesi tanpa lapangan: **tidak ada** panggilan ke AYO.
-4. Simpan `order_detail_id`/`booking_id`; status `ayo_pending` →
+4. Simpan `order_detail_id`/`booking_id` **per slot**; status `ayo_pending` →
    `ayo_created`/`ayo_failed`. Jangan tandai terbooking sebelum AYO sukses.
 5. Cancel/reschedule memakai `POST /bookings/{order_detail_id}/cancel` atau
-   `/replace`, bukan membuat booking baru.
-6. Retry dengan `source_ref` yang sama; `duplicate: true` berarti sudah pernah
-   dibuat, jangan kirim ulang.
+   `/replace`, bukan membuat booking baru; lakukan per slot.
+6. Retry dengan `source_ref` yang sama; `duplicate: true` berarti slot itu sudah
+   pernah dibuat, jangan kirim ulang.
 
 ### 9.4 Penanganan error yang harus dibedakan
 | Respons layanan | Tindakan dashboard |
