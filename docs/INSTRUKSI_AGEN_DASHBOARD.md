@@ -85,3 +85,21 @@ Yang perlu diperhatikan:
    `POST /fields/sync` sekali lalu ambil ID-nya dari `GET /fields`.
 4. Tulis lapangan bergerbang `AVM_WRITE_ENABLED` (production juga butuh
    `AVM_ALLOW_PRODUCTION`).
+
+## 7. Optimasi di sisi dashboard
+
+Tujuan: banyak pengguna tetap lancar tanpa membanjiri layanan/AYO.
+
+1. **`GET /fields` sekali per halaman** (bukan per ketikan, per komponen, atau
+   per baris). Simpan hasil di memori halaman selama halaman terbuka.
+2. **Cek ketersediaan harian**: gunakan
+   `GET /schedule/availability/day?date=...` (satu request per hari) alih-alih
+   memanggil per slot/per lapangan.
+3. **Debounce** input pencarian/pilihan (mis. 300–500 ms) sebelum memanggil API.
+4. **Interval polling wajar**: minimal 30–60 detik, atau pakai tombol refresh
+   manual. Jangan polling tiap detik.
+5. Jangan menyimpan daftar lapangan lintas mode di localStorage; API sudah
+   mengirim `Cache-Control: no-store`. Bila menyimpan, sertakan penanda mode dan
+   refetch saat halaman dibuka.
+6. Gunakan header `X-Response-Time-Ms` pada respons untuk memantau request yang
+   lambat; hindari mengulang request yang sama berkali-kali dalam satu render.
