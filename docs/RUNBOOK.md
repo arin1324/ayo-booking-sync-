@@ -107,9 +107,18 @@ dan berkas token AVM (venue kalender `AYO_VENUE_ID` tidak terpengaruh):
 `/fields/sync` dan tulis lapangan) memakai `AYO_AVM_DB_PATH`, bukan database
 utama. Jadi data lapangan venue uji `1330` tidak masuk `bookings.db` meskipun
 layanan dijalankan dengan `AYO_ENV=sandbox` dan `AYO_DB_PATH` menunjuk
-`bookings.db` (mis. CRM memakai data produksi). Database utama tetap dipakai
-untuk booking, pelanggan, jadwal, dan ketersediaan. Cadangkan juga
-`avm-sandbox.db` bila ingin menyimpan hasil uji lapangan.
+`bookings.db`. Cadangkan juga `avm-sandbox.db` bila ingin menyimpan hasil uji
+lapangan.
+
+**Mode tampilan = satu kumpulan data (2026-12-02).** Endpoint dashboard membaca
+`AYO_SERVE_DB_PATH`. Di `AYO_ENV=sandbox`, DB serve adalah
+`/var/lib/ayo-sync/sandbox.db` dan diisi sinkron **kalender AVM sandbox**
+(venue `1330`), sehingga lapangan + jadwal + booking + angka semuanya sandbox.
+Sementara itu scheduler tetap menyinkron **kalender produksi** ke
+`AYO_PRODUCTION_DB_PATH` (`bookings.db`). Karena itu `/health` di mode sandbox
+memuat blok `production_sync` (`status`, `auth_ok`, `last_success_at`) untuk
+memastikan data produksi tetap masuk. Di `AYO_ENV=production`, semuanya satu
+database (`bookings.db`).
 
 Aktifkan **sandbox** (contoh). **Pemilik sendiri yang menaruh token, jangan lewat chat:**
 

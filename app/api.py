@@ -13,6 +13,7 @@ import logging
 import sqlite3
 import threading
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import date as date_cls
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -36,7 +37,7 @@ from .ayo_avm import (
 from .ayo_client import AuthError, AyoClient, AyoError, FetchError, TokenFile
 from .ayo_openapi import OpenApiClient
 from .ayo_customer import CustomerClient
-from .config import Config
+from .config import AVM_VENUE_IDS, Config, USER_IDS
 from .crm import register_crm_routes
 from .field_payload import build_field_payload
 from .fields_sync import save_and_sync, sync_fields
@@ -748,6 +749,17 @@ async def _perform_create(
     return result
 
 
+def _field_ids(provider: db.Database) -> list[int]:
+    """ID lapangan dari tabel ``fields`` (dipakai sync AVM sandbox)."""
+    try:
+        rows = provider.conn().execute(
+            "SELECT field_id FROM fields ORDER BY field_id"
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    return [int(row[0]) for row in rows]
+
+
 def create_app(
     cfg: Config,
     *,
@@ -761,17 +773,19 @@ def create_app(
     ``client`` boleh diberikan (mis. klien mock) agar endpoint ketersediaan dapat
     mengambil ulang data tanpa jaringan.
     """
-    provider = database or db.Database(cfg.db_path)
-    # Kelola lapangan memakai database sendiri (lihat Config.avm_db_path): di
-    # production sama dengan database utama, di sandbox terpisah agar data
-    # lapangan venue uji (1330) tidak masuk database produksi.
-    avm_path = cfg.avm_db_path or cfg.db_path
+    # Tiga peran database:
+    # - serve: dibaca/ditulis dashboard (lapangan, jadwal, booking, CRM).
+    # - sync produksi: tujuan scheduler kalender produksi (selalu produksi).
+    # - lapangan (AVM): di sandbox berkas terpisah agar tidak mencampur.
     if database is not None:
-        avm_provider = database
-    elif avm_path == cfg.db_path:
-        avm_provider = provider
+        provider = avm_provider = prod_provider = database
     else:
-        avm_provider = db.Database(avm_path)
+        serve_path = cfg.serve_db_path or cfg.db_path
+        provider = db.Database(serve_path)
+        avm_path = cfg.avm_db_path or serve_path
+        avm_provider = provider if avm_path == serve_path else db.Database(avm_path)
+        prod_path = cfg.production_db_path or serve_path
+        prod_provider = provider if prod_path == serve_path else db.Database(prod_path)
     install_access_log_redaction(cfg.webhook_secret)
 
     @asynccontextmanager
@@ -788,38 +802,118 @@ def create_app(
         if avm_provider is not provider:
             # Database lapangan terpisah (sandbox): cukup tabel ``fields``.
             db.init_fields_schema(avm_provider.conn())
+        prod_conn = prod_provider.conn()
+        if prod_provider is not provider:
+            db.init_schema(prod_conn)
+
+        # Mode sandbox: dashboard memakai AVM sandbox sebagai sumber jadwal,
+        # sedangkan sync produksi tetap berjalan ke database produksi.
+        sandbox_display = (
+            cfg.env == "sandbox"
+            and start_scheduler
+            and client is None
+            and bool(cfg.sandbox_calendar_base_url)
+        )
+        serve_cfg = cfg
+        sandbox_client: AyoClient | None = None
+        if sandbox_display:
+            sandbox_ids = _field_ids(avm_provider)
+            if not sandbox_ids:
+                logger.warning(
+                    "AVM sandbox belum punya lapangan; jalankan POST /fields/sync"
+                )
+            serve_cfg = replace(
+                cfg,
+                base_url=cfg.sandbox_calendar_base_url,
+                venue_id=AVM_VENUE_IDS["sandbox"],
+                field_ids=tuple(sandbox_ids),
+                token_file=cfg.avm_token_file,
+                user_id=USER_IDS["sandbox"],
+            )
+            sandbox_client = AyoClient(
+                base_url=serve_cfg.base_url,
+                venue_id=serve_cfg.venue_id,
+                field_ids=serve_cfg.field_ids,
+                timeout=cfg.http_timeout,
+                token_provider=TokenFile(serve_cfg.token_file).read,
+                user_id=serve_cfg.user_id,
+            )
+
+        # Sync produksi selalu memakai venue/kredensial produksi, termasuk saat
+        # AYO_ENV=sandbox (dashboard sandbox tidak boleh mencampur produksi).
+        prod_cfg = (
+            replace(cfg, user_id=USER_IDS["production"])
+            if cfg.env == "sandbox"
+            else cfg
+        )
+        prod_client = client
+        if prod_client is None and start_scheduler:
+            prod_client = AyoClient(
+                base_url=prod_cfg.base_url,
+                venue_id=prod_cfg.venue_id,
+                field_ids=prod_cfg.field_ids,
+                timeout=cfg.http_timeout,
+                token_provider=TokenFile(prod_cfg.token_file).read,
+                user_id=prod_cfg.user_id,
+            )
+
         db.ensure_tenant(
             conn,
             tenant_id=cfg.tenant_id,
-            slug=f"venue-{cfg.venue_id}",
-            name=f"Venue {cfg.venue_id}",
-            venue_id=cfg.venue_id,
+            slug=f"venue-{serve_cfg.venue_id}",
+            name=f"Venue {serve_cfg.venue_id}",
+            venue_id=serve_cfg.venue_id,
             venue_code=cfg.venue_code,
             timezone=cfg.tz,
-            field_ids=",".join(str(fid) for fid in cfg.field_ids),
+            field_ids=",".join(str(fid) for fid in serve_cfg.field_ids),
             window_days=cfg.window_days,
             ts=clock.utc_iso(),
         )
-        stop_event = asyncio.Event()
-        task: asyncio.Task[None] | None = None
-        token_file = TokenFile(cfg.token_file)
-        ayo = client
-        if ayo is None and start_scheduler:
-            ayo = AyoClient(
-                base_url=cfg.base_url,
-                venue_id=cfg.venue_id,
-                field_ids=cfg.field_ids,
-                timeout=cfg.http_timeout,
-                token_provider=token_file.read,
-                user_id=cfg.user_id,
+        if prod_conn is not conn:
+            db.ensure_tenant(
+                prod_conn,
+                tenant_id=cfg.tenant_id,
+                slug=f"venue-{prod_cfg.venue_id}",
+                name=f"Venue {prod_cfg.venue_id}",
+                venue_id=prod_cfg.venue_id,
+                venue_code=cfg.venue_code,
+                timezone=cfg.tz,
+                field_ids=",".join(str(fid) for fid in prod_cfg.field_ids),
+                window_days=cfg.window_days,
+                ts=clock.utc_iso(),
             )
-        coordinator = (
-            FetchCoordinator(conn, ayo, cfg, token_file=token_file)
-            if ayo is not None
+
+        stop_event = asyncio.Event()
+        prod_task: asyncio.Task[None] | None = None
+        serve_task: asyncio.Task[None] | None = None
+
+        serve_client = sandbox_client or prod_client
+        serve_coordinator = (
+            FetchCoordinator(
+                conn,
+                serve_client,
+                serve_cfg,
+                token_file=TokenFile(serve_cfg.token_file),
+            )
+            if serve_client is not None
             else None
         )
+        if prod_conn is conn:
+            prod_coordinator = serve_coordinator
+        elif prod_client is not None:
+            prod_coordinator = FetchCoordinator(
+                prod_conn,
+                prod_client,
+                prod_cfg,
+                token_file=TokenFile(prod_cfg.token_file),
+            )
+        else:
+            prod_coordinator = None
+
         app.state.write_lock = (
-            coordinator.db_lock if coordinator is not None else threading.Lock()
+            serve_coordinator.db_lock
+            if serve_coordinator is not None
+            else threading.Lock()
         )
         # Kunci tulis lapangan: sama dengan kunci utama bila memakai database
         # yang sama (production), terpisah bila database lapangan sendiri.
@@ -827,17 +921,32 @@ def create_app(
             app.state.write_lock if avm_provider is provider else threading.Lock()
         )
         app.state.avail = AvailabilityService(
-            conn, cfg, coordinator=coordinator, token_file=token_file
+            conn,
+            serve_cfg,
+            coordinator=serve_coordinator,
+            token_file=TokenFile(serve_cfg.token_file),
         )
-        if start_scheduler and ayo is not None:
-            task = asyncio.create_task(
+        app.state.prod_db = prod_provider
+        if start_scheduler and prod_client is not None:
+            prod_task = asyncio.create_task(
+                scheduler_loop(
+                    prod_conn,
+                    prod_client,
+                    prod_cfg,
+                    token_file=TokenFile(prod_cfg.token_file),
+                    stop_event=stop_event,
+                    coordinator=prod_coordinator,
+                )
+            )
+        if start_scheduler and sandbox_client is not None:
+            serve_task = asyncio.create_task(
                 scheduler_loop(
                     conn,
-                    ayo,
-                    cfg,
-                    token_file=token_file,
+                    sandbox_client,
+                    serve_cfg,
+                    token_file=TokenFile(serve_cfg.token_file),
                     stop_event=stop_event,
-                    coordinator=coordinator,
+                    coordinator=serve_coordinator,
                 )
             )
 
@@ -875,7 +984,11 @@ def create_app(
                     cfg,
                     token_file=customer_token_file,
                     stop_event=stop_event,
-                    db_lock=coordinator.db_lock if coordinator is not None else None,
+                    db_lock=(
+                        serve_coordinator.db_lock
+                        if serve_coordinator is not None
+                        else None
+                    ),
                 )
             )
 
@@ -883,14 +996,15 @@ def create_app(
             yield
         finally:
             stop_event.set()
-            for background in (task, customer_task):
+            for background in (prod_task, serve_task, customer_task):
                 if background is not None:
                     try:
                         await asyncio.wait_for(background, timeout=5)
                     except asyncio.TimeoutError:
                         background.cancel()
-            if ayo is not None:
-                await ayo.aclose()
+            for owned in (sandbox_client, prod_client):
+                if owned is not None and owned is not client:
+                    await owned.aclose()
             if owns_customer_client and cust_client is not None:
                 await cust_client.aclose()
 
@@ -1005,12 +1119,45 @@ def create_app(
             )
             customers_block["last_full_sync_at"] = cust_last_full
 
+        # Di mode sandbox, laporkan juga kesehatan sync produksi (DB terpisah)
+        # supaya pemilik tahu data produksi tetap terkumpul.
+        production_block: dict[str, Any] | None = None
+        prod_db = getattr(request.app.state, "prod_db", None)
+        if (
+            app_cfg.env == "sandbox"
+            and prod_db is not None
+            and prod_db is not request.app.state.db
+        ):
+            try:
+                pconn = prod_db.conn()
+                p_auth = db.get_state(pconn, "auth_ok", "1", tenant_id=tenant) != "0"
+                p_last_raw = db.get_state(
+                    pconn, "last_success_at", tenant_id=tenant
+                )
+            except sqlite3.Error:
+                p_auth, p_last_raw = True, None
+            p_last = _parse_ts(p_last_raw)
+            if not p_auth:
+                p_status = "auth_failed"
+            elif p_last is None or (
+                now - p_last
+            ).total_seconds() > STALE_AFTER_SECONDS:
+                p_status = "stale"
+            else:
+                p_status = "ok"
+            production_block = {
+                "status": p_status,
+                "auth_ok": p_auth,
+                "last_success_at": p_last_raw,
+            }
+
         return {
             "status": status,
             "auth_ok": auth_ok,
             "last_success_at": last_success_raw,
             "baseline_done": baseline_done,
             "version": __version__,
+            "production_sync": production_block,
             "webhook": {
                 "enabled": app_cfg.webhook_enabled,
                 "last_received_at": last_webhook_at,

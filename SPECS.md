@@ -75,7 +75,10 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | `AYO_FIELD_IDS` | `10479,10480,10481,10482,10483,10484` | Pisahkan koma |
 | `AYO_TZ` | `Asia/Makassar` | Zona waktu venue (OD-2) |
 | `AYO_TOKEN_FILE` | `/etc/ayo-sync/mobile_token` | Isi: satu baris token. Dibaca saat dipakai (cache berdasarkan mtime) |
-| `AYO_DB_PATH` | mengikuti `AYO_ENV` (`sandbox` → `/var/lib/ayo-sync/sandbox.db`, `production` → `/var/lib/ayo-sync/bookings.db`) | Boleh ditimpa eksplisit; bawaan mengikuti `AYO_ENV` agar mode sandbox tidak mencampur data ke DB produksi |
+| `AYO_DB_PATH` | mengikuti `AYO_ENV` (`sandbox` → `/var/lib/ayo-sync/sandbox.db`, `production` → `/var/lib/ayo-sync/bookings.db`) | Database **produksi** (tujuan sync kalender produksi). Boleh ditimpa eksplisit |
+| `AYO_SERVE_DB_PATH` | `sandbox` → `/var/lib/ayo-sync/sandbox.db`; `production` → `AYO_DB_PATH` | Database **serve**: yang dibaca/ditulis dashboard (lapangan, jadwal, booking, CRM). Di sandbox selalu terpisah dari database produksi agar tampilan 100% sandbox |
+| `AYO_PRODUCTION_DB_PATH` | `sandbox` → `/var/lib/ayo-sync/bookings.db`; `production` → `AYO_DB_PATH` | Tujuan **sync kalender produksi**; tetap berjalan walau `AYO_ENV=sandbox` sehingga data produksi tidak berhenti terkumpul |
+| `AYO_SANDBOX_CALENDAR_BASE_URL` | `https://beta-1.ayodev.xyz/api/v2/venue_booking/path` | Kalender AVM sandbox (venue `1330`) sebagai sumber jadwal mode sandbox |
 | `AYO_API_KEY` | (wajib) | Minimal 32 karakter. Jika kosong atau pendek, aplikasi tidak boleh start |
 | `AYO_WINDOW_DAYS` | `30` | Hari ini sampai hari ke-29 |
 | `AYO_POLL_YESTERDAY` | `3600` | Detik |
@@ -232,6 +235,15 @@ baik sandbox maupun production — **hanya dipakai untuk CRUD booking**
 **AVM internal** dengan `mobile_token` + `user_id` pengguna (`AYO_USER_ID`).
 Layanan tidak memakai `list-fields`/`list-bookings` Open API untuk menyajikan
 data; keduanya hanya untuk diagnostik CLI.
+
+**Mode tampilan (serve vs sync produksi).** Endpoint dashboard membaca
+**DB serve** (`AYO_SERVE_DB_PATH`). Di `AYO_ENV=sandbox`, DB serve memakai
+`/var/lib/ayo-sync/sandbox.db` dan diisi sinkron kalender **AVM sandbox**
+(venue `1330`, token sandbox, `user_id` sandbox), sehingga lapangan, jadwal,
+booking, dan angka semuanya sandbox. Secara bersamaan, scheduler tetap
+menyinkron **kalender produksi** ke `AYO_PRODUCTION_DB_PATH`
+(`bookings.db`), jadi data produksi tidak pernah berhenti terkumpul. Di
+`AYO_ENV=production`, DB serve = DB produksi = satu database.
 
 Dokumen resmi: `docs/AYO_API_DOC.md` (Technical Documentation API v1.0).
 Dokumen vendor ini bertanda **CONFIDENTIAL** dan sengaja tidak di-commit
@@ -661,7 +673,7 @@ Format error:
   "customers": { "enabled": true, "auth_ok": true, "last_full_sync_at": "2026-11-23T00:00:00Z" } }
 ```
 
-`status`: `auth_failed` bila `auth_ok = 0`; `stale` bila tidak ada keberhasilan dalam 15 menit; selain itu `ok`. HTTP 200 untuk ketiganya; 503 hanya bila database tidak dapat diakses. `status` hanya menilai sinkronisasi **kalender**. Blok `customers` melaporkan sinkronisasi pelanggan secara terpisah (`enabled: false` bila dimatikan; `auth_ok` dan `last_full_sync_at` bernilai `null` bila belum pernah berjalan). `/health` tidak pernah memuat data pelanggan (termasuk jumlah).
+`status`: `auth_failed` bila `auth_ok = 0`; `stale` bila tidak ada keberhasilan dalam 15 menit; selain itu `ok`. HTTP 200 untuk ketiganya; 503 hanya bila database tidak dapat diakses. `status` hanya menilai sinkronisasi **kalender** pada DB serve. Blok `production_sync` (muncul di mode sandbox) melaporkan status sync kalender produksi di DB terpisah, sehingga pemilik tetap tahu data produksi terkumpul. Blok `customers` melaporkan sinkronisasi pelanggan secara terpisah (`enabled: false` bila dimatikan; `auth_ok` dan `last_full_sync_at` bernilai `null` bila belum pernah berjalan). `/health` tidak pernah memuat data pelanggan (termasuk jumlah).
 
 ### 7.2 `GET /fields`
 

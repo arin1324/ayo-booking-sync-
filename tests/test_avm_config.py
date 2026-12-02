@@ -161,6 +161,34 @@ def test_avm_db_path_separated_in_sandbox_only():
     assert custom.avm_db_path == "/tmp/lapangan.db"
 
 
+def test_serve_and_production_db_defaults():
+    """Mode sandbox: serve=sandbox.db, sync produksi=bookings.db (terpisah)."""
+
+    base = {"AYO_API_KEY": "z" * 32}
+
+    sandbox = load_config(base)
+    assert sandbox.serve_db_path == "/var/lib/ayo-sync/sandbox.db"
+    assert sandbox.production_db_path == "/var/lib/ayo-sync/bookings.db"
+    assert (
+        sandbox.sandbox_calendar_base_url
+        == "https://beta-1.ayodev.xyz/api/v2/venue_booking/path"
+    )
+
+    # Meski AYO_DB_PATH diarahkan ke produksi, DB serve sandbox tetap terpisah.
+    mixed = load_config({**base, "AYO_DB_PATH": "/var/lib/ayo-sync/bookings.db"})
+    assert mixed.serve_db_path == "/var/lib/ayo-sync/sandbox.db"
+    assert mixed.production_db_path == "/var/lib/ayo-sync/bookings.db"
+
+    # Production: serve = sync = database utama.
+    production = load_config({**base, "AYO_ENV": "production"})
+    assert (
+        production.serve_db_path
+        == production.production_db_path
+        == production.db_path
+        == "/var/lib/ayo-sync/bookings.db"
+    )
+
+
 def test_avm_banner_mati_and_aktif_without_secret():
     cfg_off = load_config(BASE_ENV)
     assert "MATI" in avm_banner(cfg_off)

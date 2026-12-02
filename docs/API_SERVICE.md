@@ -159,6 +159,7 @@ curl -s https://api.fitcitypadel.com/health
   "last_success_at": "2026-12-01T03:12:00Z",
   "baseline_done": true,
   "version": "1.0.0",
+  "production_sync": null,
   "webhook": {
     "enabled": false,
     "last_received_at": null,
@@ -174,10 +175,16 @@ curl -s https://api.fitcitypadel.com/health
 
 | Field | Arti |
 |---|---|
-| `status` | `ok` (data segar), `stale` (terlalu lama), `auth_failed` (token AYO ditolak) |
+| `status` | `ok` (data segar), `stale` (terlalu lama), `auth_failed` (token AYO ditolak) untuk DB serve |
 | `auth_ok` | `false` bila token kalender AYO ditolak |
 | `baseline_done` | `true` bila pengambilan awal 30 hari sudah selesai |
 | `last_success_at` | UTC; null bila belum pernah sukses |
+| `production_sync` | Di `AYO_ENV=sandbox`: status sync kalender produksi (`status`, `auth_ok`, `last_success_at`) di DB terpisah; `null` di production |
+
+> Di `AYO_ENV=sandbox`, seluruh endpoint dashboard (jadwal, booking, lapangan,
+> angka) membaca **database sandbox**; blok `production_sync` memastikan sync
+> produksi tetap berjalan. Ganti `AYO_ENV=production` untuk menampilkan data
+> produksi.
 
 ### 3.2 `GET /fields`
 

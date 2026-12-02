@@ -146,6 +146,12 @@ class Config:
     # memakai berkas terpisah agar data venue uji tidak mencampur database
     # produksi. Dapat ditimpa lewat AYO_AVM_DB_PATH.
     avm_db_path: str = ""
+    # DB serve (dibaca/ditulis dashboard) dan DB tujuan sync kalender
+    # produksi. Bisa sama (production) atau berbeda (sandbox).
+    serve_db_path: str = ""
+    production_db_path: str = ""
+    # Host kalender AVM sandbox (dipakai mode sandbox sebagai sumber tampilan).
+    sandbox_calendar_base_url: str = ""
     # Venue AVM (numerik), diturunkan dari AYO_ENV (lihat AVM_VENUE_IDS).
     # Bisa berbeda dari venue kalender (AYO_VENUE_ID).
     avm_venue_id: int = 0
@@ -567,15 +573,43 @@ def load_config(
     if not (0 <= crm_alias_min_score <= 1):
         raise ConfigError("CRM_ALIAS_MIN_SCORE harus antara 0 dan 1.")
 
-    # Database utama dan database kelola lapangan. Di production keduanya sama
-    # (lapangan nyata dipakai ketersediaan/jadwal); di sandbox lapangan memakai
-    # berkas terpisah agar data venue uji tidak mencampur database produksi,
-    # meskipun AYO_DB_PATH diarahkan ke bookings.db.
+    # Database utama (produksi) dan database kelola lapangan. Di production
+    # keduanya sama (lapangan nyata dipakai ketersediaan/jadwal); di sandbox
+    # lapangan memakai berkas terpisah agar data venue uji tidak mencampur
+    # database produksi, meskipun AYO_DB_PATH diarahkan ke bookings.db.
     db_path = (e.get("AYO_DB_PATH") or DB_PATHS[env_name]).strip()
+
+    # DB serve: yang dibaca/ditulis dashboard (lapangan, jadwal, booking, CRM).
+    # Sandbox memakai database terpisah agar tampilan 100% sandbox; production
+    # memakai database utama. Tidak terpengaruh AYO_DB_PATH.
+    serve_db_path = (e.get("AYO_SERVE_DB_PATH") or "").strip()
+    if not serve_db_path:
+        serve_db_path = (
+            db_path if env_name == "production" else DB_PATHS["sandbox"]
+        )
+
+    # DB tujuan sync kalender produksi: SELALU database produksi, termasuk saat
+    # AYO_ENV=sandbox, agar data booking produksi tetap terkumpul.
+    production_db_path = (e.get("AYO_PRODUCTION_DB_PATH") or "").strip()
+    if not production_db_path:
+        production_db_path = (
+            db_path if env_name == "production" else DB_PATHS["production"]
+        )
+
     avm_db_path = (e.get("AYO_AVM_DB_PATH") or "").strip()
     if not avm_db_path:
         avm_db_path = (
             db_path if env_name == "production" else AVM_DB_PATHS["sandbox"]
+        )
+
+    # Kalender AVM sandbox (venue 1330) untuk mode sandbox sebagai sumber
+    # tampilan. Diturunkan dari host AVM sandbox; dapat ditimpa.
+    sandbox_calendar_base_url = (
+        e.get("AYO_SANDBOX_CALENDAR_BASE_URL") or ""
+    ).strip()
+    if not sandbox_calendar_base_url:
+        sandbox_calendar_base_url = (
+            f"{AVM_HOSTS['sandbox']}/api/v2/venue_booking/path"
         )
 
     return Config(
@@ -585,6 +619,9 @@ def load_config(
         tz=(e.get("AYO_TZ") or "Asia/Makassar").strip(),
         token_file=calendar_token_file,
         db_path=db_path,
+        serve_db_path=serve_db_path,
+        production_db_path=production_db_path,
+        sandbox_calendar_base_url=sandbox_calendar_base_url,
         api_key=api_key,
         window_days=window_days,
         http_timeout=_as_float(e, "AYO_HTTP_TIMEOUT", 15.0),

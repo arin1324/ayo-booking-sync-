@@ -19,7 +19,8 @@ sudo ufw status                          # 22, 80, 443 dibuka; SSH tetap aktif
 variabel dobel dan tanpa baris variabel yang dikomentari. Sisanya memakai nilai
 bawaan `app/config.py` (daftar lengkap di SPECS §2). Kamu cukup mengisi satu
 rahasia (`AYO_API_KEY`); mode bawaannya sudah disiapkan untuk fase uji
-(`AYO_ENV=sandbox`) dengan database produksi (`bookings.db`).
+(`AYO_ENV=sandbox`). Di mode sandbox, dashboard membaca database sandbox,
+sementara sync kalender **produksi** tetap berjalan ke `bookings.db`.
 
 ```bash
 # 1) salin template ke tempat resmi
@@ -46,18 +47,18 @@ Bila `openssl` tidak ada: `sudo apt-get install -y openssl` (minta izin pemilik)
 
 ## 1a. Berpindah mode: ganti satu baris `AYO_ENV`
 
-`AYO_ENV` menentukan sekaligus host/venue/token lapangan, berkas database, dan
-izin tulis. **Kalender tetap production** (`AYO_CALENDAR_BASE_URL`); hanya
-lapangan (AVM) yang berpindah.
+`AYO_ENV` menentukan sekaligus host/venue/token lapangan, sumber jadwal, dan
+berkas database. **Sync kalender production tetap berjalan di kedua mode.**
 
-| `AYO_ENV` | Lapangan (AVM) | Database |
-| --- | --- | --- |
-| `sandbox` | `beta-1.ayodev.xyz`, venue `1330`, `avm_mobile_token.sandbox` | `/var/lib/ayo-sync/sandbox.db`; tabel `fields` di `/var/lib/ayo-sync/avm-sandbox.db` |
-| `production` | `api-new.ayo.co.id`, venue `3749`, token kalender `/etc/ayo-sync/mobile_token` | `/var/lib/ayo-sync/bookings.db` (termasuk tabel `fields`) |
+| `AYO_ENV` | Sumber tampilan (dashboard) | DB serve | DB sync produksi |
+| --- | --- | --- | --- |
+| `sandbox` | AVM sandbox `beta-1.ayodev.xyz`, venue `1330`, `avm_mobile_token.sandbox`, `user_id=321105` | `/var/lib/ayo-sync/sandbox.db`; tabel `fields` di `/var/lib/ayo-sync/avm-sandbox.db` | `/var/lib/ayo-sync/bookings.db` (tetap disinkron dari produksi) |
+| `production` | AVM produksi `api-new.ayo.co.id`, venue `3749`, token kalender, `user_id=1506075` | `/var/lib/ayo-sync/bookings.db` (termasuk tabel `fields`) | `/var/lib/ayo-sync/bookings.db` |
 
-Template `deploy/env.example` sengaja menulis `AYO_DB_PATH=/var/lib/ayo-sync/bookings.db`
-agar CRM memakai data produksi meski `AYO_ENV=sandbox` (fase uji tulis). Hapus
-baris itu untuk kembali ke database bawaan sesuai tabel di atas.
+`AYO_DB_PATH` = database **produksi** (tujuan sync). `AYO_SERVE_DB_PATH` =
+database yang dibaca dashboard; di sandbox bawaannya `sandbox.db` sehingga
+tampilan 100% sandbox. `AYO_PRODUCTION_DB_PATH` = tujuan sync produksi (bawaan
+`bookings.db`). Ketiganya opsional untuk ditimpa.
 
 ```bash
 sudo nano /etc/ayo-sync/env       # ubah AYO_ENV=sandbox <-> AYO_ENV=production
