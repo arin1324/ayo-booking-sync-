@@ -134,3 +134,22 @@ Rancangan:
 Kontrak layanan yang mendukung: `GET /fields` (id/nama lingkungan aktif),
 `POST /bookings` (tolak `404 not_found` bila id bukan milik env aktif,
 `409 slot_taken` bila bentrok, `duplicate: true` bila `source_ref` diulang).
+
+## 8.1 Aturan harga & pengiriman coaching ke AYO
+
+- **Coaching memakai lapangan** → kirim reservasi ke AYO dengan
+  `total_price` = **harga lapangan untuk sesi itu** (bukan harga paket
+  coaching/jasa coach).
+- **Coaching tanpa lapangan** → **jangan** kirim apa pun ke AYO.
+- Kirim **per sesi lapangan**, bukan per paket:
+  - satu sesi = satu reservasi; bila sesi melebihi satu slot
+    (`session_duration`), buat reservasi per slot (atau konfirmasi ke AYO bila
+    satu reservasi multi-jam diterima).
+  - `source_ref` per sesi: `coaching:<order_id>:<session_id>` (idempotensi).
+  - simpan `order_detail_id`/`booking_id` per sesi; cancel/reschedule per sesi.
+- Tujuan AYO: mencatat pemakaian lapangan/okupansi agar slot tidak bisa
+  dipesan lagi. Harga lapangan berasal dari DB internal dashboard; AYO hanya
+  menerima porsi lapangan.
+- Saran struktur: `coaching_order` + `coaching_session(order_id, field_id NULL,
+  date, start_time, end_time, field_price, ayo_order_detail_id, ayo_booking_id,
+  ayo_status)`.
