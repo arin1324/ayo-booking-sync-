@@ -80,22 +80,34 @@ Untuk sesi multi-slot, status harus per slot (`coaching_sesi_slot`), bukan per s
 
 `test_unduhan_xlsx_dan_template` harus lulus. Pulihkan `docs/Template_Upload_Internal_FitCity.xlsx` atau sesuaikan test. Jangan deploy dengan suite merah.
 
-### A7. Hapus name matching dan pesan "sampai namanya cocok"
+### A7. Form jadwal masih memakai master lokal, bukan `/fields`
 
 Gejala yang masih terlihat di dashboard:
 
 > "Lapangan A, Lapangan B, ... Lapangan F tidak ditemukan pada daftar lapangan layanan AYO (mode aktif), jadi statusnya Tidak diketahui sampai namanya cocok."
 
-Itu bukti kode masih memakai `coaching_lapangan` sebagai daftar dan mencocokkan **nama** lokal ke nama `/fields`. Wajib:
+Dari bundle `jadwalkan/page-*.js`, penyebabnya bukan pencocokan nama, melainkan:
 
-- Hapus seluruh pencocokan nama: `padananAyo`, normalisasi nama, `LIKE`, `lower(name)`, atau loop "cari yang namanya sama".
-- Dropdown dan availability memakai `GET /fields` (env dari `/meta`): value `field_id`, label `name` dari `/fields`.
-- Jangan memakai `lapangan_id` lokal atau nama sebagai `field_id` AYO.
-- Untuk sesi lama yang menyimpan `lapangan_id`: terjemahkan lewat `coaching_lapangan_ayo (lapangan_id, env)`. Tidak ada mapping → `mapping_missing` dan blokir; **jangan** fallback ke nama.
-- Hapus teks "sampai namanya cocok" dari UI dan kode.
+```js
+let ay = useMemo(() => T.courts.filter(a => a.aktif), [T.courts]);   // master lokal A–F
+let q  = useMemo(() => new Map(Object.entries(F).map(([e,n]) => [Number(e), n])), [F]); // pemetaan
+function N(a, e, n) { ... if (!s) { l.tidakDiketahui.add(a.lapangan_id); l.takDipantau.push(w(a)); } ... }
+```
+
+- `T.courts` = master lokal (6 baris A–F), bukan `GET /fields` (9 lapangan sandbox).
+- `F` = `pemetaan` dari `coaching_lapangan_ayo`, dan tabel itu **kosong** → semua lapangan masuk `takDipantau`.
+- Teks "sampai namanya cocok" **menyesatkan**; yang sebenarnya kurang adalah mapping, bukan nama.
+
+Wajib:
+
+- Dropdown dan availability memakai `GET /fields` (env dari `/meta`): value `field_id`, label `name` dari `/fields`. Hapus `T.courts` dari form ini.
+- Baris sesi menyimpan `field_id`, bukan `lapangan_id` lokal. Sesuaikan payload simpan, tabel `coaching_sesi_slot`, dan endpoint backend.
+- Availability dihitung dari `field_id`.
+- Untuk sesi lama yang masih menyimpan `lapangan_id`: terjemahkan lewat `coaching_lapangan_ayo (lapangan_id, env)`. Tidak ada mapping → `mapping_missing` dengan pesan yang benar; **jangan** fallback ke nama.
+- Hapus `takDipantau` dan teks "sampai namanya cocok" dari UI dan kode.
 - Jangan rename lapangan AYO/lokal agar namanya cocok; itu hanya menyembunyikan bug.
 
-**Kriteria terima:** mock `/fields` mengembalikan nama yang sama sekali berbeda dari `coaching_lapangan`; form tetap menampilkan semua field dan availability berjalan. Ada test yang gagal bila kode membandingkan nama.
+**Kriteria terima:** mock `/fields` mengembalikan 9 nama yang sama sekali berbeda dari `coaching_lapangan`; form tetap menampilkan semua 9 field dan availability berjalan tanpa mapping. Tidak ada pesan "sampai namanya cocok".
 
 ## B. Wajib diperbaiki, boleh menyusul setelah sandbox stabil
 
@@ -120,7 +132,7 @@ Kirim output nyata, bukan ringkasan klaim:
 5. `409 slot_taken` → sesi tidak tersimpan sebagai sukses.
 6. Grep log: tidak ada API key, token, signature, atau PII.
 7. `pytest` penuh hijau, `npm test`, `tsc`, dan `next build`.
-8. Grep name matching: `grep -rn "sampai namanya cocok\\|padananAyo\\|nama.*cocok" backend/ dashboard/` tidak menghasilkan kode aktif.
+8. Grep: `grep -rn "sampai namanya cocok\\|takDipantau\\|T\\.courts" backend/ dashboard/` tidak menghasilkan kode form jadwal.
 9. Screenshot form sandbox: 9 lapangan dari `/fields`, tanpa "Tidak diketahui", tanpa teks "sampai namanya cocok".
 
 Sertakan nama test baru dan file yang berubah per item A1–A7.
