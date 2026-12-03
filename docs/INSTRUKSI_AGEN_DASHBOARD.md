@@ -113,31 +113,38 @@ Tujuan: banyak pengguna tetap lancar tanpa membanjiri layanan/AYO.
 6. Gunakan header `X-Response-Time-Ms` pada respons untuk memantau request yang
    lambat; hindari mengulang request yang sama berkali-kali dalam satu render.
 
-## 8. Pemetaan lapangan coaching → AYO (wajib eksplisit)
+## 8. Sumber lapangan dan pemetaan coaching → AYO (wajib eksplisit)
 
-Dropdown coaching boleh memakai master sendiri (`coaching_lapangan`, FK), tetapi
-**jangan pernah** memakai id/nama master coaching sebagai `field_id` AYO. Id
-coaching lokal (mis. 1,2,3) berbeda dari id AYO (`1664`+ sandbox, `10479`+
-production). Bila dikirim ke `POST /bookings`, layanan menolak `404 not_found`
-atau salah lapangan. Pencocokan lewat nama/token juga rapuh (nama bisa berubah).
+**Sumber daftar lapangan untuk menjadwalkan = `GET /fields`** (atau mirror
+`ayo_fields` yang difilter `env` aktif), sama dengan menu Schedule. Jangan
+memakai `coaching_lapangan` sebagai sumber dropdown jadwal; master lokal itu
+hanya untuk harga/paket dan referensi data lama.
+
+`coaching_lapangan` boleh tetap ada untuk data bisnis (nama/harga/relasi paket),
+tetapi:
+- ID-nya lokal (1,2,3,...), bukan `field_id` AYO.
+- **Jangan pernah** memakai id/nama master coaching sebagai `field_id` AYO.
+  Bila dikirim ke `POST /bookings`, layanan menolak `404 not_found` atau salah
+  lapangan.
+- Jika paket/sesi lama masih menyimpan `lapangan_id` lokal, terjemahkan lewat
+  `coaching_lapangan_ayo` per environment.
+- Jika mapping tidak ada, blokir dengan pesan jelas; jangan fallback ke nama.
+  Pencocokan lewat nama/token rapuh (nama bisa berubah).
 
 Rancangan:
-- Simpan pemetaan eksplisit per environment:
-  - tabel `coaching_lapangan_ayo (lapangan_id FK, env TEXT, ayo_field_id INTEGER)`
-    unik `(lapangan_id, env)`; atau
-  - kolom `ayo_field_id_sandbox` / `ayo_field_id_production` pada
-    `coaching_lapangan`.
-- Isi pemetaan dari `GET /fields` (admin memilih), **bukan** hardcode/tebak nama.
-- Cek ketersediaan: pakai `ayo_field_id` untuk `AYO_ENV` aktif.
-- Buat pesanan coaching → `POST /bookings` dengan:
-  `field_id = ayo_field_id`, `source_ref = coaching:<order_id>:<sesi_id>:<slot>`,
-  `confirm: true`, data pemesan. Simpan `order_detail_id`/`booking_id` hasilnya
-  ke sesi/slot coaching.
-- Bila pemetaan env aktif belum ada: **jangan menebak**; tandai pesanan
-  `pending`/blokir dengan pesan jelas sampai pemetaan diisi.
+- `coaching_lapangan_ayo (lapangan_id FK, env TEXT, ayo_field_id INTEGER)`,
+  unik `(lapangan_id, env)` dan `(env, ayo_field_id)`.
+- Isi mapping dari `GET /fields` (admin memilih), **bukan** hardcode/tebak nama.
+- Dropdown dan cek ketersediaan memakai `field_id` dari `/fields` (env aktif).
+- Buat pesanan coaching → `POST /bookings` dengan
+  `field_id` dari `/fields` (atau `ayo_field_id` hasil mapping untuk paket
+  lama), `source_ref = coaching:<order_id>:<sesi_id>:<slot>`, `confirm: true`,
+  data pemesan. Simpan `order_detail_id`/`booking_id` per slot.
+- Bila mapping env aktif belum ada untuk paket lama: **jangan menebak**;
+  blokir dengan pesan jelas sampai pemetaan diisi.
 - Cancel/replace memakai `order_detail_id` tersimpan; `source_ref` menjamin
   idempotensi saat retry.
-- Pindah sandbox↔production: pilih pemetaan berdasarkan `AYO_ENV`; tidak perlu
+- Pindah sandbox↔production: pilih mapping berdasarkan `AYO_ENV`; tidak perlu
   ubah kode.
 
 Kontrak layanan yang mendukung: `GET /fields` (id/nama lingkungan aktif),
@@ -357,12 +364,16 @@ boleh tampil lintas environment**.
 
 ### 10.3 Alur pesanan coaching
 1. Server dashboard membaca `GET /meta` → `env`.
-2. Pilih kumpulan data `env` tersebut.
-3. Simpan `coaching_order`/`coaching_sesi`/`coaching_sesi_slot` dengan `env`
+2. Ambil daftar lapangan dari `GET /fields` (env aktif). Dropdown jadwal memakai
+   daftar ini, bukan `coaching_lapangan`.
+3. Pilih kumpulan data `env` tersebut.
+4. Jika paket lama merujuk `coaching_lapangan`, terjemahkan lewat
+   `coaching_lapangan_ayo`. Mapping tidak ada → blokir, jangan menebak.
+5. Simpan `coaching_order`/`coaching_sesi`/`coaching_sesi_slot` dengan `env`
    yang sama.
-4. Panggil `POST /bookings` hanya untuk sesi yang memakai lapangan.
-5. Simpan `order_detail_id`/`booking_id` pada baris `env` tersebut.
-6. Jika mode berubah di tengah proses: batalkan penulisan, jangan menyimpan
+6. Panggil `POST /bookings` hanya untuk sesi yang memakai lapangan.
+7. Simpan `order_detail_id`/`booking_id` pada baris `env` tersebut.
+8. Jika mode berubah di tengah proses: batalkan penulisan, jangan menyimpan
    hasil ke environment lain.
 
 ### 10.4 Saat mode berubah
