@@ -9,7 +9,7 @@ Jangan mengubah kontrak API layanan `ayo-sync`. Kalau menurutmu kontrak perlu be
 ## Aturan yang tidak boleh dilanggar
 
 1. Rahasia (`AYO_SYNC_API_KEY`, token, signature) tidak boleh muncul di kode, git, log, laporan, atau chat. Jangan pernah menyalin nilainya ke file atau output.
-2. **Satu mode = satu kumpulan data.** `env` hanya boleh berasal dari `GET /meta`. Jangan menebak dari `field_id`, nama lapangan, atau nilai lain.
+2. **Satu mode = satu kumpulan data.** `env` hanya boleh berasal dari `GET /meta`. Jangan menebak dari `field_id`, nama lapangan, atau nilai lain. Dashboard tidak punya `AYO_ENV` sendiri: bila layanan sandbox, seluruh dashboard memakai sandbox; bila layanan production, seluruh dashboard memakai production.
 3. Jangan menebak mapping lapangan. Tanpa mapping eksplisit, jangan panggil AYO.
 4. Jangan menghapus data coaching/pelanggan. Data lama hanya ditandai, bukan dihapus.
 5. Uji memakai mock. Jangan memanggil AYO asli tanpa persetujuan pemilik.

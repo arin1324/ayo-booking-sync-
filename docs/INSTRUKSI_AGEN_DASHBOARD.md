@@ -41,6 +41,16 @@ perpindahan mode (`AYO_ENV`) **tidak** memerlukan perubahan kode dashboard.
 8. **Verifikasi env saat sync lapangan.** Bandingkan `env` dari `GET /fields`
    (atau header `X-AYO-Env`) dengan `env` dari `GET /meta`. Jika berbeda,
    batalkan sync dan tampilkan error; jangan menulis mirror `ayo_fields`.
+9. **Dashboard tidak punya saklar env sendiri.** Satu-satunya sumber mode adalah
+   `GET /meta` dari layanan. Jangan menambahkan `AYO_ENV` di `.env` dashboard,
+   tombol pilih sandbox/production, atau default tersembunyi. Bila layanan
+   sandbox, seluruh dashboard (lapangan, jadwal, coaching, booking) memakai
+   sandbox; begitu layanan dipindah ke production, dashboard ikut tanpa
+   perubahan kode.
+10. **Mode dibaca ulang, bukan disimpan.** Ambil `GET /meta` minimal saat halaman
+   dibuka dan sebelum setiap penulisan. Jangan menyimpan `env` di cookie,
+   localStorage, atau cache lintas sesi; simpanan lama bisa membuat dashboard
+   menampilkan sandbox padahal layanan sudah production (atau sebaliknya).
 
 ## 3. Kontrak singkat
 
@@ -307,6 +317,8 @@ Langkah wajib:
 5. Pesanan coaching tanpa lapangan → tidak ada request booking ke layanan.
 6. Pindah `AYO_ENV` → daftar lapangan dan pemetaan ikut environment baru,
    tanpa deploy ulang dashboard.
+7. Tidak ada `AYO_ENV` (atau saklar mode lain) di konfigurasi dashboard;
+   `grep -rn "AYO_ENV" backend/ dashboard/` tidak menemukan variabel mode.
 
 
 ## 10. Isolasi data dashboard per environment (wajib)
