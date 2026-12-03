@@ -17,6 +17,15 @@ Jangan mengubah kontrak API layanan `ayo-sync`. Kalau menurutmu kontrak perlu be
 7. Jangan klaim "sudah teruji" tanpa output test. Bedakan mock, AYO asli, dan belum teruji.
 8. Jangan deploy dengan suite test merah.
 
+## Ruang lingkup
+
+Wajib mengikuti `env` dari `/meta`: **Schedule, Coaching, CRM, dan Penjualan**,
+termasuk submenu, dropdown, filter, export, dan laporan.
+
+**Dikecualikan:** menu **Dashboard** dan **Analisis** (crawler data publik AYO).
+Jangan mengubah sumber data, filter env, atau alurnya. Jangan memakai menu itu
+untuk menulis data operasional.
+
 ## A. Blocker — wajib selesai sebelum deploy
 
 ### A1. Fail-closed tanpa API key
@@ -112,7 +121,7 @@ Wajib:
 ## B. Wajib diperbaiki, boleh menyusul setelah sandbox stabil
 
 1. **Validasi mapping PUT**: `ayo_field_id` harus benar-benar ada di `ayo_fields` environment aktif. Unique `(lapangan_id, env)` dan `(env, ayo_field_id)`.
-2. **`env` di semua tabel AYO**: `coaching_sesi_slot`, `ayo_fields`, `ayo_sync_log`. Unique constraint dan composite FK harus menyertakan `env`.
+2. **`env` di semua tabel layanan internal**: `coaching_sesi_slot`, `ayo_fields`, `ayo_sync_log`, tabel CRM, tabel penjualan (paket/invoice/pembayaran), dan laporan turunannya. Unique constraint dan composite FK harus menyertakan `env`.
 3. **Jangan hardcode 60 menit.** Ambil `session_duration` per field dari `/fields`. Field 90 menit adalah satu slot, bukan dua.
 4. **Non-blocking**: simpan `ayo_pending`, proses lewat worker/retry, tampilkan status. Jangan menahan simpan sesi sampai AYO menjawab.
 5. **Log hygiene**: `ayo_sync_log` tidak boleh memuat token, signature, PII pelanggan, atau `X-API-Key`.
@@ -134,6 +143,7 @@ Kirim output nyata, bukan ringkasan klaim:
 7. `pytest` penuh hijau, `npm test`, `tsc`, dan `next build`.
 8. Grep: `grep -rn "sampai namanya cocok\\|takDipantau\\|T\\.courts" backend/ dashboard/` tidak menghasilkan kode form jadwal.
 9. Screenshot form sandbox: 9 lapangan dari `/fields`, tanpa "Tidak diketahui", tanpa teks "sampai namanya cocok".
+10. Bukti CRM/Penjualan: saat `/meta=sandbox`, daftar pelanggan/transaksi hanya berisi baris `env='sandbox'`; saat production, baris sandbox tidak terlihat. Sertakan query `SELECT env, COUNT(*) ... GROUP BY env` dan hasil UI.
 
 Sertakan nama test baru dan file yang berubah per item A1–A7.
 

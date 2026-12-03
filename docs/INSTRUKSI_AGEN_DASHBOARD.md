@@ -4,6 +4,23 @@ Dokumen ini untuk agen yang memelihara **aplikasi dashboard** (server terpisah),
 bukan layanan `ayo-sync`. Prinsipnya: **satu mode = satu kumpulan data**, dan
 perpindahan mode (`AYO_ENV`) **tidak** memerlukan perubahan kode dashboard.
 
+## 0. Ruang lingkup
+
+Aturan environment di dokumen ini berlaku untuk **menu layanan internal**:
+
+- Schedule
+- Coaching (termasuk jadwal, paket, sesi, mapping lapangan)
+- CRM
+- Penjualan
+
+Termasuk submenu, dropdown, filter, export, dan laporan di dalamnya. Semua wajib
+mengikuti `env` dari `GET /meta`.
+
+**Dikecualikan:** menu **Dashboard** dan **Analisis**. Keduanya adalah menu
+khusus yang mengambil data publik AYO untuk analisis. Jangan mengubah sumber
+data, filter env, atau alurnya berdasarkan dokumen ini. Menu itu juga tidak boleh
+dipakai untuk menulis data operasional.
+
 ## 1. Perilaku layanan (berlaku sama di sandbox dan production)
 
 - Layanan selalu menyajikan **satu lingkungan aktif**:
@@ -421,25 +438,31 @@ boleh tampil lintas environment**.
 5. Dua sesi bersamaan di environment sama → tidak ada booking ganda
    (`source_ref` unik per slot).
 
-### 10.6 Semua menu internal, bukan hanya jadwal
+### 10.6 Semua menu layanan internal, bukan hanya jadwal
 
-Berlaku untuk **seluruh menu** yang menampilkan data coaching/AYO: daftar
-lapangan, paket, sesi, pesanan, laporan, export, dan dropdown di dalamnya.
+Berlaku untuk **seluruh menu layanan internal**: Schedule, Coaching, CRM, dan
+Penjualan — termasuk submenu, dropdown, filter, export, dan laporan di dalamnya.
 Setiap query wajib `WHERE env = :active_env`; tidak ada tabel global yang boleh
 tampil di sandbox.
 
 | Menu | Sumber data |
 |---|---|
-| Lapangan | `/fields` atau `ayo_fields WHERE env` |
-| Paket | `coaching_paket WHERE env` |
-| Sesi | `coaching_sesi WHERE env` |
-| Pesanan | `coaching_order WHERE env` |
-| Laporan/export | query yang sama, `WHERE env` |
+| Schedule | `/schedule`, `/schedule/availability`, `/fields` |
+| Coaching — lapangan | `/fields` atau `ayo_fields WHERE env` |
+| Coaching — paket/sesi/pesanan | `coaching_paket`/`coaching_sesi`/`coaching_order` `WHERE env` |
+| CRM | tabel CRM `WHERE env`; jangan campur pelanggan sandbox dan production |
+| Penjualan | tabel penjualan `WHERE env`; termasuk paket, invoice, dan laporan |
 | Dropdown lapangan | `/fields` env aktif |
+| Export/laporan | query yang sama, `WHERE env` |
 
 `coaching_lapangan` global (6 baris A–F, tanpa `env`) **tidak boleh** menjadi
 sumber menu apa pun saat mode sandbox. Ganti dengan `/fields`, atau beri `env`
 dan isi 9 baris sandbox secara terpisah.
 
-Verifikasi: pindah env → semua menu berubah; sandbox tidak menampilkan baris
-production, dan sebaliknya.
+**Dikecualikan:** menu **Dashboard** dan **Analisis** (crawler data publik AYO).
+Jangan menambahkan filter env atau mengubah sumber datanya. Pastikan menu itu
+tidak dipakai untuk menulis data operasional.
+
+Verifikasi: pindah env → Schedule, Coaching, CRM, dan Penjualan berubah;
+sandbox tidak menampilkan baris production, dan sebaliknya. Dashboard/Analisis
+tetap seperti semula.
