@@ -94,7 +94,7 @@ Layanan memakai satu saklar `AYO_ENV`:
 
 | | `AYO_ENV=sandbox` | `AYO_ENV=production` |
 |---|---|---|
-| Sumber tampilan (dashboard) | AVM sandbox `beta-1.ayodev.xyz`, venue `1330` | AVM produksi `api-new.ayo.co.id`, venue `3749` |
+| Sumber tampilan (dashboard) | API AVM sandbox `beta-1.ayodev.xyz`, venue `1330` | API AVM produksi `api-new.ayo.co.id`, venue `3749` |
 | Lapangan (AVM) | sandbox, venue `1330` | produksi, venue `3749` |
 | Booking (Open API) | host sandbox AYO | host production AYO |
 | Database serve (dibaca dashboard) | `/var/lib/ayo-sync/sandbox.db` | `/var/lib/ayo-sync/bookings.db` |
@@ -106,6 +106,14 @@ Artinya: **satu mode = satu kumpulan data**. Di mode sandbox, seluruh tampilan
 tetap berjalan di latar ke `bookings.db` (terlihat di
 `/health.production_sync`). Di mode production, tampilan dan sync memakai
 `bookings.db`.
+
+Istilah yang dipakai di dokumen ini:
+
+- **AVM** = dashboard AYO untuk pemilik venue. Sandbox: `https://avm-sandbox.ayodev.xyz/`.
+- **API AVM** = API yang dipanggil layanan untuk data lapangan dan kalender internal.
+  Sandbox: `https://beta-1.ayodev.xyz/api/`. Layanan **tidak** membuka UI AVM.
+- **Open API** = API resmi untuk tulis booking. Sandbox: `https://sandbox.ayodev.xyz`.
+  Ini jalur `create-reservation`/`cancel-reservation`, terpisah dari API AVM.
 
 Tabel `fields` menyatu dengan DB serve, sehingga nama lapangan yang berubah di
 AYO ikut diperbarui oleh sync kalender pada `/fields` **dan** `/schedule`

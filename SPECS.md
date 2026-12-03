@@ -60,7 +60,7 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | `AYO_WRITE_ENABLED` | `false` | Pengaman tulis booking (`create-reservation`, `cancel-reservation`). Lewat API layanan: harus `true`, body memuat `"confirm": true` (production juga `"confirm_production": true`). Lewat CLI: `true` + `--confirm-write` (production juga `--confirm-production`) |
 | `AVM_WRITE_ENABLED` | `false` | Mengaktifkan **kelola lapangan** (tulis `venue-owner/venue-field`, §3.8, §7.9). Saat `AYO_ENV=production` juga wajib `AVM_ALLOW_PRODUCTION=true`, jika tidak aplikasi menolak start |
 | `AVM_ALLOW_PRODUCTION` | `false` | Pengaman ganda: menyetujui tulis AVM di `AYO_ENV=production` |
-| `AYO_AVM_BASE_URL` | host AVM sesuai `AYO_ENV` | Akar host AVM internal (tanpa path). Sandbox `https://beta-1.ayodev.xyz`, production `https://api-new.ayo.co.id` |
+| `AYO_AVM_BASE_URL` | host **API** AVM sesuai `AYO_ENV` | Akar host API AVM internal (tanpa path). Sandbox `https://beta-1.ayodev.xyz`, production `https://api-new.ayo.co.id`. Ini **bukan** UI AVM: UI sandbox ada di `https://avm-sandbox.ayodev.xyz/` (dikonfirmasi pemilik 2026-12-04) |
 | `AYO_AVM_TOKEN_FILE` | `/etc/ayo-sync/avm_mobile_token.sandbox` (sandbox), `/etc/ayo-sync/mobile_token` (production) | Berkas token sesi AVM (satu baris). Sandbox terpisah agar token uji tidak terpakai di production; **production memakai token kalender yang sama** (dikonfirmasi pemilik 2026-12-01). Izin 600, milik `ayo`. Tidak pernah di-log |
 | `AYO_AVM_VENUE_ID` | venue AVM sesuai `AYO_ENV` (`1330` sandbox, `3749` production) | ID venue numerik untuk AVM, **terpisah dari** `AYO_VENUE_ID` (kalender). Artinya memilih `AYO_ENV` otomatis memilih venue AVM yang benar, tanpa mengubah venue kalender |
 | `AYO_USER_ID` | `321105` (sandbox), `1506075` (production) | ID akun pemilik untuk parameter `user_id` pada panggilan **AVM internal** (baca kalender `reservations-calendar` & `field-list`). Bukan rahasia. Diturunkan dari `AYO_ENV`; dapat ditimpa |
@@ -78,7 +78,7 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | `AYO_DB_PATH` | mengikuti `AYO_ENV` (`sandbox` → `/var/lib/ayo-sync/sandbox.db`, `production` → `/var/lib/ayo-sync/bookings.db`) | Database **produksi** (tujuan sync kalender produksi). Boleh ditimpa eksplisit |
 | `AYO_SERVE_DB_PATH` | `sandbox` → `/var/lib/ayo-sync/sandbox.db`; `production` → `AYO_DB_PATH` | Database **serve**: yang dibaca/ditulis dashboard (lapangan, jadwal, booking, CRM). Di sandbox selalu terpisah dari database produksi agar tampilan 100% sandbox |
 | `AYO_PRODUCTION_DB_PATH` | `sandbox` → `/var/lib/ayo-sync/bookings.db`; `production` → `AYO_DB_PATH` | Tujuan **sync kalender produksi**; tetap berjalan walau `AYO_ENV=sandbox` sehingga data produksi tidak berhenti terkumpul |
-| `AYO_SANDBOX_CALENDAR_BASE_URL` | `https://beta-1.ayodev.xyz/api/v2/venue_booking/path` | Kalender AVM sandbox (venue `1330`) sebagai sumber jadwal mode sandbox |
+| `AYO_SANDBOX_CALENDAR_BASE_URL` | `https://beta-1.ayodev.xyz/api/v2/venue_booking/path` | Kalender lewat **API AVM** sandbox (venue `1330`) sebagai sumber jadwal mode sandbox |
 | `AYO_API_KEY` | (wajib) | Minimal 32 karakter. Jika kosong atau pendek, aplikasi tidak boleh start |
 | `AYO_WINDOW_DAYS` | `30` | Hari ini sampai hari ke-29 |
 | `AYO_POLL_YESTERDAY` | `3600` | Detik |

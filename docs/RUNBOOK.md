@@ -95,10 +95,12 @@ tempat aman terpisah dari database.
 Menambah/mengubah lapangan lewat layanan ini adalah **satu-satunya jalur tulis**
 ke AYO; dimatikan secara bawaan. Booking tetap hanya dibaca.
 
-**Satu saklar: `AYO_ENV`.** Memilihnya sekaligus menentukan host AVM, venue AVM,
-dan berkas token AVM (venue kalender `AYO_VENUE_ID` tidak terpengaruh):
+**Satu saklar: `AYO_ENV`.** Memilihnya sekaligus menentukan host API AVM, venue AVM,
+dan berkas token AVM (venue kalender `AYO_VENUE_ID` tidak terpengaruh). Istilah:
+**AVM** adalah dashboard AYO (sandbox `https://avm-sandbox.ayodev.xyz/`); layanan
+tidak membuka UI itu, melainkan memanggil **API AVM** di `beta-1.ayodev.xyz/api/`.
 
-| `AYO_ENV` | Host AVM | Venue AVM | Berkas token AVM | Database lapangan |
+| `AYO_ENV` | Host API AVM | Venue AVM | Berkas token AVM | Database lapangan |
 | --- | --- | --- | --- | --- |
 | `sandbox` | `beta-1.ayodev.xyz` | `1330` | `/etc/ayo-sync/avm_mobile_token.sandbox` | `/var/lib/ayo-sync/sandbox.db` (sama dengan DB serve) |
 | `production` | `api-new.ayo.co.id` | `3749` | `/etc/ayo-sync/mobile_token` (token kalender, sama) | sama dengan DB serve (`bookings.db`) |
