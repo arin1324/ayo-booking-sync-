@@ -150,7 +150,7 @@ Ini menggantikan asumsi bahwa `/meta` dan `/fields` pasti dari mode yang sama.
 Form **Jadwalkan Sesi** harus memakai daftar lapangan dari `GET /fields` (atau
 mirror `ayo_fields` yang difilter `env` aktif), sama dengan menu Schedule.
 Jangan memakai `coaching_lapangan` sebagai sumber dropdown jadwal; master lokal
-itu hanya untuk harga/paket dan referensi data lama.
+itu hanya untuk referensi paket/sesi dan data lama.
 
 Mapping `coaching_lapangan_ayo` hanya untuk menerjemahkan paket lama yang masih
 menyimpan `lapangan_id` lokal. Jika mapping tidak ada, blokir dengan pesan
