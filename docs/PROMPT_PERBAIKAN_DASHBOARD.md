@@ -152,6 +152,11 @@ mirror `ayo_fields` yang difilter `env` aktif), sama dengan menu Schedule.
 Jangan memakai `coaching_lapangan` sebagai sumber dropdown jadwal; master lokal
 itu hanya untuk referensi paket/sesi dan data lama.
 
+`coaching_lapangan` tidak punya `env`; jumlah lapangan sandbox dan production
+bisa berbeda (9 vs 6). Mapping `coaching_lapangan_ayo` hanya menerjemahkan baris
+lokal yang ada, jadi ia tidak bisa menampilkan lapangan sandbox yang tidak punya
+baris lokal. Sumber daftar tetap `/fields`, bukan master lokal.
+
 Mapping `coaching_lapangan_ayo` hanya untuk menerjemahkan paket lama yang masih
 menyimpan `lapangan_id` lokal. Jika mapping tidak ada, blokir dengan pesan
 `mapping_missing`; jangan fallback ke pencocokan nama dan jangan tampilkan

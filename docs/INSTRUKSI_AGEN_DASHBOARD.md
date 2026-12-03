@@ -130,6 +130,13 @@ Tujuan: banyak pengguna tetap lancar tanpa membanjiri layanan/AYO.
 memakai `coaching_lapangan` sebagai sumber dropdown jadwal; master lokal itu
 hanya untuk referensi paket/sesi dan data lama.
 
+`coaching_lapangan` **tidak memiliki `env`**, sedangkan jumlah dan nama lapangan
+bisa berbeda antar environment (contoh: sandbox 9 lapangan, production 6). Karena
+itu tabel ini tidak bisa menjadi sumber daftar jadwal: mapping hanya
+menerjemahkan baris yang sudah ada, ia tidak bisa memunculkan lapangan yang tidak
+ada di master. Kalau form memakai master lokal, lapangan sandbox yang tidak punya
+baris lokal tidak akan pernah tampil.
+
 `coaching_lapangan` boleh tetap ada untuk data bisnis (kode/nama/relasi paket),
 tetapi:
 - ID-nya lokal (1,2,3,...), bukan `field_id` AYO.
