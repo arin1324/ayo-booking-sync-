@@ -80,6 +80,23 @@ Untuk sesi multi-slot, status harus per slot (`coaching_sesi_slot`), bukan per s
 
 `test_unduhan_xlsx_dan_template` harus lulus. Pulihkan `docs/Template_Upload_Internal_FitCity.xlsx` atau sesuaikan test. Jangan deploy dengan suite merah.
 
+### A7. Hapus name matching dan pesan "sampai namanya cocok"
+
+Gejala yang masih terlihat di dashboard:
+
+> "Lapangan A, Lapangan B, ... Lapangan F tidak ditemukan pada daftar lapangan layanan AYO (mode aktif), jadi statusnya Tidak diketahui sampai namanya cocok."
+
+Itu bukti kode masih memakai `coaching_lapangan` sebagai daftar dan mencocokkan **nama** lokal ke nama `/fields`. Wajib:
+
+- Hapus seluruh pencocokan nama: `padananAyo`, normalisasi nama, `LIKE`, `lower(name)`, atau loop "cari yang namanya sama".
+- Dropdown dan availability memakai `GET /fields` (env dari `/meta`): value `field_id`, label `name` dari `/fields`.
+- Jangan memakai `lapangan_id` lokal atau nama sebagai `field_id` AYO.
+- Untuk sesi lama yang menyimpan `lapangan_id`: terjemahkan lewat `coaching_lapangan_ayo (lapangan_id, env)`. Tidak ada mapping → `mapping_missing` dan blokir; **jangan** fallback ke nama.
+- Hapus teks "sampai namanya cocok" dari UI dan kode.
+- Jangan rename lapangan AYO/lokal agar namanya cocok; itu hanya menyembunyikan bug.
+
+**Kriteria terima:** mock `/fields` mengembalikan nama yang sama sekali berbeda dari `coaching_lapangan`; form tetap menampilkan semua field dan availability berjalan. Ada test yang gagal bila kode membandingkan nama.
+
 ## B. Wajib diperbaiki, boleh menyusul setelah sandbox stabil
 
 1. **Validasi mapping PUT**: `ayo_field_id` harus benar-benar ada di `ayo_fields` environment aktif. Unique `(lapangan_id, env)` dan `(env, ayo_field_id)`.
@@ -103,8 +120,10 @@ Kirim output nyata, bukan ringkasan klaim:
 5. `409 slot_taken` → sesi tidak tersimpan sebagai sukses.
 6. Grep log: tidak ada API key, token, signature, atau PII.
 7. `pytest` penuh hijau, `npm test`, `tsc`, dan `next build`.
+8. Grep name matching: `grep -rn "sampai namanya cocok\\|padananAyo\\|nama.*cocok" backend/ dashboard/` tidak menghasilkan kode aktif.
+9. Screenshot form sandbox: 9 lapangan dari `/fields`, tanpa "Tidak diketahui", tanpa teks "sampai namanya cocok".
 
-Sertakan nama test baru dan file yang berubah per item A1–A6.
+Sertakan nama test baru dan file yang berubah per item A1–A7.
 
 ## D. Urutan deploy — jangan dibalik
 
