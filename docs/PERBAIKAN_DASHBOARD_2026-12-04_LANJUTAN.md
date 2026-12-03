@@ -93,6 +93,10 @@ Pastikan `coaching_sesi_slot` (bukan hanya `coaching_sesi`) menyimpan:
 - `source_ref` unik per slot;
 - `UNIQUE (sesi_id, slot_index)` dan `UNIQUE (env, source_ref)`.
 
+Cek bentrok sesi sendiri wajib `WHERE env = :active_env`; jangan membandingkan
+sesi sandbox dengan production. View `v_coaching_live`/`v_coaching_sheet` harus
+menyertakan `env` dan difilter; jangan dipakai lintas environment.
+
 Kirim `SHOW CREATE TABLE coaching_sesi_slot`. Jika `ayo_field_id` hanya ada di
 `coaching_sesi`, jelaskan mengapa cukup untuk sesi multi-slot. Sertakan test
 multi-slot dan retry idempoten.
