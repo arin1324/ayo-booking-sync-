@@ -517,3 +517,29 @@ def test_invalid_time_range_returns_422(make_config, mock, tmp_path):
         assert response.status_code == 422
         assert response.json()["error"]["code"] == "invalid_parameter"
     assert mock.requests == []
+
+
+def test_pesan_error_menyebut_nilai_waktu_yang_dikirim(make_config, mock, tmp_path):
+    """Pesan 422 memuat bentuk nilai yang ditolak agar dashboard mudah memperbaiki."""
+    app = _app(make_config, mock, tmp_path)
+    body = {**BOOKING_BODY, "end_time": "11.00"}
+    with TestClient(app) as client:
+        response = client.post("/bookings", json=body, headers=HEADERS)
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "invalid_parameter"
+    assert "11.00" in error["message"]
+    assert mock.requests == []
+
+
+def test_pesan_error_memendekkan_nilai_waktu_panjang(make_config, mock, tmp_path):
+    """Nilai panjang tidak boleh membanjiri pesan/log."""
+    app = _app(make_config, mock, tmp_path)
+    body = {**BOOKING_BODY, "end_time": "x" * 500}
+    with TestClient(app) as client:
+        response = client.post("/bookings", json=body, headers=HEADERS)
+    assert response.status_code == 422
+    message = response.json()["error"]["message"]
+    assert "..." in message
+    assert len(message) < 160
+    assert mock.requests == []

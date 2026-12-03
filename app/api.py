@@ -302,6 +302,20 @@ def _booking_hhmm(value: Any) -> str | None:
     return None if minutes is None else minutes_to_hhmm(minutes)
 
 
+def _brief_value(value: Any, limit: int = 32) -> str:
+    """Ringkas nilai yang ditolak untuk pesan error (tanpa rahasia, tanpa baris baru).
+
+    Dipakai hanya untuk parameter waktu: membantu pemanggil melihat bentuk nilai
+    yang dikirim (mis. ``'11.00'`` atau ``None``) tanpa mencatat isi permintaan.
+    """
+    if value is None:
+        return "None"
+    text = str(value).replace("\r", " ").replace("\n", " ").strip()
+    if len(text) > limit:
+        text = text[:limit] + "..."
+    return text
+
+
 def _validate_booking_payload(payload: dict[str, Any]) -> dict[str, Any]:
     """Validasi body create/replace; kembalikan nilai yang sudah dinormalisasi."""
     field_id = payload.get("field_id")
@@ -326,7 +340,10 @@ def _validate_booking_payload(payload: dict[str, Any]) -> dict[str, Any]:
             status_code=422,
             detail={
                 "code": "invalid_parameter",
-                "message": "Parameter 'start_time' harus berformat HH:MM.",
+                "message": (
+                    "Parameter 'start_time' harus berformat HH:MM. "
+                    f"Diterima: '{_brief_value(payload.get('start_time'))}'."
+                ),
             },
         )
     end = _booking_hhmm(payload.get("end_time"))
@@ -335,7 +352,10 @@ def _validate_booking_payload(payload: dict[str, Any]) -> dict[str, Any]:
             status_code=422,
             detail={
                 "code": "invalid_parameter",
-                "message": "Parameter 'end_time' harus berformat HH:MM.",
+                "message": (
+                    "Parameter 'end_time' harus berformat HH:MM. "
+                    f"Diterima: '{_brief_value(payload.get('end_time'))}'."
+                ),
             },
         )
     if parse_hhmm(end) <= parse_hhmm(start):
