@@ -162,6 +162,9 @@ tetapi:
   lapangan.
 - Jika paket/sesi lama masih menyimpan `lapangan_id` lokal, terjemahkan lewat
   `coaching_lapangan_ayo` per environment.
+- Jika tidak ada sesi/paket lama yang menyimpan `lapangan_id`, tabel mapping
+  boleh kosong; alur baru tidak membutuhkannya. Jangan membuat tab mapping hanya
+  untuk mengisi tabel kosong.
 - Jika mapping tidak ada, blokir dengan pesan jelas; jangan fallback ke nama.
   Pencocokan lewat nama/token rapuh (nama bisa berubah).
 

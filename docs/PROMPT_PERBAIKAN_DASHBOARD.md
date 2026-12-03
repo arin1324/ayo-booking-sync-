@@ -110,6 +110,8 @@ function N(a, e, n) { ... if (!s) { l.tidakDiketahui.add(a.lapangan_id); l.takDi
 Wajib:
 
 - Dropdown dan availability memakai `GET /fields` (env dari `/meta`): value `field_id`, label `name` dari `/fields`. Hapus `T.courts` dari form ini.
+- **Tidak perlu menambah tab mapping baru.** Kalau tab “Lapangan AYO” tidak ada di Coaching, jangan membuatnya untuk menutupi masalah ini; cukup ubah select agar membaca `/fields`.
+- Jika `SELECT COUNT(*) FROM coaching_sesi WHERE lapangan_id IS NOT NULL` = 0, **tidak ada data lama yang perlu mapping**. Jangan isi mapping dan jangan buat tab mapping; biarkan kosong.
 - Baris sesi menyimpan `field_id`, bukan `lapangan_id` lokal. Sesuaikan payload simpan, tabel `coaching_sesi_slot`, dan endpoint backend.
 - Availability dihitung dari `field_id`.
 - Untuk sesi lama yang masih menyimpan `lapangan_id`: terjemahkan lewat `coaching_lapangan_ayo (lapangan_id, env)`. Tidak ada mapping → `mapping_missing` dengan pesan yang benar; **jangan** fallback ke nama.
