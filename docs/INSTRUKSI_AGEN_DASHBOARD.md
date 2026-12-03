@@ -128,9 +128,9 @@ Tujuan: banyak pengguna tetap lancar tanpa membanjiri layanan/AYO.
 **Sumber daftar lapangan untuk menjadwalkan = `GET /fields`** (atau mirror
 `ayo_fields` yang difilter `env` aktif), sama dengan menu Schedule. Jangan
 memakai `coaching_lapangan` sebagai sumber dropdown jadwal; master lokal itu
-hanya untuk harga/paket dan referensi data lama.
+hanya untuk referensi paket/sesi dan data lama.
 
-`coaching_lapangan` boleh tetap ada untuk data bisnis (nama/harga/relasi paket),
+`coaching_lapangan` boleh tetap ada untuk data bisnis (kode/nama/relasi paket),
 tetapi:
 - ID-nya lokal (1,2,3,...), bukan `field_id` AYO.
 - **Jangan pernah** memakai id/nama master coaching sebagai `field_id` AYO.
@@ -144,6 +144,10 @@ tetapi:
 Rancangan:
 - `coaching_lapangan_ayo (lapangan_id FK, env TEXT, ayo_field_id INTEGER)`,
   unik `(lapangan_id, env)` dan `(env, ayo_field_id)`.
+- FK komposit `(env, ayo_field_id)` → `ayo_fields(env, field_id)` **wajib**.
+  Ini yang mencegah mapping menunjuk lapangan environment lain; jangan diganti
+  FK tunggal ke `field_id`.
+- `env` sebaiknya diberi `CHECK (env IN ('sandbox','production'))`.
 - Isi mapping dari `GET /fields` (admin memilih), **bukan** hardcode/tebak nama.
 - Dropdown dan cek ketersediaan memakai `field_id` dari `/fields` (env aktif).
 - Buat pesanan coaching → `POST /bookings` dengan
