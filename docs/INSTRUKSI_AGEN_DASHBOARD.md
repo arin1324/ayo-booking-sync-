@@ -379,6 +379,10 @@ Tabel yang wajib ter-scope:
 - `coaching_order`, `coaching_sesi`, `coaching_sesi_slot`
 - `coaching_lapangan_ayo` (pemetaan lapangan)
 - `ayo_fields` (cermin `GET /fields`)
+- `coaching_lapangan` **bila masih dipakai menu internal**; tabel ini global
+  (tanpa `env`) dan berisi 6 baris A–F, sehingga tidak boleh tampil di sandbox.
+  Pilih salah satu: beri `env`, atau ganti sumbernya dengan `/fields`/`ayo_fields`.
+- `coaching_paket` dan relasi paket→lapangan bila ada
 - referensi `ayo_order_detail_id`/`ayo_booking_id`
 - audit/retry log yang menyebut booking AYO
 
@@ -416,3 +420,26 @@ boleh tampil lintas environment**.
    lama.
 5. Dua sesi bersamaan di environment sama → tidak ada booking ganda
    (`source_ref` unik per slot).
+
+### 10.6 Semua menu internal, bukan hanya jadwal
+
+Berlaku untuk **seluruh menu** yang menampilkan data coaching/AYO: daftar
+lapangan, paket, sesi, pesanan, laporan, export, dan dropdown di dalamnya.
+Setiap query wajib `WHERE env = :active_env`; tidak ada tabel global yang boleh
+tampil di sandbox.
+
+| Menu | Sumber data |
+|---|---|
+| Lapangan | `/fields` atau `ayo_fields WHERE env` |
+| Paket | `coaching_paket WHERE env` |
+| Sesi | `coaching_sesi WHERE env` |
+| Pesanan | `coaching_order WHERE env` |
+| Laporan/export | query yang sama, `WHERE env` |
+| Dropdown lapangan | `/fields` env aktif |
+
+`coaching_lapangan` global (6 baris A–F, tanpa `env`) **tidak boleh** menjadi
+sumber menu apa pun saat mode sandbox. Ganti dengan `/fields`, atau beri `env`
+dan isi 9 baris sandbox secara terpisah.
+
+Verifikasi: pindah env → semua menu berubah; sandbox tidak menampilkan baris
+production, dan sebaliknya.
