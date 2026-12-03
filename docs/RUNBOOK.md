@@ -120,6 +120,11 @@ memuat blok `production_sync` (`status`, `auth_ok`, `last_success_at`) untuk
 memastikan data produksi tetap masuk. Di `AYO_ENV=production`, semuanya satu
 database (`bookings.db`).
 
+Setiap respons API mengirim header `X-AYO-Env`, dan `GET /fields` memuat
+`env` di body. Dashboard wajib mencocokkannya dengan `/meta` sebelum menulis
+mirror lapangan; jika berbeda, batalkan sync. Ini menutup celah bila layanan
+restart dengan mode lain di antara dua panggilan.
+
 Aktifkan **sandbox** (contoh). **Pemilik sendiri yang menaruh token, jangan lewat chat:**
 
 ```bash

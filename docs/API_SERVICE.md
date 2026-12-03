@@ -5,7 +5,8 @@ dan agen/aplikasi lain. Semua endpoint, parameter, dan bentuk respons di sini
 diambil dari kode `app/api.py` dan sudah diuji dengan mock (`pytest`).
 
 - Versi layanan: `1.0.0` (lihat `GET /health` → `version`)
-- Versi dokumen: 1.2 — 3 Desember 2026 (menambah `/meta`, header no-store, dan catatan idempotensi per slot)
+- Versi dokumen: 1.2 — 3 Desember 2026 (menambah `/meta`, header `no-store`,
+  `X-AYO-Env`, dan catatan idempotensi per slot)
 - Dokumen terkait: `SPECS.md` (spesifikasi), `docs/RUNBOOK.md` (operasional),
   `docs/API_CRM.md` (kebutuhan dashboard), `docs/AYO_API_DOC.md` (dokumen
   vendor AYO — **rahasia**, tidak di-commit).
@@ -82,8 +83,10 @@ Permintaan tambahan menunggu, bukan ditolak. Permintaan `POST /bookings` dan
 diproses berurutan agar dua pengguna tidak memesan slot yang sama.
 
 Semua respons API mengirim `Cache-Control: no-store` agar browser/proxy tidak
-menyajikan data mode lama, dan `X-Response-Time-Ms` berisi durasi pemrosesan
-dalam milidetik.
+menyajikan data mode lama, `X-Response-Time-Ms` berisi durasi pemrosesan dalam
+milidetik, dan `X-AYO-Env` berisi lingkungan aktif (`sandbox`/`production`).
+`GET /fields` juga memuat `env` di body. Dashboard wajib mencocokkan nilai ini
+dengan `/meta`; bila berbeda, batalkan sync dan tampilkan error.
 
 ### 1.6 Mode sandbox dan production
 
@@ -247,6 +250,7 @@ curl -s -H "X-API-Key: $KUNCI" \
 
 ```json
 {
+  "env": "sandbox",
   "fields": [
     {
       "field_id": 10479,
@@ -271,6 +275,11 @@ curl -s -H "X-API-Key: $KUNCI" \
 
 Tanpa `detail`, hanya `field_id`, `name`, `sport`, `session_duration`,
 `open_time`, `close_time`.
+
+`env` harus sama dengan `env` dari `/meta` dan header `X-AYO-Env`. Dashboard
+wajib membandingkannya sebelum menulis mirror `ayo_fields`; jika berbeda,
+batalkan sync. Ini menutup celah bila layanan restart dengan mode lain di
+antara panggilan `/meta` dan `/fields`.
 
 ### 3.3 `GET /schedule`
 

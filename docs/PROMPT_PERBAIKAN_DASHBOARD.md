@@ -137,3 +137,10 @@ Target deploy saat ini **sandbox saja**. Jangan menyentuh production.
 ## Format laporan akhir
 
 Gunakan urutan: **Dikerjakan / Bukti / Status pengujian / Risiko atau temuan / Butuh keputusan / Langkah berikutnya.** Bahasa Indonesia, ringkas, tanpa rahasia.
+
+## Pembaruan layanan (setelah prompt ini dibuat)
+
+`GET /fields` sekarang mengembalikan `env`, dan semua respons API mengirim
+header `X-AYO-Env`. Dashboard wajib membandingkan nilai itu dengan `env` dari
+`/meta` sebelum menulis mirror `ayo_fields`; jika berbeda, batalkan sync.
+Ini menggantikan asumsi bahwa `/meta` dan `/fields` pasti dari mode yang sama.

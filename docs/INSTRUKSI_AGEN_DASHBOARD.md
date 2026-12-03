@@ -19,7 +19,8 @@ perpindahan mode (`AYO_ENV`) **tidak** memerlukan perubahan kode dashboard.
   **dan** `/schedule` setelah request selesai. Perubahan yang dilakukan langsung
   di dashboard AYO (AVM) **tidak** otomatis terdeteksi; jalankan
   `POST /fields/sync` sekali untuk menyegarkan.
-- Semua respons API mengirim `Cache-Control: no-store`.
+- Semua respons API mengirim `Cache-Control: no-store` dan header
+  `X-AYO-Env` (lingkungan aktif). `GET /fields` juga memuat `env` di body.
 
 ## 2. Aturan wajib di dashboard
 
@@ -37,12 +38,15 @@ perpindahan mode (`AYO_ENV`) **tidak** memerlukan perubahan kode dashboard.
    ulangi. Jangan menganggap `unknown` = tersedia.
 6. **Jangan mencampur** data sandbox dan produksi dalam satu tampilan.
 7. **Jangan memanggil endpoint internal AYO** dari browser; cukup API layanan.
+8. **Verifikasi env saat sync lapangan.** Bandingkan `env` dari `GET /fields`
+   (atau header `X-AYO-Env`) dengan `env` dari `GET /meta`. Jika berbeda,
+   batalkan sync dan tampilkan error; jangan menulis mirror `ayo_fields`.
 
 ## 3. Kontrak singkat
 
 | Endpoint | Keterangan |
 |---|---|
-| `GET /fields` | `{ "fields": [ { "field_id", "name", "sport", "session_duration", "open_time", "close_time" } ] }` |
+| `GET /fields` | `{ "env": "sandbox", "fields": [ { "field_id", "name", "sport", "session_duration", "open_time", "close_time" } ] }` |
 | `GET /schedule/availability?date=YYYY-MM-DD&time=HH:MM[&duration][&field_id]` | `fields[].status`: `available`/`booked`/`past`/`unknown` |
 | `GET /schedule/availability/day?date=YYYY-MM-DD[&duration][&field_id]` | slot per jam |
 | `GET /schedule?from=&to=` | daftar booking (`field_name` sudah terisi) |

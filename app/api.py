@@ -1075,6 +1075,15 @@ def create_app(
         return response
 
     @app.middleware("http")
+    async def _env_header(request: Request, call_next: Any) -> Any:
+        """Tandai environment aktif agar dashboard bisa memverifikasi /meta."""
+        response = await call_next(request)
+        app_cfg = getattr(request.app.state, "cfg", None)
+        if app_cfg is not None:
+            response.headers["X-AYO-Env"] = app_cfg.env
+        return response
+
+    @app.middleware("http")
     async def _timing(request: Request, call_next: Any) -> Any:
         """Catat durasi request; tandai yang lambat untuk pemantauan antrean."""
         start = time.perf_counter()
@@ -1324,7 +1333,7 @@ def create_app(
                     }
                 )
             result.append(item)
-        return {"fields": result}
+        return {"env": app_cfg.env, "fields": result}
 
     # --- /fields/sync ----------------------------------------------------
     @app.post("/fields/sync", dependencies=[Depends(require_api_key)])

@@ -696,9 +696,14 @@ ada di `docs/API_SERVICE.md` §3.1a.
 ### 7.2 `GET /fields`
 
 ```json
-{ "fields": [ { "field_id": 10479, "name": "Lapangan A", "sport": "Padel",
+{ "env": "sandbox",
+  "fields": [ { "field_id": 10479, "name": "Lapangan A", "sport": "Padel",
                 "session_duration": 60, "open_time": "07:00", "close_time": "22:00" } ] }
 ```
+
+`env` dan header `X-AYO-Env` (ada di semua respons) menyatakan lingkungan aktif.
+Dashboard wajib mencocokkannya dengan `/meta` sebelum menulis mirror lapangan;
+bila berbeda, batalkan sync. Jangan menebak dari `field_id`.
 
 Dengan `detail=true`, tiap lapangan menambah kolom manajemen (M8):
 `description`, `base_price`, `strike_price`, `is_active`, `field_type`,
@@ -1175,7 +1180,7 @@ Test memakai `tests/mock_ayo.py` (server lokal yang meniru endpoint kalender, re
 | T37 | `PATCH /fields/{id}`: body form-urlencoded penuh (memuat `field_id`), nilai tak dikirim memakai baris lokal; field tak ada → 404 `not_found`; `AVM_WRITE_ENABLED=false` → 403 `write_disabled` tanpa memanggil AYO | M8 |
 | T38 | Pemetaan error AYO: `ayo_rejected` (422, pesan AYO), `ayo_auth_failed` (502), `ayo_no_access` (403); token AVM uji tidak muncul di log | M8 |
 | T39 | `GET /meta`: butuh kunci; `env`, `venue_id`, `fields_count`, dan saklar tulis sesuai mode/DB serve; tanpa kunci → 401 | M3/M8 |
-| T40 | Respons API mengirim `Cache-Control: no-store` dan `X-Response-Time-Ms` (diuji pada `GET /health`; middleware berlaku global) | M5 |
+| T40 | Respons API mengirim `Cache-Control: no-store`, `X-Response-Time-Ms`, dan `X-AYO-Env`; `GET /fields` memuat `env` yang sama dengan `/meta` | M3/M5 |
 
 Kriteria penerimaan per milestone:
 
