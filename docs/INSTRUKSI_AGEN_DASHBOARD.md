@@ -168,6 +168,23 @@ tetapi:
 - Jika mapping tidak ada, blokir dengan pesan jelas; jangan fallback ke nama.
   Pencocokan lewat nama/token rapuh (nama bisa berubah).
 
+### 8.2 Deprecasi `coaching_lapangan`
+
+`coaching_lapangan` dan `coaching_lapangan_ayo` adalah skema lama. Jika form
+sudah memakai `/fields` dan tidak ada sesi/paket lama yang menyimpan
+`lapangan_id`, keduanya tidak diperlukan lagi.
+
+Urutan penghapusan yang aman:
+
+1. Hapus semua kode yang membaca/menulis kedua tabel; deploy dan verifikasi.
+2. Pastikan `grep -rn "coaching_lapangan" backend/ dashboard/` tidak menemukan
+   query aktif.
+3. Backup database (khususnya kedua tabel) sebelum DDL.
+4. Drop `coaching_lapangan_ayo` lebih dulu (ada FK ke `coaching_lapangan`),
+   lalu `coaching_lapangan`.
+5. Hapus DDL kedua tabel dari `setup.sql`/migrasi agar tidak dibuat lagi.
+6. Jangan drop selama kode masih memakainya; halaman akan error.
+
 Rancangan:
 - `coaching_lapangan_ayo (lapangan_id FK, env TEXT, ayo_field_id INTEGER)`,
   unik `(lapangan_id, env)` dan `(env, ayo_field_id)`.
