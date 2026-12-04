@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS fields (
   image_id         INTEGER,
   images           TEXT,
   image_ids        TEXT,
+  deleted_at       TEXT,
   managed_at       TEXT,
   PRIMARY KEY (tenant_id, field_id)
 );
@@ -123,6 +124,7 @@ FIELD_EXTRA_COLUMNS = {
     "image_id": "INTEGER",
     "images": "TEXT",
     "image_ids": "TEXT",
+    "deleted_at": "TEXT",
     "managed_at": "TEXT",
 }
 

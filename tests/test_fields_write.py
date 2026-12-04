@@ -401,6 +401,106 @@ def test_update_unknown_field_is_404(make_config, mock, tmp_path):
         assert response.json()["error"]["code"] == "not_found"
 
 
+def test_delete_sends_flag_and_hides_local_field(make_config, mock, tmp_path):
+    state = {"data": [FIELD]}
+    mock.set_responder(_responder(state))
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        client.post("/fields/sync", headers={"X-API-Key": API_KEY})
+        state["after_save"] = []
+        response = client.delete("/fields/1686", headers={"X-API-Key": API_KEY})
+        assert response.status_code == 200
+        body = response.json()
+        assert body["deleted"] is True
+        assert body["local_marked"] is True
+
+        sent = urllib.parse.parse_qs(mock.last_body.decode("utf-8"))
+        assert sent["field_id"] == ["1686"]
+        assert sent["delete_field"] == ["true"]
+        assert sent["ordered_network_images[0][id]"] == ["2440"]
+
+        listing = client.get(
+            "/fields", params={"detail": "true"}, headers={"X-API-Key": API_KEY}
+        ).json()["fields"]
+        assert all(item["field_id"] != 1686 for item in listing)
+        assert (
+            client.get("/fields/1686", headers={"X-API-Key": API_KEY}).status_code
+            == 404
+        )
+        assert (
+            client.patch(
+                "/fields/1686",
+                headers={"X-API-Key": API_KEY},
+                json={"name": "X"},
+            ).status_code
+            == 404
+        )
+
+
+def test_delete_active_schedule_maps_to_409(make_config, mock, tmp_path):
+    message = (
+        "Tidak dapat menghapus lapangan karena masih memiliki jadwal aktif "
+        "pada 2026-12-05 12:00 - 13:00 (reservation)"
+    )
+    state = {"data": [FIELD]}
+    mock.set_responder(
+        _responder(
+            state,
+            save_body={"error": True, "message": message, "status_code": 403},
+        )
+    )
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        client.post("/fields/sync", headers={"X-API-Key": API_KEY})
+        response = client.delete("/fields/1686", headers={"X-API-Key": API_KEY})
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "field_has_active_schedule"
+        assert "jadwal aktif" in response.json()["error"]["message"]
+        # Gagal hapus: lapangan tetap tampil di daftar lokal.
+        listing = client.get(
+            "/fields", params={"detail": "true"}, headers={"X-API-Key": API_KEY}
+        ).json()["fields"]
+        assert any(item["field_id"] == 1686 for item in listing)
+
+
+def test_delete_write_disabled_returns_403(make_config, mock, tmp_path):
+    app = _app(make_config, mock, tmp_path, write=False)
+    with TestClient(app) as client:
+        response = client.delete("/fields/1686", headers={"X-API-Key": API_KEY})
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "write_disabled"
+    assert mock.requests == []
+
+
+def test_delete_unknown_field_is_404(make_config, mock, tmp_path):
+    state = {"data": [FIELD]}
+    mock.set_responder(_responder(state))
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.delete("/fields/9999", headers={"X-API-Key": API_KEY})
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "not_found"
+    assert mock.requests == []
+
+
+def test_sync_restores_field_that_still_exists_in_avm(make_config, mock, tmp_path):
+    state = {"data": [FIELD]}
+    mock.set_responder(_responder(state))
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        client.post("/fields/sync", headers={"X-API-Key": API_KEY})
+        state["after_save"] = []
+        client.delete("/fields/1686", headers={"X-API-Key": API_KEY})
+        # AVM masih mengembalikan lapangan (mis. hapus gagal di sisi lain):
+        # sinkron berikutnya harus memunculkannya kembali.
+        state["data"] = [FIELD]
+        client.post("/fields/sync", headers={"X-API-Key": API_KEY})
+        listing = client.get(
+            "/fields", params={"detail": "true"}, headers={"X-API-Key": API_KEY}
+        ).json()["fields"]
+        assert any(item["field_id"] == 1686 for item in listing)
+
+
 def test_ayo_payload_rejection_maps_to_422(make_config, mock, tmp_path):
     rejected = {"error": False, "message": "Wajib Upload Gambar", "status_code": 201}
     state = {"data": [FIELD]}

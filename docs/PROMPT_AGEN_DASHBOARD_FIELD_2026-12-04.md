@@ -13,7 +13,7 @@ Buat menu **Lapangan** yang terpisah dari Coaching, dengan route
 - daftar lapangan;
 - tambah lapangan;
 - edit lapangan;
-- hapus lapangan (**diblokir sementara — lihat §10**);
+- hapus lapangan (**permanen, dengan konfirmasi — lihat §10**);
 - sinkron ulang daftar dari **AVM**.
 
 Menu ini **hanya boleh memanggil API layanan `ayo-sync`**. Jangan memanggil AVM
@@ -63,7 +63,7 @@ yang diberikan pemilik. Semua endpoint butuh `X-API-Key` **di server**.
 | Sinkron ulang | `POST /fields/sync?detail=true` | Read-only ke AVM; satu request per lapangan |
 | Tambah | `POST /fields` | JSON atau `multipart/form-data` |
 | Ubah | `PATCH /fields/{field_id}` | JSON atau `multipart/form-data`; field yang tidak dikirim memakai nilai lokal |
-| Hapus permanen | **belum ada** | Jangan dipanggil; lihat §10 |
+| Hapus permanen | `DELETE /fields/{field_id}` | Tanpa body; 409 bila jadwal aktif |
 
 ### 5.1 `GET /meta`
 
@@ -476,41 +476,78 @@ Saat edit:
 - Setelah simpan, panggil ulang `GET /fields/{field_id}` dan
   `GET /fields?detail=true` untuk menampilkan hasil sebenarnya.
 
-## 10. Hapus permanen — DIBLOKIR sementara
+## 10. Hapus permanen
 
-Pemilik mengonfirmasi **AVM sandbox punya tombol hapus lapangan** dan meminta
-hapus permanen dari AVM, bukan sekadar nonaktif. Namun:
+Hapus permanen **sudah tersedia** lewat layanan, memakai API internal AVM
+(`delete_field=true` pada `venue-owner/venue-field`), bukan AYO Open API.
 
-- Layanan `ayo-sync` **belum punya endpoint hapus**.
-- Dokumentasi AVM yang diberikan baru mencakup daftar, detail, dan
-  tambah/ubah (`venue-owner/venue-field`).
-- Request API yang dipanggil tombol hapus AVM belum diketahui.
+### 10.1 Endpoint
 
-Karena itu:
+```http
+DELETE /fields/{field_id}
+X-API-Key: <kunci server Dashboard>
+```
 
-1. **Jangan** memanggil `DELETE /fields/{id}` (belum ada).
-2. **Jangan** memanggil endpoint AVM/AYO apa pun dari Dashboard.
-3. **Jangan** mengarang method/path hapus.
-4. Tampilkan tombol **Hapus** dalam keadaan **disabled** dengan keterangan
-   “Menunggu endpoint hapus AVM”.
-5. Sementara ini, sediakan **Nonaktifkan** lewat `PATCH /fields/{id}` dengan
-   `{"is_active": 0}` bila pemilik menyetujui; ini bukan hapus permanen.
+Tidak ada body. Layanan membangun payload lengkap dari baris lokal:
+`field_id`, `venue_id`, `name`, `description`, `sport_ids`, `field_type`,
+`field_mat_type`, `duration_per_session`, `base_price`, `specific_prices`,
+`is_active`, `delete_field=true`, `holiday_prices[...]`,
+`ordered_network_images[...]`, dan `mobile_token` AVM.
 
-Agar fitur hapus bisa dikerjakan, pemilik perlu memberikan **request API hapus
-dari AVM sandbox** (bukan dari AYO Open API):
+Jangan mengirim payload AVM dari Dashboard. Jangan memanggil AVM langsung.
 
-- method dan path (tanpa nilai `mobile_token`/`signature`);
-- `Content-Type`;
-- body/parameter yang dikirim (redaksi token);
-- bentuk respons sukses dan error;
-- apakah hapus permanen atau soft delete;
-- apakah gambar ikut terhapus.
+### 10.2 Respons sukses
 
-Cara aman mendapatkannya: buka AVM sandbox, aktifkan DevTools → Network, hapus
-**satu lapangan uji**, lalu salin method/path/body/respons. Jangan menyalin
-nilai token. Setelah itu layanan akan menambah endpoint hapus (mis. `DELETE
-/fields/{field_id}`) dan dokumen ini diperbarui. Baru setelah itu Dashboard
-boleh mengaktifkan tombol Hapus.
+```json
+{
+  "deleted": true,
+  "field_id": 1686,
+  "message": "Berhasil menghapus Data",
+  "synced": true,
+  "local_marked": true
+}
+```
+
+Setelah sukses: tutup dialog, hapus baris dari tabel, atau panggil ulang
+`GET /fields?detail=true`.
+
+### 10.3 Ditolak karena jadwal aktif
+
+AVM menolak hapus bila lapangan masih punya jadwal aktif. Layanan membalas:
+
+```json
+{
+  "error": {
+    "code": "field_has_active_schedule",
+    "message": "Tidak dapat menghapus lapangan karena masih memiliki jadwal aktif pada 2026-12-05 12:00 - 13:00 (reservation)"
+  }
+}
+```
+
+- HTTP `409`.
+- Tampilkan pesan tersebut apa adanya (bukan “gagal sistem”).
+- Jangan mengulang otomatis.
+- Arahkan pengguna membatalkan/memindahkan booking lebih dulu, lalu coba lagi.
+- Lapangan **tetap ada** dan tetap tampil.
+
+### 10.4 Error lain
+
+| HTTP | `code` | Tindakan |
+|---|---|---|
+| 403 | `write_disabled` | Nonaktifkan tombol hapus |
+| 404 | `not_found` | Segarkan daftar; lapangan sudah tidak ada |
+| 502 | `ayo_auth_failed` | Tampilkan token AVM bermasalah; jangan ulang agresif |
+| 502 | `ayo_unavailable` | Tampilkan gangguan sementara; sediakan coba lagi |
+
+### 10.5 UI
+
+- Tombol **Hapus** merah, hanya untuk pengguna yang berwenang.
+- Wajib dialog konfirmasi yang menyebut nama lapangan dan “permanen”.
+- Jangan sediakan undo.
+- Sediakan juga **Nonaktifkan** (`PATCH /fields/{id}` dengan
+  `{"is_active": 0}`) sebagai alternatif saat hapus ditolak karena jadwal
+  aktif.
+- Catat aksi di audit log Dashboard (siapa, kapan, `field_id`, nama).
 
 ## 11. Bukti yang wajib dikirim agen Dashboard
 
@@ -529,7 +566,9 @@ Jangan menyatakan selesai tanpa bukti berikut:
    `specific_prices`, `image_ids` — harus sama.
 8. Reorder gambar: before/after `image_ids` berubah, jumlah gambar tetap.
 9. `specific_prices` diisi lalu dibaca balik; nilainya sama.
-10. Tombol Hapus disabled dengan alasan yang benar; tidak ada request hapus.
+10. Hapus lapangan uji **tanpa jadwal aktif** → `200 deleted=true`; buktikan
+    lapangan hilang dari daftar. Hapus lapangan **dengan jadwal aktif** → `409
+    field_has_active_schedule`; lapangan tetap tampil.
 11. Nama test yang dijalankan dan jumlah lulus.
 12. `grep` bukti tidak ada `X-API-Key`/token di kode klien, log, atau test.
 
@@ -545,8 +584,8 @@ Jangan menyatakan selesai tanpa bukti berikut:
 - `specific_prices`/`holiday_prices` berbentuk sesuai AVM.
 - Mode sandbox/production tidak tercampur; `/meta` gagal → tulis diblokir.
 - Tidak ada rahasia di browser/log/test.
-- Hapus permanen tetap disabled sampai endpoint hapus AVM tersedia dan
-  disetujui.
+- Hapus permanen memakai `DELETE /fields/{field_id}`; konfirmasi jelas, dan
+  `409 field_has_active_schedule` ditampilkan apa adanya.
 
 ## 13. Cara menjawab
 

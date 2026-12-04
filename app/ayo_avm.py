@@ -98,6 +98,8 @@ def build_field_form(
     add("is_active", 1 if field.get("is_active", True) else 0)
     add("is_duplicate", field.get("is_duplicate", 0))
     add("is_web", "true" if field.get("is_web", True) else "false")
+    if field.get("delete_field"):
+        add("delete_field", "true")
     for index, item in enumerate(field.get("holiday_prices") or []):
         for key, value in item.items():
             add(f"holiday_prices[{index}][{key}]", value)
@@ -249,9 +251,6 @@ class AvmClient:
             raise AvmError(f"http_{status}")
 
         code = body_status_code(body)
-        if code in (401, 403):
-            raise AvmAuthError(f"body_{code}")
-
         message = str(body.get("message") or "")
         lowered = message.lower()
         if "hak akses" in lowered:
@@ -259,6 +258,16 @@ class AvmClient:
             raise AvmAccessError("no_venue_access")
         if "credential" in lowered or "token" in lowered:
             raise AvmAuthError("token_rejected")
+        if code in (401, 403):
+            # Body 401/403 dengan pesan bisnis (mis. "Tidak dapat menghapus
+            # lapangan karena masih memiliki jadwal aktif") bukan auth error.
+            if message and lowered not in (
+                "forbidden",
+                "unauthorized",
+                "unauthenticated",
+            ):
+                raise AvmPayloadError(message)
+            raise AvmAuthError(f"body_{code}")
         # AVM memakai ``error:false`` + ``status_code:201`` untuk penolakan
         # (mis. "Wajib Upload Gambar", "Terjadi kesalahan dengan sistem"),
         # jadi sukses HANYA bila ``error`` bukan true dan status 200.

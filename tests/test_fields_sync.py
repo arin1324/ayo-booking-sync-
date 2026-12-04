@@ -77,6 +77,9 @@ def test_init_schema_adds_missing_columns_to_old_table(tmp_path):
         "is_active",
         "is_web",
         "sport_ids",
+        "images",
+        "image_ids",
+        "deleted_at",
         "managed_at",
     } <= columns
     connection.close()

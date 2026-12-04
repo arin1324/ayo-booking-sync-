@@ -60,6 +60,7 @@ UPDATE fields SET
     image_id = COALESCE(?, image_id),
     images = COALESCE(?, images),
     image_ids = COALESCE(?, image_ids),
+    deleted_at = NULL,
     managed_at = ?,
     updated_at = ?
 WHERE tenant_id = ? AND field_id = ?
@@ -373,6 +374,29 @@ def remember_field_extras(
         f"UPDATE fields SET {assignments}, updated_at = ? "
         "WHERE tenant_id = ? AND field_id = ?"
     )
+    if lock is None:
+        with conn:
+            return conn.execute(sql, params).rowcount
+    with lock:
+        with conn:
+            return conn.execute(sql, params).rowcount
+
+
+def mark_field_deleted(
+    conn: sqlite3.Connection,
+    field_id: int,
+    *,
+    tenant_id: int,
+    ts: str,
+    lock: threading.Lock | None = None,
+) -> int:
+    """Tandai lapangan terhapus lokal setelah AVM mengonfirmasi hapus."""
+
+    sql = (
+        "UPDATE fields SET deleted_at = ?, is_active = 0, updated_at = ? "
+        "WHERE tenant_id = ? AND field_id = ?"
+    )
+    params = (ts, ts, tenant_id, field_id)
     if lock is None:
         with conn:
             return conn.execute(sql, params).rowcount

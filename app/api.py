@@ -43,6 +43,7 @@ from .config import AVM_VENUE_IDS, Config, USER_IDS
 from .crm import register_crm_routes
 from .field_payload import build_field_payload
 from .fields_sync import (
+    mark_field_deleted,
     remember_field_extras,
     save_and_sync,
     sync_field_detail,
@@ -341,12 +342,19 @@ def _avm_http_error(exc: Exception) -> HTTPException:
             },
         )
     if isinstance(exc, AvmPayloadError):
+        message = exc.safe_message or "Permintaan ditolak AYO."
+        lowered = message.lower()
+        if "jadwal aktif" in lowered or "tidak dapat menghapus" in lowered:
+            return HTTPException(
+                status_code=409,
+                detail={
+                    "code": "field_has_active_schedule",
+                    "message": message,
+                },
+            )
         return HTTPException(
             status_code=422,
-            detail={
-                "code": "ayo_rejected",
-                "message": exc.safe_message or "Permintaan ditolak AYO.",
-            },
+            detail={"code": "ayo_rejected", "message": message},
         )
     if isinstance(exc, AvmError):
         return HTTPException(
@@ -565,7 +573,8 @@ def _require_field(
     """
     for conn in conns:
         row = conn.execute(
-            "SELECT 1 FROM fields WHERE tenant_id = ? AND field_id = ?",
+            "SELECT 1 FROM fields WHERE tenant_id = ? AND field_id = ? "
+            "AND deleted_at IS NULL",
             (tenant_id, field_id),
         ).fetchone()
         if row is not None:
@@ -946,7 +955,8 @@ def _field_ids(provider: db.Database) -> list[int]:
     """ID lapangan dari tabel ``fields`` (dipakai sync AVM sandbox)."""
     try:
         rows = provider.conn().execute(
-            "SELECT field_id FROM fields ORDER BY field_id"
+            "SELECT field_id FROM fields WHERE deleted_at IS NULL "
+            "ORDER BY field_id"
         ).fetchall()
     except sqlite3.Error:
         return []
@@ -1435,7 +1445,8 @@ def create_app(
             conn = request.app.state.avm_db.conn()
             fields_count = int(
                 conn.execute(
-                    "SELECT COUNT(*) FROM fields WHERE tenant_id = ?",
+                    "SELECT COUNT(*) FROM fields WHERE tenant_id = ? "
+                    "AND deleted_at IS NULL",
                     (app_cfg.tenant_id,),
                 ).fetchone()[0]
             )
@@ -1461,7 +1472,8 @@ def create_app(
             "description, base_price, strike_price, specific_prices, holiday_prices, "
             "special_notes, is_active, is_duplicate, is_web, field_type, "
             "field_mat_type, sport_ids, image_id, images, image_ids, managed_at "
-            "FROM fields WHERE tenant_id = ? ORDER BY field_id",
+            "FROM fields WHERE tenant_id = ? AND deleted_at IS NULL "
+            "ORDER BY field_id",
             (app_cfg.tenant_id,),
         ).fetchall()
         result: list[dict[str, Any]] = []
@@ -1496,7 +1508,8 @@ def create_app(
             )
         conn = request.app.state.avm_db.conn()
         row = conn.execute(
-            "SELECT field_id FROM fields WHERE tenant_id = ? AND field_id = ?",
+            "SELECT field_id FROM fields WHERE tenant_id = ? AND field_id = ? "
+            "AND deleted_at IS NULL",
             (app_cfg.tenant_id, field_id),
         ).fetchone()
         if row is None:
@@ -1516,7 +1529,8 @@ def create_app(
         except AyoError as exc:
             raise _avm_http_error(exc) from None
         row = conn.execute(
-            "SELECT * FROM fields WHERE tenant_id = ? AND field_id = ?",
+            "SELECT * FROM fields WHERE tenant_id = ? AND field_id = ? "
+            "AND deleted_at IS NULL",
             (app_cfg.tenant_id, field_id),
         ).fetchone()
         return {
@@ -1673,7 +1687,8 @@ def create_app(
         _require_write(app_cfg)
         conn = request.app.state.avm_db.conn()
         row = conn.execute(
-            "SELECT * FROM fields WHERE tenant_id = ? AND field_id = ?",
+            "SELECT * FROM fields WHERE tenant_id = ? AND field_id = ? "
+            "AND deleted_at IS NULL",
             (app_cfg.tenant_id, field_id),
         ).fetchone()
         if row is None:
@@ -1726,6 +1741,66 @@ def create_app(
             "field_id": field_id,
             "message": body.get("message"),
             "synced": summary is not None,
+        }
+
+    @app.delete("/fields/{field_id}", dependencies=[Depends(require_api_key)])
+    async def delete_field(field_id: int, request: Request) -> Any:
+        """Hapus permanen lapangan lewat AVM (``delete_field=true``)."""
+
+        app_cfg: Config = request.app.state.cfg
+        _require_write(app_cfg)
+        conn = request.app.state.avm_db.conn()
+        row = conn.execute(
+            "SELECT * FROM fields WHERE tenant_id = ? AND field_id = ? "
+            "AND deleted_at IS NULL",
+            (app_cfg.tenant_id, field_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "not_found", "message": "Lapangan tidak ditemukan."},
+            )
+        field = build_field_payload(
+            {},
+            venue_id=app_cfg.avm_venue_id,
+            field_id=field_id,
+            base=_row_to_base(row),
+        )
+        field["delete_field"] = True
+        try:
+            async with request.app.state.ayo_sem:
+                body, summary, _ = await db.run_blocking(
+                    _save_field_blocking,
+                    app_cfg,
+                    request.app.state.avm_db,
+                    request.app.state.avm_write_lock,
+                    field,
+                    [],
+                    False,
+                    None,
+                )
+                try:
+                    marked = await db.run_blocking(
+                        mark_field_deleted,
+                        conn,
+                        field_id,
+                        tenant_id=app_cfg.tenant_id,
+                        ts=clock.utc_iso(),
+                        lock=request.app.state.avm_write_lock,
+                    )
+                except sqlite3.Error:
+                    logger.warning(
+                        "gagal menandai lapangan terhapus field_id=%s", field_id
+                    )
+                    marked = 0
+        except AyoError as exc:
+            raise _avm_http_error(exc) from None
+        return {
+            "deleted": True,
+            "field_id": field_id,
+            "message": body.get("message"),
+            "synced": summary is not None,
+            "local_marked": marked > 0,
         }
 
     # --- /bookings (tulis lewat Open API resmi) ---------------------------

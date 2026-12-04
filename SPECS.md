@@ -364,21 +364,31 @@ mis. `[12]`), `field_type`, `field_mat_type`, `duration_per_session`,
   saat update belum diuji ke AVM asli.
 - `specific_prices`/`holiday_prices` dinormalisasi agar `field_id` dan
   `venue_id` selalu menunjuk ke lapangan/venue target.
+- **Hapus:** endpoint yang sama dengan tambahan `delete_field=true` dan payload
+  lengkap. `DELETE /fields/{field_id}` di layanan membangun payload dari baris
+  lokal. AVM menolak bila masih ada jadwal aktif (`error:true`,
+  `status_code:403`, pesan "Tidak dapat menghapus lapangan ..."); layanan
+  memetakannya ke `409 field_has_active_schedule`. Setelah sukses baris lokal
+  ditandai `deleted_at` (tidak dihapus fisik) dan `is_active=0`; sinkron
+  berikutnya membersihkan tanda itu bila lapangan masih ada di AVM.
 
 `field-list` tidak memuat `specific_prices`/`holiday_prices`/`special_notes`/
 `is_duplicate`/`is_web`. Layanan menyimpannya di tabel `fields` saat dikirim
 dashboard, lalu memakai nilai lokal itu untuk update parsial berikutnya agar
 tidak mengirim daftar kosong dan mengosongkan harga di AVM.
 
-**Klasifikasi respons** (`AvmClient._parse`): HTTP 401/403 atau body
-`status_code` 401/403 → `AvmAuthError`; pesan "Hak Akses" → `AvmAccessError`
-(token sah, tanpa akses venue); `error:true` **atau** `status_code` bukan 200 →
-`AvmPayloadError` (pesan AYO aman ditampilkan). Sukses **hanya** bila `error`
-bukan `true` **dan** `status_code` 200. Respons create tidak memuat `field_id`
-baru; ID baru ditebak dengan membandingkan `field-list` sebelum/sesudah simpan.
+**Klasifikasi respons** (`AvmClient._parse`): HTTP 401/403 → `AvmAuthError`;
+body `status_code` 401/403 dengan pesan auth/kosong → `AvmAuthError`; body
+401/403 dengan pesan bisnis (mis. hapus ditolak karena jadwal aktif) →
+`AvmPayloadError`; pesan "Hak Akses" → `AvmAccessError` (token sah, tanpa akses
+venue); `error:true` **atau** `status_code` bukan 200 → `AvmPayloadError`
+(pesan AYO aman ditampilkan). Sukses **hanya** bila `error` bukan `true`
+**dan** `status_code` 200. Respons create tidak memuat `field_id` baru; ID baru
+ditebak dengan membandingkan `field-list` sebelum/sesudah simpan.
 
-**Pengaman tulis:** `AVM_WRITE_ENABLED=false` (bawaan) → `POST /fields` dan
-`PATCH /fields/{field_id}` menjawab `403 write_disabled` tanpa memanggil AYO.
+**Pengaman tulis:** `AVM_WRITE_ENABLED=false` (bawaan) → `POST /fields`,
+`PATCH /fields/{field_id}`, dan `DELETE /fields/{field_id}` menjawab
+`403 write_disabled` tanpa memanggil AYO.
 Di `AYO_ENV=production`, `AVM_WRITE_ENABLED=true` tanpa `AVM_ALLOW_PRODUCTION=true`
 membuat aplikasi **menolak start**.
 
@@ -415,6 +425,7 @@ CREATE TABLE IF NOT EXISTS fields (
   image_id         INTEGER,                       -- gambar utama (lama)
   images           TEXT,                          -- JSON array objek images[] AVM
   image_ids        TEXT,                          -- JSON array ID gambar berurutan
+  deleted_at       TEXT,                          -- UTC ISO 8601 'Z'; NULL = tampil
   managed_at       TEXT                           -- UTC ISO 8601 'Z'
 );
 

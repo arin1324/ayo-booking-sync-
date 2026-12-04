@@ -143,7 +143,8 @@ class AvailabilityService:
     ) -> list[tuple[int, sqlite3.Row | None]]:
         rows = self.conn.execute(
             "SELECT field_id, name, sport, session_duration, open_time, close_time "
-            "FROM fields WHERE tenant_id = ? ORDER BY field_id",
+            "FROM fields WHERE tenant_id = ? AND deleted_at IS NULL "
+            "ORDER BY field_id",
             (self.cfg.tenant_id,),
         ).fetchall()
         by_id = {row["field_id"]: row for row in rows}

@@ -99,6 +99,13 @@ def test_build_field_form_writes_holiday_boolean_lowercase():
     assert form["holiday_prices[0][is_deleted_all]"] == "false"
 
 
+def test_build_field_form_includes_delete_field():
+    form = dict(
+        build_field_form({**UPDATE_FIELD, "delete_field": True}, mobile_token=TOKEN)
+    )
+    assert form["delete_field"] == "true"
+
+
 def test_create_sends_multipart_with_image(mock: MockAyo):
     mock.set_json({"error": False, "message": "Berhasil menyimpan Data", "status_code": 200})
     _client(mock.root_url).save_field(
@@ -132,6 +139,22 @@ def test_body_403_is_auth_error(mock: MockAyo):
     mock.set_json({"error": True, "message": "The Credential is Invalid", "status_code": 403})
     with pytest.raises(AvmAuthError):
         _client(mock.root_url).save_field(UPDATE_FIELD)
+
+
+def test_body_403_business_message_is_payload_error(mock: MockAyo):
+    mock.set_json(
+        {
+            "error": True,
+            "message": (
+                "Tidak dapat menghapus lapangan karena masih memiliki jadwal "
+                "aktif pada 2026-12-05 12:00 - 13:00 (reservation)"
+            ),
+            "status_code": 403,
+        }
+    )
+    with pytest.raises(AvmPayloadError) as excinfo:
+        _client(mock.root_url).save_field({**UPDATE_FIELD, "delete_field": True})
+    assert "jadwal aktif" in excinfo.value.safe_message
 
 
 def test_body_201_no_access_is_access_error(mock: MockAyo):

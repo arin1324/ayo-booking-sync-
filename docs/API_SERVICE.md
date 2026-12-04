@@ -709,11 +709,42 @@ Error penting: `404 not_found` (lapangan tidak ada di tabel lokal),
 `422 image_required` (lapangan belum punya gambar dan tidak ada `image`/
 `image_ids`), `422 too_many_images` (lebih dari 10 gambar).
 
-> **Hapus permanen belum tersedia.** AVM sandbox punya tombol hapus, tetapi
-> request API-nya belum terdokumentasi di layanan ini. Jangan memanggil
-> `DELETE /fields/{id}` atau mengarang endpoint AVM. Sementara ini gunakan
-> `PATCH` dengan `{"is_active": 0}` untuk menonaktifkan lapangan. Setelah
-> request hapus AVM diketahui, layanan akan menambah endpoint hapus.
+### 4.4 `DELETE /fields/{field_id}`
+
+Hapus permanen lapangan lewat **API internal AVM**, bukan AYO Open API. Body
+tidak diperlukan; layanan membangun payload lengkap dari baris lokal dan
+mengirim `delete_field=true` ke `venue-owner/venue-field`.
+
+```bash
+curl -s -X DELETE -H "X-API-Key: $KUNCI" \
+  "https://api.fitcitypadel.com/fields/1686"
+```
+
+```json
+{
+  "deleted": true,
+  "field_id": 1686,
+  "message": "Berhasil menghapus Data",
+  "synced": true,
+  "local_marked": true
+}
+```
+
+- Butuh `AVM_WRITE_ENABLED=true` (sama seperti create/update).
+- AVM **menolak** hapus bila lapangan masih punya jadwal aktif. Layanan
+  mengembalikan `409 field_has_active_schedule` dengan pesan AVM, misalnya
+  “Tidak dapat menghapus lapangan karena masih memiliki jadwal aktif …”.
+  Booking tersebut harus dibatalkan/dipindahkan lebih dulu.
+- Setelah AVM sukses, baris lokal ditandai `deleted_at` (bukan dihapus fisik),
+  `is_active=0`, dan disembunyikan dari `GET /fields`, `GET /fields/{id}`,
+  `PATCH`, serta pencarian ketersediaan.
+- Bila `POST /fields/sync` berikutnya masih menemukan lapangan itu di AVM,
+  tanda `deleted_at` dibersihkan dan lapangan tampil kembali.
+- `synced=false`/`local_marked=false` berarti AVM sudah menghapus tetapi cache
+  lokal gagal diperbarui; jalankan `POST /fields/sync?detail=true`.
+
+Error penting: `403 write_disabled`, `404 not_found`,
+`409 field_has_active_schedule`, `502 ayo_auth_failed`/`ayo_unavailable`.
 
 ---
 
