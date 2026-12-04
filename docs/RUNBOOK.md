@@ -183,6 +183,25 @@ curl -s -H "X-API-Key: <kunci>" http://127.0.0.1:8000/fields
 curl -s http://127.0.0.1:8000/health | grep -o '"production_sync":{[^}]*}'
 ```
 
+### Status uji tulis booking sandbox (4 Des 2026)
+
+Dikonfirmasi **pemilik** (bukan hasil pengujian agen):
+
+- Penjadwalan sesi coaching dari Dashboard berhasil membuat reservasi lewat
+  Open API sandbox (`create-reservation`), dan reservasi itu tampil di AVM
+  sandbox (`https://avm-sandbox.ayodev.xyz/`).
+- `booking_id` di Dashboard **sama** dengan yang terlihat di AVM sandbox.
+  Artinya Open API sandbox dan AVM sandbox memakai data yang sama di sandbox —
+  bukan dua kumpulan data terpisah.
+- Nama pemesan yang dikirim = **nama peserta** (keputusan pemilik), sama dengan
+  yang tampil di Dashboard.
+
+Belum diverifikasi dari sisi layanan (menunggu bukti): baris `booking_writes`,
+`ayo_sync_log` sukses, dan penyimpanan `order_detail_id` **per slot** di
+`coaching_sesi_slot`. Tanpa bukti per slot, cancel/reschedule per slot belum
+boleh dianggap siap. Tulis **production** belum diuji dan tetap menunggu
+kredensial + persetujuan pemilik.
+
 ## Aturan yang tidak boleh dilanggar
 
 - Rahasia tidak pernah masuk git/log/chat/laporan. Jangan mencetak URL AYO lengkap.

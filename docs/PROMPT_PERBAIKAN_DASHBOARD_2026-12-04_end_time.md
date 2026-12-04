@@ -172,3 +172,22 @@ Test tambahan yang diminta:
 
 Setelah ini, kemungkinan penolakan berikutnya hanya dari AYO
 (`ayo_rejected`) atau slot (`slot_taken`) — bukan lagi bentuk payload.
+
+---
+
+## Status akhir (dikonfirmasi pemilik, 4 Des 2026)
+
+- Penjadwalan sesi coaching dari Dashboard **berhasil** membuat reservasi lewat
+  Open API sandbox, dan reservasi tampil di AVM sandbox
+  (`https://avm-sandbox.ayodev.xyz/`).
+- `booking_id` di Dashboard **sama** dengan `booking_id` di AVM sandbox.
+- **Keputusan nama pemesan:** `user.name` memakai **nama peserta** (sama dengan
+  yang tampil di Dashboard). Pertahankan konvensi ini; jangan ganti ke nama
+  pembeli atau label netral tanpa persetujuan pemilik.
+- `end_time` sudah `HH:MM`, `total_price` bulat, dan `kode` di `ayo_sync_log`
+  sudah memakai `error.code` dari layanan.
+
+Yang masih diminta (belum dikirim): bukti **per slot** —
+`SHOW CREATE TABLE ayo.coaching_sesi_slot` dan isinya, untuk memastikan
+`order_detail_id`/`booking_id` tersimpan di tiap slot agar cancel/reschedule
+per slot aman.
