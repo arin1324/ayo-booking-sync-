@@ -66,7 +66,16 @@ def test_init_schema_adds_missing_columns_to_old_table(tmp_path):
     db.init_schema(connection)  # menambah kolom yang belum ada
     db.init_schema(connection)  # idempoten
     columns = {row[1] for row in connection.execute("PRAGMA table_info(fields)")}
-    assert {"base_price", "is_active", "sport_ids", "managed_at"} <= columns
+    assert {
+        "base_price",
+        "specific_prices",
+        "holiday_prices",
+        "special_notes",
+        "is_active",
+        "is_web",
+        "sport_ids",
+        "managed_at",
+    } <= columns
     connection.close()
 
 
@@ -92,6 +101,42 @@ def test_upsert_updates_existing_row(conn):
     assert row["name"] == "Lapangan D Baru"
     assert row["base_price"] == 275000
     assert row["managed_at"] == TS2
+
+
+def test_upsert_stores_price_details(conn):
+    listing = {
+        **FIELD,
+        "specific_prices": [{"day": 1, "price": 200000}],
+        "holiday_prices": [{"date": "2026-12-25", "price": 300000}],
+        "special_notes": "catatan harga",
+        "is_duplicate": 1,
+        "is_web": False,
+    }
+    upsert_fields(conn, [listing], ts=TS, tenant_id=1)
+    row = _row(conn)
+    assert row["specific_prices"] == '[{"day":1,"price":200000}]'
+    assert row["holiday_prices"] == '[{"date":"2026-12-25","price":300000}]'
+    assert row["special_notes"] == "catatan harga"
+    assert row["is_duplicate"] == 1
+    assert row["is_web"] == 0
+
+
+def test_upsert_preserves_price_details_when_listing_omits_them(conn):
+    listing = {
+        **FIELD,
+        "specific_prices": [{"day": 1, "price": 200000}],
+        "holiday_prices": [{"date": "2026-12-25", "price": 300000}],
+        "special_notes": "catatan harga",
+        "is_web": False,
+    }
+    upsert_fields(conn, [listing], ts=TS, tenant_id=1)
+    # field-list berikutnya tidak memuat kunci harga khusus; nilai lama harus tetap.
+    upsert_fields(conn, [{**FIELD, "name": "Lapangan D Baru"}], ts=TS2, tenant_id=1)
+    row = _row(conn)
+    assert row["specific_prices"] == '[{"day":1,"price":200000}]'
+    assert row["holiday_prices"] == '[{"date":"2026-12-25","price":300000}]'
+    assert row["special_notes"] == "catatan harga"
+    assert row["is_web"] == 0
 
 
 def test_upsert_reads_sports_and_desc_points(conn):
@@ -188,6 +233,25 @@ def test_endpoint_sync_success_and_detail(make_config, mock, tmp_path):
             "open_time": "00:00",
             "close_time": "23:59",
         }
+
+
+def test_endpoint_detail_exposes_price_details(make_config, mock, tmp_path):
+    field = {
+        **FIELD,
+        "specific_prices": [{"day": 1, "price": 200000}],
+        "special_notes": "catatan harga",
+        "is_web": False,
+    }
+    mock.set_json({**OK_BODY, "data": [field]})
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        client.post("/fields/sync", headers={"X-API-Key": API_KEY})
+        detail = client.get(
+            "/fields", params={"detail": "true"}, headers={"X-API-Key": API_KEY}
+        ).json()["fields"][0]
+        assert detail["specific_prices"] == [{"day": 1, "price": 200000}]
+        assert detail["special_notes"] == "catatan harga"
+        assert detail["is_web"] == 0
 
 
 def test_endpoint_sync_requires_api_key(make_config, mock, tmp_path):

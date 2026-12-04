@@ -41,7 +41,7 @@ from .ayo_customer import CustomerClient
 from .config import AVM_VENUE_IDS, Config, USER_IDS
 from .crm import register_crm_routes
 from .field_payload import build_field_payload
-from .fields_sync import save_and_sync, sync_fields
+from .fields_sync import remember_field_extras, save_and_sync, sync_fields
 from .customer_signature import make_signer
 from .customer_sync import customer_scheduler_loop
 from .rate_limit import RateLimiter
@@ -128,6 +128,16 @@ async def _read_field_payload(
     return data, image
 
 
+def _json_column(value: Any) -> Any:
+    """Parse kolom JSON lokal; nilai kosong/rusak menjadi ``None``."""
+    if not value:
+        return None
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _row_to_base(row: Any) -> dict[str, Any]:
     """Nilai dasar untuk update parsial dari baris lokal."""
     sport_ids: Any = None
@@ -145,9 +155,34 @@ def _row_to_base(row: Any) -> dict[str, Any]:
         "duration_per_session": row["session_duration"],
         "base_price": row["base_price"],
         "strike_price": row["strike_price"],
+        "specific_prices": _json_column(row["specific_prices"]),
+        "holiday_prices": _json_column(row["holiday_prices"]),
+        "special_notes": row["special_notes"],
+        "is_duplicate": row["is_duplicate"],
+        "is_web": row["is_web"],
         "is_active": row["is_active"],
         "image_id": row["image_id"],
     }
+
+
+def _field_extras(
+    data: dict[str, Any], field: dict[str, Any], *, is_create: bool
+) -> dict[str, Any]:
+    """Nilai yang perlu diingat lokal karena tidak selalu ada di ``field-list``."""
+    extras: dict[str, Any] = {}
+    if is_create or "specific_prices" in data:
+        extras["specific_prices"] = field.get("specific_prices")
+    if is_create or "special_notes" in data:
+        extras["special_notes"] = field.get("special_notes")
+    if is_create or "is_duplicate" in data:
+        extras["is_duplicate"] = field.get("is_duplicate")
+    if is_create or "is_web" in data:
+        extras["is_web"] = field.get("is_web")
+    # Stub holiday_prices untuk update bukan data sebenarnya; hanya simpan bila
+    # dashboard benar-benar mengirim daftar.
+    if "holiday_prices" in data and field.get("holiday_prices"):
+        extras["holiday_prices"] = field["holiday_prices"]
+    return extras
 
 
 def _save_field_blocking(
@@ -157,6 +192,7 @@ def _save_field_blocking(
     field: dict[str, Any],
     image: tuple[str, bytes, str] | None,
     is_create: bool,
+    extras: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, int] | None, int | None]:
     conn = provider.conn()
     client = AvmClient(
@@ -165,18 +201,30 @@ def _save_field_blocking(
         timeout=cfg.http_timeout,
         user_id=cfg.user_id,
     )
+    ts = clock.utc_iso()
     try:
-        return save_and_sync(
+        body, summary, new_id = save_and_sync(
             conn,
             client,
             field,
             image=image,
             venue_id=cfg.avm_venue_id,
-            ts=clock.utc_iso(),
+            ts=ts,
             tenant_id=cfg.tenant_id,
             is_create=is_create,
             lock=lock,
         )
+        target_id = new_id if is_create else field.get("field_id")
+        if extras and target_id is not None:
+            remember_field_extras(
+                conn,
+                int(target_id),
+                extras,
+                tenant_id=cfg.tenant_id,
+                ts=ts,
+                lock=lock,
+            )
+        return body, summary, new_id
     finally:
         client.close()
 
@@ -1317,7 +1365,8 @@ def create_app(
         conn = request.app.state.avm_db.conn()
         rows = conn.execute(
             "SELECT field_id, name, sport, session_duration, open_time, close_time, "
-            "description, base_price, strike_price, is_active, field_type, "
+            "description, base_price, strike_price, specific_prices, holiday_prices, "
+            "special_notes, is_active, is_duplicate, is_web, field_type, "
             "field_mat_type, sport_ids, image_id, managed_at "
             "FROM fields WHERE tenant_id = ? ORDER BY field_id",
             (app_cfg.tenant_id,),
@@ -1344,7 +1393,12 @@ def create_app(
                         "description": row["description"],
                         "base_price": row["base_price"],
                         "strike_price": row["strike_price"],
+                        "specific_prices": _json_column(row["specific_prices"]),
+                        "holiday_prices": _json_column(row["holiday_prices"]),
+                        "special_notes": row["special_notes"],
                         "is_active": row["is_active"],
+                        "is_duplicate": row["is_duplicate"],
+                        "is_web": row["is_web"],
                         "field_type": row["field_type"],
                         "field_mat_type": row["field_mat_type"],
                         "sport_ids": sport_ids,
@@ -1450,6 +1504,7 @@ def create_app(
         _require_write(app_cfg)
         data, image = await _read_field_payload(request)
         field = build_field_payload(data, venue_id=app_cfg.avm_venue_id)
+        extras = _field_extras(data, field, is_create=True)
         if not field["name"]:
             raise HTTPException(
                 status_code=422,
@@ -1474,6 +1529,7 @@ def create_app(
                     field,
                     image,
                     True,
+                    extras,
                 )
         except AyoError as exc:
             raise _avm_http_error(exc) from None
@@ -1506,6 +1562,7 @@ def create_app(
             field_id=field_id,
             base=_row_to_base(row),
         )
+        extras = _field_extras(data, field, is_create=False)
         if not field["name"]:
             raise HTTPException(
                 status_code=422,
@@ -1533,6 +1590,7 @@ def create_app(
                     field,
                     image,
                     False,
+                    extras,
                 )
         except AyoError as exc:
             raise _avm_http_error(exc) from None

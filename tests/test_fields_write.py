@@ -192,6 +192,79 @@ def test_update_sends_full_body_and_refreshes(make_config, mock, tmp_path):
         assert detail[0]["base_price"] == 275000
 
 
+def test_update_remembers_specific_prices_and_notes(make_config, mock, tmp_path):
+    state = {"data": [FIELD]}
+    mock.set_responder(_responder(state))
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        client.post("/fields/sync", headers={"X-API-Key": API_KEY})
+        state["after_save"] = [{**FIELD, "name": "Lapangan D Baru"}]
+        response = client.patch(
+            "/fields/1686",
+            headers={"X-API-Key": API_KEY},
+            json={
+                "name": "Lapangan D Baru",
+                "specific_prices": [{"day": 1, "price": 200000}],
+                "special_notes": "catatan harga",
+            },
+        )
+        assert response.status_code == 200
+        sent = urllib.parse.parse_qs(mock.last_body.decode("utf-8"))
+        assert sent["specific_prices"] == ['[{"day": 1, "price": 200000}]']
+        assert sent["special_notes"] == ["catatan harga"]
+
+        detail = client.get(
+            "/fields", params={"detail": "true"}, headers={"X-API-Key": API_KEY}
+        ).json()["fields"][0]
+        assert detail["specific_prices"] == [{"day": 1, "price": 200000}]
+        assert detail["special_notes"] == "catatan harga"
+
+        # Update berikutnya tanpa kunci harga harus memakai nilai lokal, bukan
+        # mengirim daftar kosong ke AVM.
+        state["after_save"] = [{**FIELD, "name": "Lapangan D Baru 2"}]
+        response = client.patch(
+            "/fields/1686",
+            headers={"X-API-Key": API_KEY},
+            json={"name": "Lapangan D Baru 2"},
+        )
+        assert response.status_code == 200
+        sent = urllib.parse.parse_qs(mock.last_body.decode("utf-8"))
+        assert sent["specific_prices"] == ['[{"day": 1, "price": 200000}]']
+        assert sent["special_notes"] == ["catatan harga"]
+
+
+def test_create_remembers_specific_prices(make_config, mock, tmp_path):
+    state = {
+        "data": [FIELD],
+        "after_save": [
+            FIELD,
+            {**FIELD, "id": 1690, "name": "Lapangan E", "images": [{"id": 2450}]},
+        ],
+    }
+    mock.set_responder(_responder(state))
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.post(
+            "/fields",
+            headers={"X-API-Key": API_KEY},
+            data={
+                "name": "Lapangan E",
+                "base_price": "150000",
+                "specific_prices": '[{"day": 2, "price": 175000}]',
+                "special_notes": "harga akhir pekan",
+            },
+            files={"image": ("lap.png", PNG, "image/png")},
+        )
+        assert response.status_code == 200
+        assert response.json()["field_id"] == 1690
+        detail = client.get(
+            "/fields", params={"detail": "true"}, headers={"X-API-Key": API_KEY}
+        ).json()["fields"]
+        created = next(item for item in detail if item["field_id"] == 1690)
+        assert created["specific_prices"] == [{"day": 2, "price": 175000}]
+        assert created["special_notes"] == "harga akhir pekan"
+
+
 def test_update_unknown_field_is_404(make_config, mock, tmp_path):
     state = {"data": [FIELD]}
     mock.set_responder(_responder(state))

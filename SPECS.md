@@ -350,6 +350,11 @@ mis. `[12]`), `field_type`, `field_mat_type`, `duration_per_session`,
 `ordered_network_images[0][order]`, `ordered_network_images[0][id]`,
 `mobile_token`, `special_notes`.
 
+`field-list` tidak memuat `specific_prices`/`holiday_prices`/`special_notes`/
+`is_duplicate`/`is_web`. Layanan menyimpannya di tabel `fields` saat dikirim
+dashboard, lalu memakai nilai lokal itu untuk update parsial berikutnya agar
+tidak mengirim daftar kosong dan mengosongkan harga di AVM.
+
 **Klasifikasi respons** (`AvmClient._parse`): HTTP 401/403 atau body
 `status_code` 401/403 → `AvmAuthError`; pesan "Hak Akses" → `AvmAccessError`
 (token sah, tanpa akses venue); `error:true` **atau** `status_code` bukan 200 →
@@ -383,7 +388,12 @@ CREATE TABLE IF NOT EXISTS fields (
   description      TEXT,
   base_price       INTEGER,
   strike_price     INTEGER,
+  specific_prices  TEXT,                          -- JSON array harga khusus
+  holiday_prices   TEXT,                          -- JSON array harga libur
+  special_notes    TEXT,
   is_active        INTEGER,
+  is_duplicate     INTEGER,
+  is_web           INTEGER,
   field_type       TEXT,
   field_mat_type   TEXT,
   sport_ids        TEXT,                          -- JSON array, mis. '[12]'
@@ -706,9 +716,10 @@ Dashboard wajib mencocokkannya dengan `/meta` sebelum menulis mirror lapangan;
 bila berbeda, batalkan sync. Jangan menebak dari `field_id`.
 
 Dengan `detail=true`, tiap lapangan menambah kolom manajemen (M8):
-`description`, `base_price`, `strike_price`, `is_active`, `field_type`,
-`field_mat_type`, `sport_ids`, `image_id`, `managed_at`. Tanpa `detail`, bentuk
-lama dipertahankan (kompatibel).
+`description`, `base_price`, `strike_price`, `specific_prices`,
+`holiday_prices`, `special_notes`, `is_active`, `is_duplicate`, `is_web`,
+`field_type`, `field_mat_type`, `sport_ids`, `image_id`, `managed_at`. Tanpa
+`detail`, bentuk lama dipertahankan (kompatibel) dan **tidak memuat harga**.
 
 ### 7.3 `GET /schedule`
 

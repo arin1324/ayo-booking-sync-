@@ -270,7 +270,12 @@ curl -s -H "X-API-Key: $KUNCI" \
       "description": "",
       "base_price": 150000,
       "strike_price": 0,
-      "is_active": true,
+      "specific_prices": [],
+      "holiday_prices": null,
+      "special_notes": "",
+      "is_active": 1,
+      "is_duplicate": 0,
+      "is_web": 1,
       "field_type": "indoor",
       "field_mat_type": "vinyl",
       "sport_ids": [12],
@@ -282,7 +287,12 @@ curl -s -H "X-API-Key: $KUNCI" \
 ```
 
 Tanpa `detail`, hanya `field_id`, `name`, `sport`, `session_duration`,
-`open_time`, `close_time`.
+`open_time`, `close_time`. **Harga tidak ikut tanpa `detail=true`.** Dashboard
+yang menampilkan atau mengedit harga wajib memakai `?detail=true`.
+
+`specific_prices` dan `holiday_prices` adalah array JSON apa adanya dari input
+dashboard (bentuknya ditentukan AVM); `null` berarti belum pernah diisi.
+`is_duplicate`/`is_web` disimpan sebagai 0/1.
 
 `env` harus sama dengan `env` dari `/meta` dan header `X-AYO-Env`. Dashboard
 wajib membandingkannya sebelum menulis mirror `ayo_fields`; jika berbeda,
@@ -550,18 +560,28 @@ Tambah lapangan. Body JSON **atau** `multipart/form-data` (untuk file gambar).
 | `field_type` | string | tidak | Bawaan `indoor` |
 | `field_mat_type` | string | tidak | Jenis alas |
 | `duration_per_session` | int | tidak | Bawaan `60` menit |
-| `base_price` | int | tidak | Harga dasar (rupiah) |
-| `strike_price` | int | tidak | Harga coret |
-| `specific_prices` | array | tidak | Daftar harga khusus |
+| `base_price` | int | tidak | Harga dasar (rupiah); disimpan dan dikirim ke AVM |
+| `strike_price` | int | tidak | Harga coret; disimpan dan dikirim ke AVM |
+| `specific_prices` | array | tidak | Daftar harga khusus (JSON); disimpan lokal |
+| `holiday_prices` | array | tidak | Daftar harga libur (JSON); hanya dikirim bila diisi |
 | `is_active` | bool | tidak | Bawaan `true` |
+| `is_duplicate` | int | tidak | Bawaan `0` |
+| `is_web` | bool | tidak | Bawaan `true` |
 | `image_id` | int | tidak* | ID gambar yang sudah ada |
-| `special_notes` | string | tidak | Catatan |
+| `special_notes` | string | tidak | Catatan; disimpan lokal |
 | `image` | file | tidak* | Part `image`, `images[0]`, atau `file` |
 
 \* Salah satu dari `image` atau `image_id` wajib; tanpa keduanya →
 `422 image_required`. Format yang terbukti diterima AYO sandbox: **PNG**;
 JPEG belum diuji. Tanpa file valid, AYO membalas pesan `"Wajib Upload
 Gambar"`.
+
+Harga dikirim sebagai **bilangan bulat rupiah** (contoh `150000`, bukan
+`"Rp150.000"`). Pada `multipart/form-data`, `specific_prices`/`holiday_prices`
+dikirim sebagai **string JSON** (contoh `[{"day":1,"price":200000}]`), bukan
+`specific_prices[0][...]`. `field-list` AVM tidak mengembalikan
+`specific_prices`/`holiday_prices`; layanan mengingat nilai yang dikirim agar
+`PATCH` berikutnya tidak mengosongkannya.
 
 Contoh JSON:
 
@@ -599,7 +619,10 @@ Catatan:
 ### 4.3 `PATCH /fields/{field_id}`
 
 Ubah lapangan. Body sama seperti create; semua field **opsional** (nilai yang
-tidak dikirim diambil dari baris lokal). `name` tidak boleh kosong.
+tidak dikirim diambil dari baris lokal). `name` tidak boleh kosong. Nilai
+`base_price`, `strike_price`, `specific_prices`, `special_notes`, `is_web`, dan
+`is_duplicate` yang tidak dikirim dipertahankan dari baris lokal, jadi PATCH
+nama saja tidak mengosongkan harga.
 
 ```json
 { "saved": true, "action": "updated", "field_id": 10479, "message": "Success", "synced": true }

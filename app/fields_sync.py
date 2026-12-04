@@ -21,7 +21,7 @@ import json
 import logging
 import sqlite3
 import threading
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from .ayo_avm import AvmClient
 from .ayo_client import AyoError
@@ -34,9 +34,10 @@ DEFAULT_CLOSE = "23:59"
 _INSERT_SQL = """
 INSERT INTO fields
     (tenant_id, field_id, name, sport, session_duration, open_time, close_time,
-     updated_at, description, base_price, strike_price, is_active, field_type,
+     updated_at, description, base_price, strike_price, specific_prices,
+     holiday_prices, special_notes, is_active, is_duplicate, is_web, field_type,
      field_mat_type, sport_ids, image_id, managed_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 """
 
 _UPDATE_SQL = """
@@ -44,14 +45,19 @@ UPDATE fields SET
     name = ?,
     sport = COALESCE(?, sport),
     session_duration = ?,
-    description = ?,
-    base_price = ?,
-    strike_price = ?,
-    is_active = ?,
-    field_type = ?,
-    field_mat_type = ?,
-    sport_ids = ?,
-    image_id = ?,
+    description = COALESCE(?, description),
+    base_price = COALESCE(?, base_price),
+    strike_price = COALESCE(?, strike_price),
+    specific_prices = COALESCE(?, specific_prices),
+    holiday_prices = COALESCE(?, holiday_prices),
+    special_notes = COALESCE(?, special_notes),
+    is_active = COALESCE(?, is_active),
+    is_duplicate = COALESCE(?, is_duplicate),
+    is_web = COALESCE(?, is_web),
+    field_type = COALESCE(?, field_type),
+    field_mat_type = COALESCE(?, field_mat_type),
+    sport_ids = COALESCE(?, sport_ids),
+    image_id = COALESCE(?, image_id),
     managed_at = ?,
     updated_at = ?
 WHERE tenant_id = ? AND field_id = ?
@@ -78,6 +84,38 @@ def _as_opt_int(value: Any) -> int | None:
         return int(str(value).strip())
     except (TypeError, ValueError):
         return None
+
+
+def _as_opt_flag(value: Any) -> int | None:
+    """Normalisasi boolean AVM (``true``/``1``/``"true"``) ke 0/1."""
+    if isinstance(value, bool):
+        return 1 if value else 0
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return 1
+    if text in ("0", "false", "no", "off"):
+        return 0
+    return None
+
+
+def _json_text(value: Any) -> str | None:
+    """Simpan list/dict sebagai JSON ringkas; string JSON dinormalisasi."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            return None
+        value = parsed
+    if isinstance(value, (list, dict)):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return None
 
 
 def _first_image_id(field: dict[str, Any]) -> int | None:
@@ -197,6 +235,11 @@ def upsert_fields(
                 field, "Jenis Alas"
             )
             sport_ids_json = _sport_ids_json(field)
+            specific_prices_json = _json_text(field.get("specific_prices"))
+            holiday_prices_json = _json_text(field.get("holiday_prices"))
+            special_notes = field.get("special_notes")
+            if special_notes is not None:
+                special_notes = str(special_notes)
             if field_id not in existing:
                 conn.execute(
                     _INSERT_SQL,
@@ -212,7 +255,12 @@ def upsert_fields(
                         field.get("description"),
                         _as_opt_int(field.get("base_price")),
                         _as_opt_int(field.get("strike_price")),
+                        specific_prices_json,
+                        holiday_prices_json,
+                        special_notes,
                         _active_flag(field),
+                        _as_opt_int(field.get("is_duplicate")),
+                        _as_opt_flag(field.get("is_web")),
                         field_type,
                         field_mat_type,
                         sport_ids_json,
@@ -231,7 +279,12 @@ def upsert_fields(
                         field.get("description"),
                         _as_opt_int(field.get("base_price")),
                         _as_opt_int(field.get("strike_price")),
+                        specific_prices_json,
+                        holiday_prices_json,
+                        special_notes,
                         _active_flag(field),
+                        _as_opt_int(field.get("is_duplicate")),
+                        _as_opt_flag(field.get("is_web")),
                         field_type,
                         field_mat_type,
                         sport_ids_json,
@@ -244,6 +297,55 @@ def upsert_fields(
                 )
                 updated += 1
     return {"created": created, "updated": updated, "total": created + updated}
+
+
+def remember_field_extras(
+    conn: sqlite3.Connection,
+    field_id: int,
+    extras: Mapping[str, Any],
+    *,
+    tenant_id: int,
+    ts: str,
+    lock: threading.Lock | None = None,
+) -> int:
+    """Simpan nilai yang tidak selalu dikembalikan ``field-list``.
+
+    ``field-list`` tidak memuat ``specific_prices``/``holiday_prices``, sehingga
+    nilai yang dikirim dashboard harus diingat lokal agar update berikutnya tidak
+    mengosongkannya. Hanya kunci yang ada di ``extras`` yang diubah.
+    """
+
+    values: list[tuple[str, Any]] = []
+    if "specific_prices" in extras:
+        values.append(("specific_prices", _json_text(extras["specific_prices"])))
+    if "holiday_prices" in extras:
+        values.append(("holiday_prices", _json_text(extras["holiday_prices"])))
+    if "special_notes" in extras:
+        notes = extras["special_notes"]
+        values.append(("special_notes", None if notes is None else str(notes)))
+    if "is_duplicate" in extras:
+        values.append(("is_duplicate", _as_opt_int(extras["is_duplicate"])))
+    if "is_web" in extras:
+        values.append(("is_web", _as_opt_flag(extras["is_web"])))
+
+    # Nilai None tidak menimpa data lama; gunakan [] / "" untuk mengosongkan.
+    values = [(column, value) for column, value in values if value is not None]
+    if not values:
+        return 0
+
+    assignments = ", ".join(f"{column} = ?" for column, _ in values)
+    params: list[Any] = [value for _, value in values]
+    params.extend([ts, tenant_id, field_id])
+    sql = (
+        f"UPDATE fields SET {assignments}, updated_at = ? "
+        "WHERE tenant_id = ? AND field_id = ?"
+    )
+    if lock is None:
+        with conn:
+            return conn.execute(sql, params).rowcount
+    with lock:
+        with conn:
+            return conn.execute(sql, params).rowcount
 
 
 def _upsert_locked(
