@@ -183,6 +183,28 @@ curl -s -H "X-API-Key: <kunci>" http://127.0.0.1:8000/fields
 curl -s http://127.0.0.1:8000/health | grep -o '"production_sync":{[^}]*}'
 ```
 
+### Verifikasi kelola lapangan sandbox (4 Des 2026)
+
+Untuk memastikan harga khusus dan multi-gambar benar-benar tersimpan di AVM
+sandbox (tanpa mencetak rahasia):
+
+```bash
+# 1) restart agar kode terbaru aktif
+sudo systemctl restart ayo-sync
+
+# 2) baca /etc/ayo-sync/env sendiri, lalu uji update no-op + baca balik
+sudo /opt/ayo-sync/.venv/bin/python \
+  /opt/ayo-sync/scripts/verify_fields_sandbox.py
+
+# 3) sekaligus uji create dengan dua gambar (meninggalkan lapangan uji)
+sudo /opt/ayo-sync/.venv/bin/python \
+  /opt/ayo-sync/scripts/verify_fields_sandbox.py --create
+```
+
+Skrip menolak berjalan bila `AYO_ENV` bukan `sandbox`, tidak pernah mencetak
+`AYO_API_KEY`/token, dan berhenti dengan `HASIL: GAGAL` bila ada perubahan tak
+terduga.
+
 ### Status uji tulis booking sandbox (4 Des 2026)
 
 Dikonfirmasi **pemilik** (bukan hasil pengujian agen):
