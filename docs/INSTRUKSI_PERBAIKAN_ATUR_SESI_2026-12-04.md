@@ -150,3 +150,35 @@ POST /bookings/{order_detail_id}/replace
 Perbaikan ini tidak mengubah layanan di VPS-API. Endpoint `replace` sudah ada
 dan teruji dengan mock. Jangan menulis production; semua uji tetap di
 `AYO_ENV=sandbox`.
+
+## Status review laporan agen (4 Des 2026)
+
+Diterima sebagai **klaim** (belum diverifikasi dari repo Dashboard):
+
+- `gerbangLapanganAyo()` diekstrak ke `dashboard/lib/internal/atur-sesi.ts` dan
+  dipakai DialogPindah + DialogJam.
+- Jam tambahan mewarisi `ayo_field_id` sesi induk.
+- Simpan diblokir bila `/meta`/`GET /fields` tidak tersedia atau `field_id`
+  tidak ada di env aktif.
+- Teks tombol Hapus di `LapanganAyoPanel` diperjelas.
+- 365 pytest, 652 npm test, `tsc` bersih, `next build` lulus.
+
+**Belum menjawab blocker utama.** Yang belum ada:
+
+1. Bukti **Atur Sesi memakai `GET /fields`** (screenshot 9 lapangan sandbox,
+   atau test halaman) — bukan hanya gerbang simpan.
+2. Bukti **nama lapangan tidak kosong** di daftar/agenda, plus
+   `SHOW CREATE VIEW ayo.v_coaching_live` dan `v_coaching_sheet`.
+3. Bukti reschedule memakai **`POST /bookings/{order_detail_id}/replace`**
+   (body + respons `cancelled`/`created`), bukan cancel+create terpisah.
+4. `SHOW CREATE TABLE ayo.coaching_sesi_slot` + isinya; `order_detail_id`
+   harus tersimpan **per slot**. Klaim “tanpa perubahan skema” belum
+   membuktikan tabel itu sudah benar.
+5. Hasil `grep -rn "coaching_lapangan" backend/ dashboard/`.
+6. Test yang diminta tetapi belum disebut: `/fields` 503 menutup tombol,
+   reschedule per slot, `409 slot_taken` tidak mengubah slot lama, fallback
+   nama `Lapangan #<id>`.
+
+Jangan menganggap keluhan pemilik (A–F dan nama kosong) selesai sebelum item
+1–4 ada. Deploy boleh dilakukan untuk perubahan gerbang, tetapi itu tidak
+menyelesaikan masalah yang dilaporkan.
