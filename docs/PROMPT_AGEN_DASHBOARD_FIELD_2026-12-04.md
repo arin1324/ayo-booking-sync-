@@ -34,6 +34,22 @@ restart.
 
 Jangan menguji ke production. Semua uji memakai `AYO_ENV=sandbox`.
 
+## Perubahan terbaru (wajib dibaca)
+
+1. **Daftar lapangan adalah cache lokal.** `POST /fields/sync` sekarang
+   merekonsiliasi daftar: lapangan yang tidak ada lagi di `field-list` AVM
+   ditandai `deleted_at`/`is_active=0` dan **hilang dari `GET /fields`**.
+   Respons sync memuat `deleted`. Jadi lapangan yang dihapus **langsung dari
+   AVM** baru hilang dari Dashboard setelah Sinkron/muat ulang.
+2. **Hapus permanen sudah tersedia** lewat `DELETE /fields/{field_id}`.
+   Layanan mengirim `delete_field=true` ke AVM. Bila masih ada jadwal aktif,
+   AVM menolak dan layanan membalas `409 field_has_active_schedule`.
+3. **Baris lokal tidak dihapus fisik.** Setelah hapus, baris ditandai
+   `deleted_at` (tombstone). Jangan menghapus baris mirror Dashboard secara
+   fisik; tandai deleted agar riwayat/booking lama tidak kehilangan referensi.
+4. **Jangan memakai `GET /fields` saja saat membuka halaman.** Panggil sync
+   lebih dulu agar daftar sama dengan AVM.
+
 ## Aturan keras
 
 1. **Rahasia tidak boleh masuk browser/log/test.** `AYO_API_KEY`, token AYO, dan
@@ -44,8 +60,8 @@ Jangan menguji ke production. Semua uji memakai `AYO_ENV=sandbox`.
 3. **Jangan mencampur sandbox dan production.** Cocokkan `env` dari `/meta`,
    `env` dari respons `/fields`, dan header `X-AYO-Env`. Jika berbeda, batalkan
    tulis dan tampilkan pesan.
-4. **Jangan memanggil endpoint hapus** sebelum layanan menyediakannya (§10).
-   Jangan mengarang method/path AVM.
+4. **Hapus hanya lewat `DELETE /fields/{field_id}`.** Jangan memanggil AVM
+   langsung dan jangan mengarang method/path AVM.
 5. **Jangan mengubah kontrak layanan** dan jangan menambah fallback `field_id`
    tebakan.
 6. **Jangan menyentuh menu Dashboard dan Analisis.**
@@ -60,7 +76,8 @@ yang diberikan pemilik. Semua endpoint butuh `X-API-Key` **di server**.
 | Identitas lingkungan | `GET /meta` | `env`, `field_write_enabled`, `venue_id`, `fields_count` |
 | Daftar lapangan | `GET /fields?detail=true` | Nama, harga, gambar, status |
 | Detail untuk form edit | `GET /fields/{field_id}` | Detail **segar** dari AVM, termasuk `specific_prices` & `images` |
-| Sinkron ulang | `POST /fields/sync?detail=true` | Read-only ke AVM; satu request per lapangan |
+| Sinkron + rekonsiliasi | `POST /fields/sync` | Read-only ke AVM; tandai lapangan yang hilang (`deleted`) |
+| Sinkron + detail | `POST /fields/sync?detail=true` | Seperti di atas + `specific_prices` tiap lapangan |
 | Tambah | `POST /fields` | JSON atau `multipart/form-data` |
 | Ubah | `PATCH /fields/{field_id}` | JSON atau `multipart/form-data`; field yang tidak dikirim memakai nilai lokal |
 | Hapus permanen | `DELETE /fields/{field_id}` | Tanpa body; 409 bila jadwal aktif |
@@ -444,15 +461,37 @@ Kolom minimal:
 | Harga Coret | `strike_price`; tampilkan `-` bila `0` |
 | Status | `is_active` (Aktif/Nonaktif) |
 | Gambar | jumlah `image_ids` |
-| Aksi | Edit, Hapus (disabled), Nonaktifkan (opsional) |
+| Aksi | Edit, Hapus, Nonaktifkan (opsional) |
 
-- Saat halaman dibuka, panggil `POST /fields/sync` (tanpa `detail`) lebih dulu,
-  lalu `GET /fields?detail=true`. Ini menyamakan daftar dengan AVM, termasuk
-  saat lapangan dihapus langsung dari AVM.
+- Saat halaman dibuka, jalankan urutan ini:
+  1. `GET /meta` — jika gagal, tampilkan “mode tidak diketahui” dan blokir tulis.
+  2. `POST /fields/sync` — rekonsiliasi daftar dengan AVM.
+  3. `GET /fields?detail=true` — tampilkan data lokal yang sudah disegarkan.
+  4. Bandingkan `env` `/meta` dengan `env` `/fields`; jika beda, batalkan.
 - Tombol **Sinkron** memanggil `POST /fields/sync?detail=true`.
 - Tombol **Tambah** membuka form create.
 - Baris kosong → tampilkan panduan menjalankan Sinkron.
 - `field_write_enabled=false` → sembunyikan/nonaktifkan tombol tulis.
+- Bila `POST /fields/sync` mengembalikan `deleted > 0`, tampilkan notifikasi
+  ringan: “N lapangan yang sudah dihapus di AVM disembunyikan dari daftar.”
+
+### 9.2a Jika Dashboard punya mirror `ayo_fields`
+
+Kalau daftar lapangan Dashboard dibaca dari tabel mirror (mis. `ayo_fields`)
+dan bukan langsung dari respons API, mirror itu **wajib direkonsiliasi**:
+
+1. Panggil `POST /fields/sync`.
+2. Panggil `GET /fields?detail=true`.
+3. Bandingkan ID di respons dengan ID di mirror:
+   - ID baru → insert/update.
+   - ID yang hilang dari respons → **tandai deleted** di mirror (jangan hapus
+     fisik jika ada booking lama yang menunjuk ID itu).
+4. Baru tampilkan daftar dari mirror yang sudah direkonsiliasi.
+
+Jangan hanya melakukan insert/update ke mirror. Lapangan yang dihapus di AVM
+tidak akan pernah hilang jika mirror tidak melakukan diff. `deleted` pada
+respons sync adalah jumlah yang ditandai di layanan, bukan pengganti diff
+mirror Dashboard.
 
 ### 9.3 Form tambah/edit
 
@@ -559,6 +598,19 @@ AVM menolak hapus bila lapangan masih punya jadwal aktif. Layanan membalas:
   aktif.
 - Catat aksi di audit log Dashboard (siapa, kapan, `field_id`, nama).
 
+### 10.6 Hapus langsung dari AVM
+
+Jika lapangan dihapus **langsung di AVM sandbox** (bukan lewat Dashboard):
+
+- Dashboard tidak menerima event apa pun dari AVM.
+- Cache lokal belum berubah sampai `POST /fields/sync` dijalankan.
+- Setelah sync, lapangan itu ditandai `deleted_at` dan hilang dari
+  `GET /fields`; respons sync memuat `deleted >= 1`.
+- Jangan menghapus baris mirror Dashboard secara fisik; tandai deleted agar
+  riwayat/booking lama tetap punya referensi.
+- Karena itu, halaman Lapangan wajib memanggil sync saat dibuka dan menyediakan
+  tombol **Sinkron**.
+
 ## 11. Bukti yang wajib dikirim agen Dashboard
 
 Jangan menyatakan selesai tanpa bukti berikut:
@@ -579,6 +631,13 @@ Jangan menyatakan selesai tanpa bukti berikut:
 10. Hapus lapangan uji **tanpa jadwal aktif** → `200 deleted=true`; buktikan
     lapangan hilang dari daftar. Hapus lapangan **dengan jadwal aktif** → `409
     field_has_active_schedule`; lapangan tetap tampil.
+10b. Hapus satu lapangan uji **langsung dari AVM sandbox**, lalu tekan
+    **Sinkron** di Dashboard: lapangan harus hilang dari daftar dan respons
+    `POST /fields/sync` memuat `deleted` minimal `1`. Ini membuktikan
+    rekonsiliasi cache berjalan.
+10c. Jika Dashboard memakai mirror `ayo_fields`: tunjukkan diff mirror
+    sebelum/sesudah sync dan buktikan baris yang hilang dari AVM ikut
+    ditandai/hilang dari daftar.
 11. Nama test yang dijalankan dan jumlah lulus.
 12. `grep` bukti tidak ada `X-API-Key`/token di kode klien, log, atau test.
 
@@ -604,5 +663,6 @@ Pilih salah satu, jangan mencampur:
 - **“Selesai”** → sertakan 12 bukti di §11.
 - **“Sebagian”** → sebutkan nomor yang belum, alasannya, dan jangan menyatakan
   menu Lapangan selesai.
-- **“Terblokir”** → sebutkan blocker (mis. endpoint hapus belum ada) dan
-  pekerjaan lain yang tetap selesai.
+- **“Terblokir”** → sebutkan blocker (mis. `/meta` tidak dapat dihubungi,
+  token AVM ditolak, atau akses sandbox tidak tersedia) dan pekerjaan lain yang
+  tetap selesai.
