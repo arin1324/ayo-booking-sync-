@@ -7,13 +7,45 @@ Dashboard (VPS-DASH).
 ## Masalah
 
 Penjadwalan sesi baru (**Jadwalkan Sesi**) sudah memakai `GET /fields` dari
-layanan dan berhasil membuat reservasi di AYO sandbox. Tetapi halaman
-**Atur Sesi** (ubah/reschedule) **masih memuat daftar lapangan lama** (master
-lokal / `coaching_lapangan` A–F), bukan data lapangan sandbox dari `GET /fields`.
+layanan dan berhasil membuat reservasi di AYO sandbox. Tetapi **seluruh halaman
+Atur Sesi** (ubah/reschedule, daftar sesi, filter, dan tampilan terkait) masih
+memakai **lapangan lama A–F dari master lokal** (`coaching_lapangan`), bukan
+data lapangan sandbox dari `GET /fields`.
+
+Gejala yang dilaporkan pemilik (4 Des 2026):
+
+- Saat memindahkan jadwal, pilihan lapangan masih A–F (master lokal).
+- Beberapa halaman menampilkan **nama lapangan kosong**.
+- Secara keseluruhan halaman Atur Sesi belum bisa dipakai.
 
 Akibatnya reschedule tidak bisa dipakai: `field_id` yang dipilih bukan milik env
 aktif, sehingga layanan akan menolak `404 not_found` (atau Dashboard memblokir
 sendiri).
+
+## Cakupan halaman yang wajib diperiksa
+
+Jangan hanya memperbaiki modal reschedule. Semua tempat berikut harus memakai
+sumber lapangan yang sama (`GET /fields` env aktif):
+
+- daftar/agenda sesi coaching (termasuk kolom nama lapangan);
+- filter lapangan dan dropdown di semua modal;
+- form ubah/reschedule;
+- pengecekan bentrok sebelum menyimpan;
+- halaman detail/sheet sesi;
+- export dan laporan coaching yang memuat nama lapangan.
+
+### Nama lapangan kosong
+
+- Sumber nama lapangan adalah mirror lapangan env aktif (mis. `ayo_fields` atau
+  `coaching_lapangan_ayo`) yang diisi dari `GET /fields`. Jangan hanya
+  `LEFT JOIN coaching_lapangan`.
+- Tampilkan `COALESCE(NULLIF(nama, ''), CONCAT('Lapangan #', ayo_field_id))`,
+  supaya baris dengan `ayo_field_id` valid tidak pernah tampil kosong.
+- `mapping_missing` hanya untuk sesi yang **tidak punya** `ayo_field_id`, bukan
+  untuk nama yang belum tersinkron.
+- View `v_coaching_live`/`v_coaching_sheet` harus menyertakan `env` dan memakai
+  mirror env aktif; perbarui definisi view bila masih mengandalkan
+  `coaching_lapangan`.
 
 ## Yang harus diperbaiki
 
@@ -90,16 +122,24 @@ POST /bookings/{order_detail_id}/replace
    slot lama tidak berubah, pesan error tampil.
 6. **Tidak ada `coaching_lapangan`** di jalur baca halaman coaching
    (`grep -rn "coaching_lapangan" backend/ dashboard/` → tidak ada query aktif).
+7. **Nama lapangan tidak kosong.** Baris dengan `ayo_field_id` valid tetapi nama
+   belum ada di mirror menampilkan `Lapangan #<id>`, bukan string kosong.
+8. **Semua halaman coaching** (daftar, filter, detail/sheet, export) memakai
+   mirror env aktif; tidak ada yang membaca A–F.
 
 ## Bukti yang diminta
 
 1. Output `pytest` + `npm test` dengan nama test baru terlihat.
 2. Tangkapan layar **Atur Sesi** yang menampilkan 9 lapangan sandbox
    (bukan A–F), plus satu sesi dengan status `mapping_missing` bila ada.
-3. Body request dan respons `POST /bookings/{order_detail_id}/replace`
+3. Tangkapan layar daftar/agenda coaching yang menunjukkan nama lapangan terisi
+   (bukan kosong) untuk sesi dengan `ayo_field_id`.
+4. Body request dan respons `POST /bookings/{order_detail_id}/replace`
    (token dan data pelanggan disensor).
-4. `SHOW CREATE TABLE ayo.coaching_sesi_slot` dan isinya, untuk memastikan
+5. `SHOW CREATE TABLE ayo.coaching_sesi_slot` dan isinya, untuk memastikan
    `order_detail_id`/`booking_id` tersimpan **per slot**.
+6. `SHOW CREATE VIEW ayo.v_coaching_live;` dan `v_coaching_sheet` setelah
+   diperbaiki.
 
 ## Catatan
 
