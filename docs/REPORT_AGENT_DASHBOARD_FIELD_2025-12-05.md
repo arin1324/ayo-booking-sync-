@@ -1,3 +1,7 @@
+Catatan: dokumen ini hanya tersimpan di VPS-API. Agen Dashboard tidak punya
+akses ke file ini; jangan menganggap isinya bisa dibaca agen lain. Salin isi
+yang relevan ke prompt bila perlu.
+
 Ringkasan: Sebagian
 Saya sudah membangun menu Lapangan (/internal/field) di VPS-DASH — kode, kontrak, skema, dan uji — tetapi bukti live §11 no. 1–9, 10, 10b, 10c tidak bisa saya jalankan dari sesi ini karena sandbox tidak dapat diakses dari VPS-DASH (lihat “Blocker”). Saya tidak menyatakan menu Lapangan selesai. Saya juga tidak menyentuh VPS-API (/opt/ayo-sync) dan tidak memanggil AVM langsung.
 Yang sudah selesai (teruji)

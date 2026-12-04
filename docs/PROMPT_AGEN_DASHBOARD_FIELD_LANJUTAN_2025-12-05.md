@@ -1,22 +1,18 @@
 # Lanjutan Menu Lapangan `/internal/field` — Jawaban atas Laporan Agen (5 Des 2026)
 
-Dokumen ini adalah **lanjutan**, bukan tugas dari awal. Acuan:
+Ini **lanjutan** dari tugas menu Lapangan `/internal/field`, bukan tugas dari
+awal. Jangan membangun ulang yang sudah selesai; kerjakan hanya poin di bawah.
 
-- Tugas dan kontrak lengkap: `docs/PROMPT_AGEN_DASHBOARD_FIELD_2026-12-04.md`.
-- Laporan agen Dashboard: `docs/REPORT_AGENT_DASHBOARD_FIELD_2025-12-05.md`.
+## Status yang Anda laporkan
 
-Jangan membangun ulang yang sudah selesai. Kerjakan hanya poin di bawah.
+Pada putaran sebelumnya Anda melaporkan status **“Sebagian”**. Yang sudah
+selesai: alur satu pintu Browser → VPS-DASH → VPS-API → AVM, backend
+`backend/api/internal/…` + `setup.sql`, `AyoClient`, endpoint
+`/v1/internal/fields/*`, guard env, mirror `ayo_fields.deleted_at`, audit,
+validasi payload, multi-gambar, dialog Tambah/Ubah/Hapus, menu dan route
+`/internal/field`, uji unit, `tsc`, dan `next build`.
 
-## Status laporan diterima
-
-Laporan berstatus **“Sebagian”** diterima. Yang sudah selesai: alur satu pintu
-Browser → VPS-DASH → VPS-API → AVM, backend `backend/api/internal/…` +
-`setup.sql`, `AyoClient`, endpoint `/v1/internal/fields/*`, guard env, mirror
-`ayo_fields.deleted_at`, audit, validasi payload, multi-gambar, dialog
-Tambah/Ubah/Hapus, menu dan route `/internal/field`, uji unit, `tsc`, dan
-`next build`. Laporan itu jujur; tidak ada klaim berlebihan.
-
-Blocker yang dilaporkan sebagian sudah teratasi:
+Blocker yang Anda laporkan sebagian sudah teratasi:
 
 - Pemilik sudah menjalankan deploy Dashboard dan menu `/internal/field` bisa
   dibuka.
@@ -82,7 +78,7 @@ deleted. Tandai deleted hanya berdasarkan diff daftar lengkap yang valid.
 
 ### 5. Bukti live yang belum
 
-Lengkapi §11 pada prompt utama, terutama:
+Lengkapi bukti live yang belum, terutama:
 
 - hapus lapangan tanpa jadwal aktif;
 - hapus lapangan dengan jadwal aktif → `409 field_has_active_schedule`;
@@ -101,7 +97,9 @@ Baru hapus atau sembunyikan tab lama “Lapangan AYO” di Coaching.
 - Test batas ukuran/MIME gambar.
 - Test validasi bentuk harga.
 - Test guard mirror.
-- Bukti live §11.
+- Bukti live: form tambah/edit, harga khusus dibaca balik, multi-gambar,
+  hapus tanpa jadwal, hapus dengan jadwal (`409`), hapus langsung di AVM lalu
+  Sinkron, dan screenshot `/internal/field`.
 
 ## Cara menjawab
 

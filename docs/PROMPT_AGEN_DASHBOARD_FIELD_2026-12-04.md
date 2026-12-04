@@ -13,7 +13,7 @@ tambah, ubah, hapus, dan sinkron lapangan. Tugas Anda membangun UI dan alur
 data di VPS-DASH; **jangan mengubah layanan di VPS-API** dan jangan memanggil
 AVM langsung dari browser.
 
-Dokumen ini adalah acuan kerja. Baca seluruhnya sebelum mengubah kode.
+Baca seluruhnya sebelum mengubah kode.
 
 ## Yang perlu dilakukan
 
