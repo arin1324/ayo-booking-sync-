@@ -13,9 +13,7 @@ tambah, ubah, hapus, dan sinkron lapangan. Tugas Anda membangun UI dan alur
 data di VPS-DASH; **jangan mengubah layanan di VPS-API** dan jangan memanggil
 AVM langsung dari browser.
 
-Dokumen ini adalah acuan kerja. Baca seluruhnya sebelum mengubah kode. Jangan
-menambah isi ke dokumen lama yang sudah dibekukan
-(`docs/INSTRUKSI_AGEN_DASHBOARD.md`, `docs/PROMPT_PERBAIKAN_DASHBOARD.md`).
+Dokumen ini adalah acuan kerja. Baca seluruhnya sebelum mengubah kode.
 
 ## Yang perlu dilakukan
 
@@ -524,6 +522,22 @@ Jangan hanya melakukan insert/update ke mirror. Lapangan yang dihapus di AVM
 tidak akan pernah hilang jika mirror tidak melakukan diff. `deleted` pada
 respons sync adalah jumlah yang ditandai di layanan, bukan pengganti diff
 mirror Dashboard.
+
+### 9.2b Kinerja halaman
+
+- **Saat halaman dibuka, jangan pakai `?detail=true`.** Cukup
+  `POST /fields/sync` (satu request `field-list` AVM), lalu
+  `GET /fields?detail=true` (baca cache lokal, cepat).
+- `POST /fields/sync?detail=true` memanggil **satu request AVM per lapangan**
+  (8 lapangan ≈ 9 request). Itu boleh untuk tombol **Sinkron** manual, bukan
+  untuk setiap page load.
+- Saat edit, baru panggil `GET /fields/{field_id}` (satu request AVM untuk
+  lapangan itu).
+- Tampilkan daftar cache lebih dulu, lalu jalankan sync di latar belakang;
+  jangan biarkan halaman kosong menunggu sync.
+- Jika perlu, tambahkan cooldown sync 30–60 detik agar pindah-pindah halaman
+  tidak memanggil AVM terus-menerus. Tombol Sinkron manual tetap boleh memaksa.
+- Ukur dan catat durasi `POST /fields/sync` vs `?detail=true` di log Dashboard.
 
 ### 9.3 Form tambah/edit
 
