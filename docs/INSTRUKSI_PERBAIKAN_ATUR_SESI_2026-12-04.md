@@ -151,34 +151,67 @@ Perbaikan ini tidak mengubah layanan di VPS-API. Endpoint `replace` sudah ada
 dan teruji dengan mock. Jangan menulis production; semua uji tetap di
 `AYO_ENV=sandbox`.
 
-## Status review laporan agen (4 Des 2026)
+## Status review laporan agen (4 Des 2026, pembaruan kedua)
 
-Diterima sebagai **klaim** (belum diverifikasi dari repo Dashboard):
+Agen menjawab **“Belum”** dan mengirim 5 dari 6 bukti. Jawaban itu benar;
+Atur Sesi belum selesai sampai bukti nyata (bukan mock) dan deploy.
 
-- `gerbangLapanganAyo()` diekstrak ke `dashboard/lib/internal/atur-sesi.ts` dan
-  dipakai DialogPindah + DialogJam.
-- Jam tambahan mewarisi `ayo_field_id` sesi induk.
-- Simpan diblokir bila `/meta`/`GET /fields` tidak tersedia atau `field_id`
-  tidak ada di env aktif.
-- Teks tombol Hapus di `LapanganAyoPanel` diperjelas.
-- 365 pytest, 652 npm test, `tsc` bersih, `next build` lulus.
+Diterima sebagai klaim dengan rujukan kode:
 
-**Belum menjawab blocker utama.** Yang belum ada:
+- Atur Sesi memanggil `GET /fields`: `atur/page.tsx:84` →
+  `ambilFields({ envHarap })` → `ayo-sync.server.ts:723` → `/fields`;
+  `metaWajib()` di `:420`/`page.tsx:81`.
+- Dropdown DialogPindah memakai `opsiLapangan`,
+  `value = String(f.field_id)` (`AturSesiBoard.tsx:1257-1266, 1435-1444`).
+- View `v_coaching_live`/`v_coaching_sheet` memakai
+  `coalesce(nullif(af.name,''), concat('Lapangan #', ayo_field_id), ...)` dengan
+  `left join ayo_fields af on af.env=s.env and af.field_id=s.ayo_field_id`.
+- `coaching_sesi_slot` memuat `ayo_field_id`, `source_ref`,
+  `ayo_order_detail_id`, `ayo_booking_id`, `ayo_status`; unik
+  `(sesi_id,slot_index)` dan `(env,source_ref)`.
+- Pindah memakai `POST /bookings/{order_detail_id}/replace` dengan `field_id`
+  angka, jam `HH:MM`, `source_ref …:r2`, `confirm:true`.
+- `/fields` 503 → tombol simpan nonaktif, tanpa tebakan `field_id` (screenshot).
+- 3 test baru (pindah satu slot, gagal tidak mengubah sesi, fallback nama) +
+  368 pytest.
+- Bug jam satu digit (`str(timedelta)` → `"9:00:"`) ditemukan dan diperbaiki
+  dengan `hhmm()` + 3 test regresi. Ini kemungkinan penyebab tambahan
+  “Atur Sesi belum bisa dipakai” untuk sesi 06:00/09:00.
 
-1. Bukti **Atur Sesi memakai `GET /fields`** (screenshot 9 lapangan sandbox,
-   atau test halaman) — bukan hanya gerbang simpan.
-2. Bukti **nama lapangan tidak kosong** di daftar/agenda, plus
-   `SHOW CREATE VIEW ayo.v_coaching_live` dan `v_coaching_sheet`.
-3. Bukti reschedule memakai **`POST /bookings/{order_detail_id}/replace`**
-   (body + respons `cancelled`/`created`), bukan cancel+create terpisah.
-4. `SHOW CREATE TABLE ayo.coaching_sesi_slot` + isinya; `order_detail_id`
-   harus tersimpan **per slot**. Klaim “tanpa perubahan skema” belum
-   membuktikan tabel itu sudah benar.
-5. Hasil `grep -rn "coaching_lapangan" backend/ dashboard/`.
-6. Test yang diminta tetapi belum disebut: `/fields` 503 menutup tombol,
-   reschedule per slot, `409 slot_taken` tidak mengubah slot lama, fallback
-   nama `Lapangan #<id>`.
+Belum selesai / perlu keputusan:
 
-Jangan menganggap keluhan pemilik (A–F dan nama kosong) selesai sebelum item
-1–4 ada. Deploy boleh dilakukan untuk perubahan gerbang, tetapi itu tidak
-menyelesaikan masalah yang dilaporkan.
+1. Bukti 1 dan 3 masih memakai AYO tiruan, belum layanan sandbox asli dan belum
+   deploy. Wajib diulang setelah deploy.
+2. Item 5 belum nol: `coaching_lapangan` masih dipakai panel Pemetaan legacy dan
+   saran `tarif_lapangan`. Bukan jalur booking baru, tetapi keputusan pemilik
+   diperlukan: pertahankan sementara (direkomendasikan) atau hapus sekarang.
+3. Perlu klarifikasi urutan replace multi-slot (`cancels: []` vs `cancelled`)
+   dan konfirmasi `field_id` dikirim sebagai number, bukan string dari
+   `String(f.field_id)`. Sisi layanan sudah diperiksa di kode: `field_id`
+   wajib `int` (`app/api.py:322`), dan `replace` membalas
+   `{action:"replaced", cancelled:{...}, created:{...}}` setelah membatalkan
+   dulu (`app/api.py:1626-1684`). Jadi `String(...)` hanya boleh untuk nilai
+   `<option>`; body JSON harus memakai angka.
+4. `setup.sql` wajib dijalankan ulang agar view baru berlaku; DB uji masih
+   memakai view lama. Harus backup + uji di salinan dulu.
+5. Risiko `replace`: pembatalan berhasil lalu `create-reservation` gagal
+   (mis. AYO menolak) membuat slot lama sudah hilang dan booking baru tidak
+   ada. Layanan belum memberi kode error khusus untuk keadaan ini. Perlu
+   keputusan pemilik: tambahkan `502 replace_create_failed` yang memuat
+   `cancelled`, atau cukup dokumentasikan dan Dashboard menampilkan peringatan
+   “booking lama sudah dibatalkan”. Jangan diubah tanpa persetujuan.
+
+Kontrak sisi layanan yang sudah diverifikasi di kode (bukan klaim Dashboard):
+
+- `GET /fields` membalas `{"env": ..., "fields": [{"field_id": <int>, ...}]}`
+  (`app/api.py:1313-1356`).
+- Header `X-AYO-Env` dipasang pada semua respons (`app/api.py:1097-1104`).
+- `POST /bookings/{id}/replace` mengecek bentrok lebih dulu dengan
+  mengecualikan booking yang diganti, lalu batal → buat
+  (`app/api.py:1646-1684`).
+- `POST /bookings`/`replace` menolak `field_id` non-int dan jam non-`HH:MM`
+  (`app/api.py:320-330`).
+
+Urutan deploy yang benar: backup MariaDB → uji `setup.sql` di salinan →
+`sudo mariadb < backend/setup.sql` → `sudo ops/deploy.sh` (backend berubah) →
+`sudo ops/deploy-dashboard.sh` → verify.
