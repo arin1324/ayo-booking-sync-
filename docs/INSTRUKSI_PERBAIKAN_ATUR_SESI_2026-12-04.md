@@ -1,8 +1,12 @@
-# Prompt Perbaikan Dashboard — Atur Sesi masih memakai lapangan lama (4 Des 2026)
+# Instruksi Perbaikan Dashboard — Atur Sesi (4 Des 2026)
+
+Dokumen ini adalah **instruksi lengkap** untuk pemilik dan bahan verifikasi.
+Prompt siap tempel untuk agen kode Dashboard ada di
+`docs/PROMPT_AGEN_DASHBOARD_2026-12-04_ATUR_SESI.md`.
 
 Dokumen ini **terpisah** dari `PROMPT_PERBAIKAN_DASHBOARD.md` dan
-`INSTRUKSI_AGEN_DASHBOARD.md` yang dibekukan. Kirim dokumen ini ke agen kode
-Dashboard (VPS-DASH).
+`INSTRUKSI_AGEN_DASHBOARD.md` yang dibekukan. Jangan menggabungkan isinya ke
+dokumen lama.
 
 ## Masalah
 
