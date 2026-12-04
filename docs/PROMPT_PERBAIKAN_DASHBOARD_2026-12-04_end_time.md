@@ -133,3 +133,42 @@ Mulai commit `d4950e3`, pesan `422` untuk `start_time`/`end_time` menyertakan
 nilai yang ditolak, mis. `Diterima: '11.00'.` (dipotong 32 karakter). Jadi satu
 percobaan setelah `systemctl restart ayo-sync` langsung menunjukkan bentuk nilai
 yang dikirim Dashboard, tanpa perlu mencatat isi permintaan penuh.
+
+---
+
+## Pembaruan (4 Des 2026 13:47) — `user.name` wajib diisi
+
+`end_time` sudah diterima, `total_price` lolos, dan `kode` sudah terisi
+`invalid_parameter` (bukan lagi `ayo_error`). Kegagalan berpindah ke field
+berikutnya dalam urutan validasi:
+
+```
+log_id  aksi     status  sesi_id  slot_id  source_ref                              kode               pesan
+3       booking  gagal   16       3        coaching:8:16:1:2026120510001686       invalid_parameter  Parameter 'user.name' wajib diisi.
+```
+
+Artinya Dashboard mengirim objek `user` yang kosong, tidak ada, atau memakai
+nama field lain (mis. `customer`). Layanan **mewajibkan**:
+
+```json
+"user": { "name": "Nama Pemesan", "email": "opsional@example.com", "phone": "0812..." }
+```
+
+- `user.name` **wajib** dan tidak boleh kosong; `user.email`/`user.phone` opsional.
+- Jangan mengirim `customer`, `booker_name`, atau `nama` di luar objek `user`.
+- Isi `user.name` dengan nama pemesan dari data pembelian, atau nama peserta
+  kalau pemesan tidak diketahui. Bila benar-benar tidak ada nama, pakai label
+  non-PII yang disetujui pemilik, mis. `Coaching <public_id>` — jangan mengirim
+  string kosong.
+- Sertakan `email`/`phone` bila tersedia; tanpa data pemesan yang cukup, AYO
+  bisa menolak dengan `422 ayo_rejected` (pesan AYO diteruskan di `message`).
+
+Test tambahan yang diminta:
+
+1. Payload selalu memuat `user.name` non-kosong (mock `POST /bookings` menerima
+   `user.name`).
+2. Bila data pemesan tidak tersedia, Dashboard mengisi label fallback yang
+   disetujui, bukan string kosong dan bukan `undefined`.
+
+Setelah ini, kemungkinan penolakan berikutnya hanya dari AYO
+(`ayo_rejected`) atau slot (`slot_taken`) — bukan lagi bentuk payload.
