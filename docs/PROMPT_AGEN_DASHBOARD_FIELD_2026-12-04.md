@@ -4,6 +4,23 @@ Tempelkan seluruh dokumen ini ke agen Dashboard. Dokumen ini **baru**; jangan
 menambah isi ke dokumen lama yang sudah dibekukan
 (`docs/INSTRUKSI_AGEN_DASHBOARD.md`, `docs/PROMPT_PERBAIKAN_DASHBOARD.md`).
 
+## Istilah (penting)
+
+- **VPS-API** — server layanan `ayo-sync`: kode di `/opt/ayo-sync`, service
+  `ayo-sync`, mendengarkan `127.0.0.1:8000`, database lapangan di
+  `/var/lib/ayo-sync`, menyimpan token AVM. **Semua endpoint `/fields`,
+  `/meta`, `/bookings` ada di sini.** Perintah `systemctl`/`journalctl`/
+  `curl 127.0.0.1:8000` dijalankan di VPS ini.
+- **VPS-DASH** — server Dashboard: route `/internal/a/field`, tabel mirror
+  `ayo_fields`, memanggil VPS-API lewat `https://api.fitcitypadel.com` dengan
+  `X-API-Key` di sisi server. Perubahan kode Dashboard dijalankan di VPS ini.
+- **AVM sandbox** — `beta-1.ayodev.xyz` / `avm-sandbox.ayodev.xyz`, tujuan
+  request tulis lapangan yang diteruskan VPS-API. Bukan AYO Open API.
+
+Alur: **Browser → VPS-DASH → VPS-API → AVM**.
+
+Jangan menyebut “VPS” tanpa keterangan; selalu tulis VPS-API atau VPS-DASH.
+
 ## Tujuan
 
 Buat menu **Lapangan** yang terpisah dari Coaching, dengan route
