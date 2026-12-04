@@ -121,16 +121,31 @@ def main() -> int:
     health = client.get("/health").json()
     print(f"[1] /health: status={health.get('status')} auth_ok={health.get('auth_ok')}")
 
+    meta = client.get("/meta")
+    if meta.status_code != 200:
+        print(f"BATAL: /meta gagal status={meta.status_code}")
+        return 2
+    meta_body = meta.json()
+    print(
+        "[1b] /meta: env={} venue_id={} field_write_enabled={} fields_count={}".format(
+            meta_body.get("env"),
+            meta_body.get("venue_id"),
+            meta_body.get("field_write_enabled"),
+            meta_body.get("fields_count"),
+        )
+    )
+
     sync = client.post("/fields/sync", params={"detail": "true"})
     if sync.status_code != 200:
         print(f"BATAL: /fields/sync gagal status={sync.status_code}")
         return 2
     sync_body = sync.json()
     print(
-        "[2] sync: total={} created={} updated={} details={}".format(
+        "[2] sync: total={} created={} updated={} deleted={} details={}".format(
             sync_body.get("total"),
             sync_body.get("created"),
             sync_body.get("updated"),
+            sync_body.get("deleted"),
             sync_body.get("details"),
         )
     )
