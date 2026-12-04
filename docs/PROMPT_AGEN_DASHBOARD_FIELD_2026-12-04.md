@@ -13,14 +13,9 @@ tambah, ubah, hapus, dan sinkron lapangan. Tugas Anda membangun UI dan alur
 data di VPS-DASH; **jangan mengubah layanan di VPS-API** dan jangan memanggil
 AVM langsung dari browser.
 
-Dokumen ini adalah acuan kerja **gabungan**: tugas awal, ringkasan laporan
-agen Dashboard, keputusan atas laporan, dan pekerjaan lanjutan. Baca seluruhnya
-sebelum mengubah kode.
+Dokumen ini adalah acuan kerja. Baca seluruhnya sebelum mengubah kode.
 
-## Tugas awal (sudah dikerjakan sebagian)
-
-Bagian ini adalah tugas awal. Status pelaksanaannya ada di §Status laporan agen;
-pekerjaan yang tersisa ada di §Pekerjaan lanjutan.
+## Yang perlu dilakukan
 
 1. **Buat menu dan route** `/internal/field`, terpisah dari Coaching.
 2. **Tampilkan daftar lapangan** dari `GET /fields?detail=true`: nama, harga
@@ -38,66 +33,6 @@ pekerjaan yang tersisa ada di §Pekerjaan lanjutan.
 
 Rincian teknis, kontrak API, contoh body, dan kriteria terima ada di bagian
 berikut.
-
-## Status laporan agen Dashboard
-
-Laporan terakhir ada di
-`docs/REPORT_AGENT_DASHBOARD_FIELD_2025-12-05.md` dengan status
-**“Sebagian”**. Ringkasnya:
-
-- **Sudah dibangun:** alur satu pintu Browser → VPS-DASH → VPS-API → AVM;
-  backend `backend/api/internal/…` + `setup.sql`; `AyoClient` untuk
-  list/detail/sync/create/patch/delete; endpoint BFF
-  `/v1/internal/fields/*`; guard env/`X-AYO-Env`/`field_write_enabled`;
-  mirror `ayo_fields.deleted_at`; audit `dash_audit`; validasi payload;
-  multi-gambar; dialog hapus + `409`.
-- **Dashboard:** menu `/internal/field`, urutan Internal = Schedule · Lapangan ·
-  Coaching · CRM · Penjualan; gerbang peran; FieldBoard; notifikasi `deleted`;
-  dialog Tambah/Ubah/Hapus/Nonaktifkan.
-- **Bukti unit:** backend 383 pytest, dashboard 671 npm test, `tsc` bersih,
-  `next build` lulus; smoke tanpa sesi 307/401; grep rahasia bersih.
-- **Blocker yang dilaporkan:** kunci sandbox tidak terbaca, AVM tidak dapat
-  dijangkau dari VPS-DASH, tidak ada browser, tidak bisa deploy (sudo).
-- **Status blocker sekarang:** pemilik sudah menjalankan deploy Dashboard dan
-  menu `/internal/field` bisa dibuka. VPS-API sudah diverifikasi:
-  `sync=0,55 dtk`, `sync_detail=4,0 dtk`, `list=0,008 dtk`. AVM **tidak perlu**
-  diakses dari VPS-DASH; screenshot AVM disediakan pemilik.
-
-## Keputusan atas laporan
-
-1. **Base64 → multipart: disetujui**, dengan syarat:
-   - maksimal 5 MB per gambar dan 20 MB total per request;
-   - hanya MIME PNG/JPEG yang valid;
-   - Data API menolak base64 rusak/terlalu besar sebelum memanggil VPS-API.
-2. **Tab lama “Lapangan AYO” di Coaching: hapus setelah menu baru lolos
-   verifikasi.** Jangan hapus sebelum bukti live lengkap.
-3. **Rekonsiliasi mirror di Data API: disetujui**, karena hanya Data API yang
-   punya akses MariaDB.
-4. **Akses live:** `AYO_SYNC_API_KEY` tetap di environment VPS-DASH, jangan
-   dikirim ke chat. VPS-DASH tidak perlu token AVM.
-5. **Kinerja:** page load wajib `POST /fields/sync` **tanpa** `detail`;
-   `?detail=true` hanya untuk tombol Sinkron manual. Jangan ada double sync.
-6. **Validasi:** `specific_prices`/`holiday_prices` harus bentuk lengkap AVM,
-   bukan hanya “array objek”.
-7. **Mirror guard:** respons `/fields` kosong tidak boleh menandai semua baris
-   mirror deleted.
-8. **Timeout 30 detik:** cukup untuk plain sync; manual Sinkron detail sekitar
-   4 detik.
-
-## Pekerjaan lanjutan (prioritas)
-
-1. **Perbaiki kinerja buka halaman**:
-   - page load: `POST /fields/sync` tanpa detail → `GET /fields?detail=true`;
-   - `GET /v1/internal/fields` hanya baca cache/mirror, jangan memicu sync;
-   - hilangkan double sync;
-   - tampilkan daftar cache dulu, sync di latar belakang;
-   - target: buka halaman < 2 detik pada kondisi normal.
-2. **Batas base64/gambar** sesuai keputusan §Keputusan no. 1.
-3. **Validasi bentuk lengkap** `specific_prices`/`holiday_prices` (hari
-   Indonesia, `special_price_slots`, `is_deleted_all`, dll.).
-4. **Guard mirror** untuk respons kosong/partial.
-5. **Hapus tab lama** setelah verifikasi live selesai.
-6. **Lengkapi bukti live §11**, termasuk hapus langsung di AVM lalu Sinkron.
 
 ## Istilah (penting)
 
@@ -759,15 +694,6 @@ Jangan menyatakan selesai tanpa bukti berikut:
     ditandai/hilang dari daftar.
 11. Nama test yang dijalankan dan jumlah lulus.
 12. `grep` bukti tidak ada `X-API-Key`/token di kode klien, log, atau test.
-13. **Bukti kinerja**: log/timing page load menunjukkan `POST /fields/sync`
-    tanpa detail, bukan `?detail=true`; tidak ada double sync; buka halaman
-    < 2 detik pada kondisi normal.
-14. **Bukti batas gambar**: unggah gambar > 5 MB dan MIME tidak didukung →
-    ditolak dengan pesan jelas; total > 20 MB ditolak.
-15. **Bukti validasi bentuk**: `specific_prices`/`holiday_prices` dengan
-    struktur lengkap AVM diterima; objek asal-asalan ditolak.
-16. **Bukti guard mirror**: respons `/fields` kosong/partial tidak menandai
-    semua baris mirror deleted.
 
 ## 12. Kriteria terima
 
@@ -783,20 +709,12 @@ Jangan menyatakan selesai tanpa bukti berikut:
 - Tidak ada rahasia di browser/log/test.
 - Hapus permanen memakai `DELETE /fields/{field_id}`; konfirmasi jelas, dan
   `409 field_has_active_schedule` ditampilkan apa adanya.
-- Buka halaman < 2 detik pada kondisi normal; page load memakai sync tanpa
-  detail dan tidak double sync.
-- Gambar > 5 MB, MIME tidak didukung, atau total > 20 MB ditolak dengan pesan
-  jelas.
-- `specific_prices`/`holiday_prices` divalidasi bentuk lengkap AVM.
-- Respons `/fields` kosong/partial tidak menandai semua mirror deleted.
-- Tab lama “Lapangan AYO” di Coaching sudah dihapus/disembunyikan setelah
-  verifikasi selesai.
 
 ## 13. Cara menjawab
 
 Pilih salah satu, jangan mencampur:
 
-- **“Selesai”** → sertakan 16 bukti di §11.
+- **“Selesai”** → sertakan 12 bukti di §11.
 - **“Sebagian”** → sebutkan nomor yang belum, alasannya, dan jangan menyatakan
   menu Lapangan selesai.
 - **“Terblokir”** → sebutkan blocker (mis. `/meta` tidak dapat dihubungi,
