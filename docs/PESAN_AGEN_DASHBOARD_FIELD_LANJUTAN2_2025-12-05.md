@@ -16,6 +16,9 @@ lama) masih tersisa.
 - **Pemilik yang akan menjalankan deploy dan uji UI.** Agen tidak perlu akses
   AVM, kunci, atau browser.
 - **Jangan mengubah VPS-API.** Semua perubahan di VPS-DASH.
+- **`GET /fields/{field_id}` sekarang cache-first.** Form edit membaca cache;
+  `?refresh=true` hanya bila cache belum punya `specific_prices` atau pengguna
+  meminta data segar. Jangan panggil AVM tiap kali dialog edit dibuka.
 - **Hapus tab lama** hanya setelah bukti live lolos.
 
 ## Satu hal yang perlu Anda pastikan

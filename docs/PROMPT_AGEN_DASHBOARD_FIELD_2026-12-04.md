@@ -105,7 +105,7 @@ yang diberikan pemilik. Semua endpoint butuh `X-API-Key` **di server**.
 |---|---|---|
 | Identitas lingkungan | `GET /meta` | `env`, `field_write_enabled`, `venue_id`, `fields_count` |
 | Daftar lapangan | `GET /fields?detail=true` | Nama, harga, gambar, status |
-| Detail untuk form edit | `GET /fields/{field_id}` | Detail **segar** dari AVM, termasuk `specific_prices` & `images` |
+| Detail untuk form edit | `GET /fields/{field_id}` | Cache lokal; `?refresh=true` memaksa segar dari AVM |
 | Sinkron + rekonsiliasi | `POST /fields/sync` | Read-only ke AVM; tandai lapangan yang hilang (`deleted`) |
 | Sinkron + detail | `POST /fields/sync?detail=true` | Seperti di atas + `specific_prices` tiap lapangan |
 | Tambah | `POST /fields` | JSON atau `multipart/form-data` |
@@ -169,14 +169,19 @@ yang diberikan pemilik. Semua endpoint butuh `X-API-Key` **di server**.
 Tanpa `detail=true`, harga dan gambar **tidak** ikut. Menu Lapangan wajib
 memakai `detail=true`.
 
-### 5.3 `GET /fields/{field_id}`
+### 5.3 `GET /fields/{field_id}` (cache)
 
-Dipakai saat membuka form edit. Response:
+Bawaan membaca cache lokal, cepat. `?refresh=true` memaksa ambil segar dari
+AVM (satu request). Dipakai form edit agar tidak memanggil AVM tiap kali
+dibuka.
+
+Dipakai saat membuka form edit. Response cache:
 
 ```json
 {
   "env": "sandbox",
-  "fresh": true,
+  "fresh": false,
+  "source": "cache",
   "field": {
     "field_id": 1686,
     "name": "Test-0",
@@ -197,6 +202,8 @@ Dipakai saat membuka form edit. Response:
 
 - `404 not_found` → lapangan belum ada di cache lokal; jalankan
   `POST /fields/sync?detail=true` lalu coba lagi.
+- Bila cache belum punya `specific_prices` (mis. belum pernah sync detail),
+  panggil `?refresh=true` sekali atau minta pengguna menekan Sinkron.
 - Jangan menampilkan form edit dengan harga kosong hanya karena memakai
   `GET /fields` biasa.
 
@@ -531,8 +538,9 @@ mirror Dashboard.
 - `POST /fields/sync?detail=true` memanggil **satu request AVM per lapangan**
   (8 lapangan ≈ 9 request). Itu boleh untuk tombol **Sinkron** manual, bukan
   untuk setiap page load.
-- Saat edit, baru panggil `GET /fields/{field_id}` (satu request AVM untuk
-  lapangan itu).
+- Saat edit, panggil `GET /fields/{field_id}` (cache lokal, tanpa request AVM).
+  Pakai `?refresh=true` hanya bila cache belum punya `specific_prices` atau
+  pengguna menekan tombol segar.
 - **`GET /v1/internal/fields` hanya membaca cache/mirror.** Jangan memanggil
   sync AVM dari endpoint daftar. Sync hanya di endpoint `/sync`.
 - Pastikan **tidak ada double sync**: halaman dan BFF tidak sama-sama memanggil
@@ -566,18 +574,19 @@ Validasi:
 - `base_price`/`strike_price` bilangan bulat ≥ 0; jangan kirim
   `"Rp150.000"`/`"150.000"`.
 - `duration_per_session` bilangan bulat > 0.
-- `specific_prices`/`holiday_prices` harus array objek.
+- `specific_prices`/`holiday_prices` harus bentuk lengkap AVM (§6.1/§6.2).
 - Create minimal satu gambar.
 - Maksimal 10 gambar.
 
 Saat edit:
 
-- Ambil data dari `GET /fields/{field_id}`.
+- Ambil data dari `GET /fields/{field_id}` (cache lokal).
 - Jangan mengirim `specific_prices: []`/`holiday_prices: []` kecuali pengguna
   mengosongkannya.
 - Kirim `image_ids` agar foto lama tidak hilang.
 - Setelah simpan, panggil ulang `GET /fields/{field_id}` dan
-  `GET /fields?detail=true` untuk menampilkan hasil sebenarnya.
+  `GET /fields?detail=true` (tanpa `refresh`) untuk menampilkan hasil
+  sebenarnya dari cache yang baru disegarkan layanan.
 
 ## 10. Hapus permanen
 

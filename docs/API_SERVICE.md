@@ -314,21 +314,27 @@ antara panggilan `/meta` dan `/fields`.
 Data di atas adalah **cache lokal**. Untuk memastikan `specific_prices` terbaru
 dari AVM, panggil `GET /fields/{field_id}` saat membuka form edit.
 
-### 3.2a `GET /fields/{field_id}` — detail segar dari AVM
+### 3.2a `GET /fields/{field_id}` — detail lapangan (cache)
 
-Mengambil detail satu lapangan langsung dari AVM
-(`venue/{venue_id}/field/{field_id}`), menyimpannya ke tabel lokal, lalu
-mengembalikannya. Dipakai form edit agar `specific_prices` tidak kosong.
+Bawaan membaca **cache lokal** (cepat), termasuk `specific_prices` dan
+`images`. Tambahkan `refresh=true` untuk mengambil detail segar dari AVM
+(sekali request AVM), misalnya pada tombol Sinkron.
 
 ```bash
+# cache lokal (bawaan)
 curl -s -H "X-API-Key: $KUNCI" \
   "https://api.fitcitypadel.com/fields/1686"
+
+# paksa segar dari AVM
+curl -s -H "X-API-Key: $KUNCI" \
+  "https://api.fitcitypadel.com/fields/1686?refresh=true"
 ```
 
 ```json
 {
   "env": "sandbox",
-  "fresh": true,
+  "fresh": false,
+  "source": "cache",
   "field": {
     "field_id": 1686,
     "name": "Test-0",
@@ -348,10 +354,15 @@ curl -s -H "X-API-Key: $KUNCI" \
 }
 ```
 
+- `fresh`/`source` menunjukkan cache lokal (`false`/`cache`) atau AVM
+  (`true`/`avm`).
 - `404 not_found` bila lapangan belum ada di tabel lokal; jalankan
   `POST /fields/sync` dulu.
-- `502 ayo_unavailable`/`ayo_auth_failed` bila AVM gagal; jangan menebak harga.
-- Setiap panggilan adalah satu request AYO (masuk batas 3 bersamaan).
+- `refresh=true` dan `502 ayo_unavailable`/`ayo_auth_failed` bila AVM gagal;
+  jangan menebak harga.
+- Cache disegarkan setelah create/update (`remember_field_extras`) dan oleh
+  `POST /fields/sync?detail=true`. Dipakai form edit agar tidak memanggil AVM
+  tiap kali dibuka.
 
 ### 3.3 `GET /schedule`
 

@@ -1494,21 +1494,19 @@ def create_app(
         return {"env": app_cfg.env, "fields": result}
 
     @app.get("/fields/{field_id}", dependencies=[Depends(require_api_key)])
-    async def field_detail(field_id: int, request: Request) -> Any:
-        """Ambil detail satu lapangan dari AVM (termasuk ``specific_prices``)."""
+    async def field_detail(
+        field_id: int, request: Request, refresh: bool = Query(default=False)
+    ) -> Any:
+        """Detail satu lapangan.
+
+        Bawaan membaca cache lokal (cepat). ``refresh=true`` mengambil detail
+        segar dari AVM, dipakai saat Sinkron atau bila data mungkin berubah.
+        """
 
         app_cfg: Config = request.app.state.cfg
-        if not app_cfg.avm_token_file:
-            raise HTTPException(
-                status_code=503,
-                detail={
-                    "code": "ayo_not_configured",
-                    "message": "Token AVM belum dikonfigurasi.",
-                },
-            )
         conn = request.app.state.avm_db.conn()
         row = conn.execute(
-            "SELECT field_id FROM fields WHERE tenant_id = ? AND field_id = ? "
+            "SELECT * FROM fields WHERE tenant_id = ? AND field_id = ? "
             "AND deleted_at IS NULL",
             (app_cfg.tenant_id, field_id),
         ).fetchone()
@@ -1517,25 +1515,35 @@ def create_app(
                 status_code=404,
                 detail={"code": "not_found", "message": "Lapangan tidak ditemukan."},
             )
-        try:
-            async with request.app.state.ayo_sem:
-                await db.run_blocking(
-                    _fetch_field_detail_blocking,
-                    app_cfg,
-                    request.app.state.avm_db,
-                    request.app.state.avm_write_lock,
-                    field_id,
+        if refresh:
+            if not app_cfg.avm_token_file:
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "code": "ayo_not_configured",
+                        "message": "Token AVM belum dikonfigurasi.",
+                    },
                 )
-        except AyoError as exc:
-            raise _avm_http_error(exc) from None
-        row = conn.execute(
-            "SELECT * FROM fields WHERE tenant_id = ? AND field_id = ? "
-            "AND deleted_at IS NULL",
-            (app_cfg.tenant_id, field_id),
-        ).fetchone()
+            try:
+                async with request.app.state.ayo_sem:
+                    await db.run_blocking(
+                        _fetch_field_detail_blocking,
+                        app_cfg,
+                        request.app.state.avm_db,
+                        request.app.state.avm_write_lock,
+                        field_id,
+                    )
+            except AyoError as exc:
+                raise _avm_http_error(exc) from None
+            row = conn.execute(
+                "SELECT * FROM fields WHERE tenant_id = ? AND field_id = ? "
+                "AND deleted_at IS NULL",
+                (app_cfg.tenant_id, field_id),
+            ).fetchone()
         return {
             "env": app_cfg.env,
-            "fresh": True,
+            "fresh": refresh,
+            "source": "avm" if refresh else "cache",
             "field": _field_detail_item(row),
         }
 

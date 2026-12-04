@@ -375,10 +375,15 @@ def test_endpoint_field_detail_fetches_avm(make_config, mock, tmp_path):
     app = _app(make_config, mock, tmp_path)
     with TestClient(app) as client:
         client.post("/fields/sync", headers={"X-API-Key": API_KEY})
-        response = client.get("/fields/1686", headers={"X-API-Key": API_KEY})
+        response = client.get(
+            "/fields/1686",
+            params={"refresh": "true"},
+            headers={"X-API-Key": API_KEY},
+        )
         assert response.status_code == 200
         body = response.json()
         assert body["fresh"] is True
+        assert body["source"] == "avm"
         assert body["field"]["specific_prices"] == [
             {"title": "Special Price", "price": 135000}
         ]
@@ -392,6 +397,28 @@ def test_endpoint_field_detail_fetches_avm(make_config, mock, tmp_path):
         before = len(mock.requests)
         missing = client.get("/fields/9999", headers={"X-API-Key": API_KEY})
         assert missing.status_code == 404
+        assert len(mock.requests) == before
+
+
+def test_endpoint_field_detail_defaults_to_cache(make_config, mock, tmp_path):
+    field = {
+        **FIELD,
+        "specific_prices": [{"title": "Cache Price", "price": 120000}],
+    }
+    mock.set_json({**OK_BODY, "data": [field]})
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        client.post("/fields/sync", headers={"X-API-Key": API_KEY})
+        before = len(mock.requests)
+        response = client.get("/fields/1686", headers={"X-API-Key": API_KEY})
+        assert response.status_code == 200
+        body = response.json()
+        assert body["fresh"] is False
+        assert body["source"] == "cache"
+        assert body["field"]["specific_prices"] == [
+            {"title": "Cache Price", "price": 120000}
+        ]
+        # Tanpa refresh=true, detail AVM tidak dipanggil.
         assert len(mock.requests) == before
 
 
