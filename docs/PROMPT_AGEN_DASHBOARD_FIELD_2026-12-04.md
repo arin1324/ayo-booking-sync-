@@ -533,11 +533,19 @@ mirror Dashboard.
   untuk setiap page load.
 - Saat edit, baru panggil `GET /fields/{field_id}` (satu request AVM untuk
   lapangan itu).
+- **`GET /v1/internal/fields` hanya membaca cache/mirror.** Jangan memanggil
+  sync AVM dari endpoint daftar. Sync hanya di endpoint `/sync`.
+- Pastikan **tidak ada double sync**: halaman dan BFF tidak sama-sama memanggil
+  `POST /fields/sync` pada satu kali buka.
 - Tampilkan daftar cache lebih dulu, lalu jalankan sync di latar belakang;
   jangan biarkan halaman kosong menunggu sync.
 - Jika perlu, tambahkan cooldown sync 30–60 detik agar pindah-pindah halaman
   tidak memanggil AVM terus-menerus. Tombol Sinkron manual tetap boleh memaksa.
 - Ukur dan catat durasi `POST /fields/sync` vs `?detail=true` di log Dashboard.
+
+Contoh hasil ukur VPS-API (4 Des 2026): `sync=0,55 dtk`,
+`sync_detail=4,0 dtk`, `list=0,008 dtk`. Artinya page load harus memakai sync
+tanpa detail; `?detail=true` hanya untuk Sinkron manual.
 
 ### 9.3 Form tambah/edit
 
