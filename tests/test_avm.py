@@ -156,3 +156,30 @@ def test_field_list_without_user_id_omits_param(mock: MockAyo):
     client = AvmClient(base_url=mock.root_url, token_provider=lambda: TOKEN)
     assert client.fetch_field_list(1330) == []
     assert "user_id=" not in mock.requests[-1]
+
+
+def test_field_detail_uses_field_path(mock: MockAyo):
+    detail = {
+        "id": 1686,
+        "name": "Test-0",
+        "base_price": 200000,
+        "specific_prices": [{"title": "Special Price", "price": 135000}],
+    }
+    mock.set_json({"error": False, "status_code": 200, "data": detail})
+    client = AvmClient(
+        base_url=mock.root_url,
+        token_provider=lambda: TOKEN,
+        user_id=321105,
+    )
+    assert client.fetch_field_detail(1330, 1686) == detail
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(mock.requests[-1]).query)
+    assert query["url_path"] == ["venue/1330/field/1686"]
+    assert query["mobile_token"] == [TOKEN]
+    assert query["user_id"] == ["321105"]
+
+
+def test_field_detail_requires_object(mock: MockAyo):
+    mock.set_json({"error": False, "status_code": 200, "data": []})
+    client = AvmClient(base_url=mock.root_url, token_provider=lambda: TOKEN)
+    with pytest.raises(AvmError):
+        client.fetch_field_detail(1330, 1686)

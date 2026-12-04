@@ -41,7 +41,12 @@ from .ayo_customer import CustomerClient
 from .config import AVM_VENUE_IDS, Config, USER_IDS
 from .crm import register_crm_routes
 from .field_payload import build_field_payload
-from .fields_sync import remember_field_extras, save_and_sync, sync_fields
+from .fields_sync import (
+    remember_field_extras,
+    save_and_sync,
+    sync_field_detail,
+    sync_fields,
+)
 from .customer_signature import make_signer
 from .customer_sync import customer_scheduler_loop
 from .rate_limit import RateLimiter
@@ -185,6 +190,32 @@ def _field_extras(
     return extras
 
 
+def _field_detail_item(row: Any) -> dict[str, Any]:
+    """Bentuk satu lapangan untuk ``GET /fields?detail=true`` dan detail."""
+    return {
+        "field_id": row["field_id"],
+        "name": row["name"],
+        "sport": row["sport"],
+        "session_duration": row["session_duration"],
+        "open_time": row["open_time"],
+        "close_time": row["close_time"],
+        "description": row["description"],
+        "base_price": row["base_price"],
+        "strike_price": row["strike_price"],
+        "specific_prices": _json_column(row["specific_prices"]),
+        "holiday_prices": _json_column(row["holiday_prices"]),
+        "special_notes": row["special_notes"],
+        "is_active": row["is_active"],
+        "is_duplicate": row["is_duplicate"],
+        "is_web": row["is_web"],
+        "field_type": row["field_type"],
+        "field_mat_type": row["field_mat_type"],
+        "sport_ids": _json_column(row["sport_ids"]),
+        "image_id": row["image_id"],
+        "managed_at": row["managed_at"],
+    }
+
+
 def _save_field_blocking(
     cfg: Config,
     provider: Any,
@@ -225,6 +256,33 @@ def _save_field_blocking(
                 lock=lock,
             )
         return body, summary, new_id
+    finally:
+        client.close()
+
+
+def _fetch_field_detail_blocking(
+    cfg: Config,
+    provider: Any,
+    lock: threading.Lock,
+    field_id: int,
+) -> dict[str, int]:
+    conn = provider.conn()
+    client = AvmClient(
+        base_url=cfg.avm_base_url,
+        token_provider=TokenFile(cfg.avm_token_file).read,
+        timeout=cfg.http_timeout,
+        user_id=cfg.user_id,
+    )
+    try:
+        return sync_field_detail(
+            conn,
+            client,
+            cfg.avm_venue_id,
+            field_id,
+            ts=clock.utc_iso(),
+            tenant_id=cfg.tenant_id,
+            lock=lock,
+        )
     finally:
         client.close()
 
@@ -1373,48 +1431,74 @@ def create_app(
         ).fetchall()
         result: list[dict[str, Any]] = []
         for row in rows:
-            item: dict[str, Any] = {
-                "field_id": row["field_id"],
-                "name": row["name"],
-                "sport": row["sport"],
-                "session_duration": row["session_duration"],
-                "open_time": row["open_time"],
-                "close_time": row["close_time"],
-            }
             if detail:
-                sport_ids: Any = None
-                if row["sport_ids"]:
-                    try:
-                        sport_ids = json.loads(row["sport_ids"])
-                    except (TypeError, ValueError):
-                        sport_ids = None
-                item.update(
+                result.append(_field_detail_item(row))
+            else:
+                result.append(
                     {
-                        "description": row["description"],
-                        "base_price": row["base_price"],
-                        "strike_price": row["strike_price"],
-                        "specific_prices": _json_column(row["specific_prices"]),
-                        "holiday_prices": _json_column(row["holiday_prices"]),
-                        "special_notes": row["special_notes"],
-                        "is_active": row["is_active"],
-                        "is_duplicate": row["is_duplicate"],
-                        "is_web": row["is_web"],
-                        "field_type": row["field_type"],
-                        "field_mat_type": row["field_mat_type"],
-                        "sport_ids": sport_ids,
-                        "image_id": row["image_id"],
-                        "managed_at": row["managed_at"],
+                        "field_id": row["field_id"],
+                        "name": row["name"],
+                        "sport": row["sport"],
+                        "session_duration": row["session_duration"],
+                        "open_time": row["open_time"],
+                        "close_time": row["close_time"],
                     }
                 )
-            result.append(item)
         return {"env": app_cfg.env, "fields": result}
+
+    @app.get("/fields/{field_id}", dependencies=[Depends(require_api_key)])
+    async def field_detail(field_id: int, request: Request) -> Any:
+        """Ambil detail satu lapangan dari AVM (termasuk ``specific_prices``)."""
+
+        app_cfg: Config = request.app.state.cfg
+        if not app_cfg.avm_token_file:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "ayo_not_configured",
+                    "message": "Token AVM belum dikonfigurasi.",
+                },
+            )
+        conn = request.app.state.avm_db.conn()
+        row = conn.execute(
+            "SELECT field_id FROM fields WHERE tenant_id = ? AND field_id = ?",
+            (app_cfg.tenant_id, field_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "not_found", "message": "Lapangan tidak ditemukan."},
+            )
+        try:
+            async with request.app.state.ayo_sem:
+                await db.run_blocking(
+                    _fetch_field_detail_blocking,
+                    app_cfg,
+                    request.app.state.avm_db,
+                    request.app.state.avm_write_lock,
+                    field_id,
+                )
+        except AyoError as exc:
+            raise _avm_http_error(exc) from None
+        row = conn.execute(
+            "SELECT * FROM fields WHERE tenant_id = ? AND field_id = ?",
+            (app_cfg.tenant_id, field_id),
+        ).fetchone()
+        return {
+            "env": app_cfg.env,
+            "fresh": True,
+            "field": _field_detail_item(row),
+        }
 
     # --- /fields/sync ----------------------------------------------------
     @app.post("/fields/sync", dependencies=[Depends(require_api_key)])
-    async def fields_sync(request: Request) -> Any:
+    async def fields_sync(
+        request: Request, detail: bool = Query(default=False)
+    ) -> Any:
         """Sinkronkan tabel ``fields`` lokal dari AVM ``field-list``.
 
         Dipakai tombol "Sinkron" di dashboard. Read-only terhadap AYO.
+        ``detail=true`` juga mengambil ``specific_prices`` tiap lapangan.
         """
         app_cfg: Config = request.app.state.cfg
         if not app_cfg.avm_token_file:
@@ -1444,6 +1528,7 @@ def create_app(
                     ts=clock.utc_iso(),
                     tenant_id=app_cfg.tenant_id,
                     lock=request.app.state.avm_write_lock,
+                    with_detail=detail,
                 )
         except AvmAuthError:
             raise HTTPException(
@@ -1479,13 +1564,19 @@ def create_app(
             ) from None
         finally:
             client.close()
-        return {
+        result: dict[str, Any] = {
             "synced": True,
             "created": summary["created"],
             "updated": summary["updated"],
             "total": summary["total"],
             "at": clock.utc_iso(),
         }
+        if detail:
+            result["details"] = {
+                "ok": summary.get("detail_ok", 0),
+                "failed": summary.get("detail_failed", 0),
+            }
+        return result
 
     # --- /fields (tulis: create/update) ----------------------------------
     def _require_write(app_cfg: Config) -> None:

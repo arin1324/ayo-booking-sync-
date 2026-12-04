@@ -23,7 +23,7 @@ import sqlite3
 import threading
 from typing import Any, Iterable, Mapping
 
-from .ayo_avm import AvmClient
+from .ayo_avm import AvmClient, AvmError
 from .ayo_client import AyoError
 
 logger = logging.getLogger("ayo.fields_sync")
@@ -362,6 +362,24 @@ def _upsert_locked(
         return upsert_fields(conn, fields, ts=ts, tenant_id=tenant_id)
 
 
+def sync_field_detail(
+    conn: sqlite3.Connection,
+    client: AvmClient,
+    venue_id: int,
+    field_id: int,
+    *,
+    ts: str,
+    tenant_id: int,
+    lock: threading.Lock | None = None,
+) -> dict[str, int]:
+    """Ambil detail satu lapangan (termasuk ``specific_prices``) dan simpan."""
+
+    detail = client.fetch_field_detail(venue_id, field_id)
+    if _as_opt_int(detail.get("id")) != field_id:
+        raise AvmError("field_id_mismatch")
+    return _upsert_locked(conn, [detail], ts=ts, tenant_id=tenant_id, lock=lock)
+
+
 def sync_fields(
     conn: sqlite3.Connection,
     client: AvmClient,
@@ -370,18 +388,49 @@ def sync_fields(
     ts: str,
     tenant_id: int,
     lock: threading.Lock | None = None,
+    with_detail: bool = False,
 ) -> dict[str, int]:
-    """Ambil ``field-list`` dari AVM lalu sinkronkan ke tabel lokal."""
+    """Ambil ``field-list`` dari AVM lalu sinkronkan ke tabel lokal.
+
+    ``with_detail=True`` juga mengambil detail tiap lapangan agar
+    ``specific_prices`` (yang tidak ada di ``field-list``) ikut tersimpan.
+    Kegagalan detail tidak membatalkan hasil daftar; jumlahnya dilaporkan.
+    """
 
     fields = client.fetch_field_list(venue_id)
     summary = _upsert_locked(
         conn, fields, ts=ts, tenant_id=tenant_id, lock=lock
     )
+    if with_detail:
+        detail_ok = 0
+        detail_failed = 0
+        for item in fields:
+            field_id = _as_opt_int(item.get("id"))
+            if field_id is None:
+                continue
+            try:
+                sync_field_detail(
+                    conn,
+                    client,
+                    venue_id,
+                    field_id,
+                    ts=ts,
+                    tenant_id=tenant_id,
+                    lock=lock,
+                )
+                detail_ok += 1
+            except (AyoError, KeyError, TypeError, ValueError):
+                detail_failed += 1
+                logger.warning("fields detail gagal field_id=%s", field_id)
+        summary["detail_ok"] = detail_ok
+        summary["detail_failed"] = detail_failed
     logger.info(
-        "fields sync venue=%s created=%s updated=%s",
+        "fields sync venue=%s created=%s updated=%s detail_ok=%s detail_failed=%s",
         venue_id,
         summary["created"],
         summary["updated"],
+        summary.get("detail_ok"),
+        summary.get("detail_failed"),
     )
     return summary
 

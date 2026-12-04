@@ -299,6 +299,42 @@ wajib membandingkannya sebelum menulis mirror `ayo_fields`; jika berbeda,
 batalkan sync. Ini menutup celah bila layanan restart dengan mode lain di
 antara panggilan `/meta` dan `/fields`.
 
+Data di atas adalah **cache lokal**. Untuk memastikan `specific_prices` terbaru
+dari AVM, panggil `GET /fields/{field_id}` saat membuka form edit.
+
+### 3.2a `GET /fields/{field_id}` — detail segar dari AVM
+
+Mengambil detail satu lapangan langsung dari AVM
+(`venue/{venue_id}/field/{field_id}`), menyimpannya ke tabel lokal, lalu
+mengembalikannya. Dipakai form edit agar `specific_prices` tidak kosong.
+
+```bash
+curl -s -H "X-API-Key: $KUNCI" \
+  "https://api.fitcitypadel.com/fields/1686"
+```
+
+```json
+{
+  "env": "sandbox",
+  "fresh": true,
+  "field": {
+    "field_id": 1686,
+    "name": "Test-0",
+    "base_price": 200000,
+    "strike_price": 0,
+    "specific_prices": [
+      { "title": "Special Price", "price": 135000 }
+    ],
+    "special_notes": null
+  }
+}
+```
+
+- `404 not_found` bila lapangan belum ada di tabel lokal; jalankan
+  `POST /fields/sync` dulu.
+- `502 ayo_unavailable`/`ayo_auth_failed` bila AVM gagal; jangan menebak harga.
+- Setiap panggilan adalah satu request AYO (masuk batas 3 bersamaan).
+
 ### 3.3 `GET /schedule`
 
 Jadwal booking yang tersimpan (hasil sinkronisasi kalender + webhook).
@@ -544,8 +580,14 @@ Endpoint ini meneruskan perintah dashboard ke **aplikasi internal AYO (AVM)**
 Segarkan tabel lokal dari `field-list` AYO. **Tidak menulis ke AYO.**
 Panggil ini dulu sebelum memakai `field_id` untuk booking.
 
+Query `detail=true` juga mengambil detail tiap lapangan (termasuk
+`specific_prices`) satu per satu. Tanpa `detail`, hanya kolom dari
+`field-list` yang diperbarui. Kegagalan detail tidak membatalkan hasil daftar;
+jumlahnya dilaporkan di `details`.
+
 ```json
-{ "synced": true, "created": 8, "updated": 0, "total": 8, "at": "2026-12-01T03:00:00Z" }
+{ "synced": true, "created": 8, "updated": 0, "total": 8,
+  "details": { "ok": 8, "failed": 0 }, "at": "2026-12-01T03:00:00Z" }
 ```
 
 ### 4.2 `POST /fields`

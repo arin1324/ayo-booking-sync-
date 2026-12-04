@@ -32,6 +32,7 @@ logger = logging.getLogger("ayo.avm")
 VENUE_FIELD_PATH = "/api/v2/venue-owner/venue-field"
 VENUE_BOOKING_PATH = "/api/v2/venue_booking/path"
 FIELD_LIST_PATH = "field-list"
+FIELD_DETAIL_PATH = "field"
 
 
 class AvmError(AyoError):
@@ -133,8 +134,8 @@ class AvmClient:
     def _url(self) -> str:
         return f"{self._base_url}{VENUE_FIELD_PATH}?signature="
 
-    def fetch_field_list(self, venue_id: int) -> list[dict[str, Any]]:
-        """Ambil daftar lapangan venue (read-only) untuk sinkronisasi lokal."""
+    def _fetch_booking_path(self, path: str) -> dict[str, Any]:
+        """GET ``venue_booking/path`` dengan ``url_path`` tertentu (read-only)."""
 
         token = self._token_provider()
         if not token:
@@ -142,7 +143,7 @@ class AvmClient:
 
         url = f"{self._base_url}{VENUE_BOOKING_PATH}"
         params = {
-            "url_path": f"venue/{venue_id}/{FIELD_LIST_PATH}",
+            "url_path": path,
             "mobile_token": token,
         }
         if self._user_id > 0:
@@ -154,11 +155,26 @@ class AvmClient:
             )
         except httpx.HTTPError as exc:  # nama kelas saja, tanpa pesan/URL
             raise AvmError(type(exc).__name__) from None
+        return self._parse(response)
 
-        body = self._parse(response)
+    def fetch_field_list(self, venue_id: int) -> list[dict[str, Any]]:
+        """Ambil daftar lapangan venue (read-only) untuk sinkronisasi lokal."""
+
+        body = self._fetch_booking_path(f"venue/{venue_id}/{FIELD_LIST_PATH}")
         data = body.get("data")
         if not isinstance(data, list):
             raise AvmError("data_not_array")
+        return data
+
+    def fetch_field_detail(self, venue_id: int, field_id: int) -> dict[str, Any]:
+        """Ambil detail satu lapangan (termasuk ``specific_prices``)."""
+
+        body = self._fetch_booking_path(
+            f"venue/{venue_id}/{FIELD_DETAIL_PATH}/{field_id}"
+        )
+        data = body.get("data")
+        if not isinstance(data, dict):
+            raise AvmError("data_not_object")
         return data
 
     def save_field(

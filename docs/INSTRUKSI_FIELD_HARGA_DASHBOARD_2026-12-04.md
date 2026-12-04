@@ -19,9 +19,11 @@ Layanan `ayo-sync` **sudah** menyimpan dan mengirim harga lapangan:
   `fields.special_notes` kini juga disimpan lokal supaya update parsial tidak
   mengosongkan harga.
 - `GET /fields?detail=true` mengembalikan semua kolom harga.
+- `GET /fields/{field_id}` mengambil detail **segar** dari AVM, termasuk
+  `specific_prices` yang tidak ada di `field-list`.
 - `GET /fields` **tanpa** `detail=true` sengaja tidak memuat harga (bentuk lama
   dipertahankan). Dashboard yang menampilkan/mengedit harga wajib memakai
-  `?detail=true`.
+  `?detail=true` atau `GET /fields/{field_id}`.
 
 Masalah yang dilaporkan pemilik — “tambah lapangan baru tidak ada informasi
 harga” — berada di **form Dashboard**, bukan di penyimpanan layanan. Form
@@ -30,7 +32,7 @@ memakai nilai bawaan `0`.
 
 ## Kontrak layanan
 
-`GET /fields?detail=true`:
+`GET /fields?detail=true` (cache lokal, untuk daftar):
 
 ```json
 {
@@ -41,7 +43,9 @@ memakai nilai bawaan `0`.
       "name": "Padel #1",
       "base_price": 150000,
       "strike_price": 200000,
-      "specific_prices": [{"day": 1, "price": 175000}],
+      "specific_prices": [
+        {"title": "Special Price", "price": 135000, "type": "day"}
+      ],
       "holiday_prices": null,
       "special_notes": "harga akhir pekan",
       "is_active": 1,
@@ -51,6 +55,29 @@ memakai nilai bawaan `0`.
   ]
 }
 ```
+
+`GET /fields/{field_id}` (detail segar dari AVM, untuk form edit):
+
+```json
+{
+  "env": "sandbox",
+  "fresh": true,
+  "field": {
+    "field_id": 1686,
+    "name": "Test-0",
+    "base_price": 200000,
+    "strike_price": 0,
+    "specific_prices": [
+      {"title": "Special Price 2", "price": 135000, "type": "day"}
+    ],
+    "special_notes": null
+  }
+}
+```
+
+`POST /fields/sync?detail=true` menyegarkan daftar sekaligus mengambil
+`specific_prices` tiap lapangan. Respons menambahkan
+`"details": {"ok": 9, "failed": 0}`.
 
 `POST /fields` dan `PATCH /fields/{field_id}` menerima:
 

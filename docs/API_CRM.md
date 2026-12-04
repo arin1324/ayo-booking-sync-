@@ -1680,6 +1680,7 @@ GET https://gateway.ayo.co.id/api/v1/venue-owner/venue/{venue_id}/customer-lists
 Status (30 Nov 2026): **teruji di AVM sandbox** lewat API-nya (`beta-1.ayodev.xyz`; UI AVM sandbox ada di `avm-sandbox.ayodev.xyz`). **Update dan create lapangan berhasil**. Ini endpoint **internal non-publik**, bukan Open API.
 
 - Host **API AVM**: sandbox `beta-1.ayodev.xyz`; produksi AYO memakai host internal lain (belum diuji). Auth: cukup **`mobile_token`** (token sesi AVM). **`signature` tidak dipakai** — dikirim kosong.
+- **Detail lapangan (baca):** `GET /api/v2/venue_booking/path?url_path=venue/{venue_id}/field/{field_id}&mobile_token=...` mengembalikan satu objek lapangan, termasuk `specific_prices`, `certification`, dan `venue`. Ini satu-satunya sumber `specific_prices`; `field-list` tidak memuatnya. Disetujui pemilik 4 Desember 2026, read-only.
 - Pembeda error: token palsu/kosong → `403 "Invalid Credential"`; token valid tanpa hak → `201 "Anda Tidak Memiliki Hak Akses..."`; token + akses → lolos.
 - `venue_id` **numerik per environment** (sandbox `1330`, produksi `3749`), **bukan** `venue_code`.
 - Request: `POST https://{host}/api/v2/venue-owner/venue-field?signature=` dengan `Content-Type: application/x-www-form-urlencoded` (update) atau `multipart/form-data` (aplikasi AVM memakai multipart; wajib untuk create karena ada file gambar).

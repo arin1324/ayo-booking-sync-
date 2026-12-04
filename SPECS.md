@@ -327,9 +327,14 @@ Klien: `app/ayo_avm.py`. Ini **satu-satunya jalur tulis** ke AYO di layanan ini
 |---|---|---|
 | `POST` | `/api/v2/venue-owner/venue-field?signature=` | Simpan lapangan (create/update). Autentikasi cukup `mobile_token`; `signature` dikirim kosong |
 | `GET` | `/api/v2/venue_booking/path?url_path=venue/{venue_id}/field-list&mobile_token=...` | Daftar lapangan (baca, untuk sinkronisasi lokal) |
+| `GET` | `/api/v2/venue_booking/path?url_path=venue/{venue_id}/field/{field_id}&mobile_token=...` | Detail satu lapangan (baca, termasuk `specific_prices`) |
 
 `{venue_id}` di sini adalah **venue AVM** (`AYO_AVM_VENUE_ID`, diturunkan dari
 `AYO_ENV`: `1330` sandbox, `3749` production), bukan `AYO_VENUE_ID` kalender.
+
+Endpoint detail hanya dipakai untuk membaca `specific_prices` (dan data form
+edit lain) yang tidak ada di `field-list`. Endpoint ini read-only dan disetujui
+pemilik 4 Desember 2026; jangan memanggil endpoint AVM lain.
 
 `field-list` tidak memuat kunci top-level `sport_ids`/`field_type`/`field_mat_type`.
 Pemetaan ke tabel lokal: `sports[].id` → `sport_ids`, `sports[].name` → `sport`,

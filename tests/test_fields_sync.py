@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
+from urllib.parse import unquote
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app import api
 from app.ayo_avm import AvmClient
-from app.fields_sync import sync_fields, upsert_fields
+from app.fields_sync import sync_field_detail, sync_fields, upsert_fields
 from tests.mock_ayo import MockAyo
 
 API_KEY = "k" * 32
@@ -139,6 +142,56 @@ def test_upsert_preserves_price_details_when_listing_omits_them(conn):
     assert row["is_web"] == 0
 
 
+def test_sync_field_detail_stores_specific_prices(conn, mock: MockAyo):
+    upsert_fields(conn, [FIELD], ts=TS, tenant_id=1)
+    detail = {
+        **FIELD,
+        "specific_prices": [{"title": "Special Price", "price": 135000}],
+    }
+    mock.set_json({**OK_BODY, "data": detail})
+    client = AvmClient(base_url=mock.root_url, token_provider=lambda: TOKEN)
+    summary = sync_field_detail(
+        conn, client, 1330, 1686, ts=TS2, tenant_id=1
+    )
+    assert summary == {"created": 0, "updated": 1, "total": 1}
+    row = _row(conn)
+    assert row["specific_prices"] == '[{"title":"Special Price","price":135000}]'
+
+
+def test_sync_fields_with_detail_fetches_each_field(conn, mock: MockAyo):
+    detail = {
+        **FIELD,
+        "specific_prices": [{"title": "Special Price", "price": 135000}],
+    }
+
+    def responder(path: str):
+        route = unquote(path)
+        if "field-list" in route:
+            return (
+                200,
+                json.dumps({**OK_BODY, "data": [FIELD]}).encode(),
+                "application/json",
+            )
+        if "/field/1686" in route:
+            return (
+                200,
+                json.dumps({**OK_BODY, "data": detail}).encode(),
+                "application/json",
+            )
+        return 404, b"{}", "application/json"
+
+    mock.set_responder(responder)
+    client = AvmClient(base_url=mock.root_url, token_provider=lambda: TOKEN)
+    summary = sync_fields(
+        conn, client, 1330, ts=TS, tenant_id=1, with_detail=True
+    )
+    assert summary["detail_ok"] == 1
+    assert summary["detail_failed"] == 0
+    assert _row(conn)["specific_prices"] == (
+        '[{"title":"Special Price","price":135000}]'
+    )
+
+
 def test_upsert_reads_sports_and_desc_points(conn):
     """field-list menaruh olahraga di ``sports`` dan jenis di ``desc_points``."""
 
@@ -252,6 +305,92 @@ def test_endpoint_detail_exposes_price_details(make_config, mock, tmp_path):
         assert detail["specific_prices"] == [{"day": 1, "price": 200000}]
         assert detail["special_notes"] == "catatan harga"
         assert detail["is_web"] == 0
+
+
+def test_endpoint_field_detail_fetches_avm(make_config, mock, tmp_path):
+    detail = {
+        **FIELD,
+        "specific_prices": [{"title": "Special Price", "price": 135000}],
+    }
+
+    def responder(path: str):
+        route = unquote(path)
+        if "field-list" in route:
+            return (
+                200,
+                json.dumps({**OK_BODY, "data": [FIELD]}).encode(),
+                "application/json",
+            )
+        if "/field/1686" in route:
+            return (
+                200,
+                json.dumps({**OK_BODY, "data": detail}).encode(),
+                "application/json",
+            )
+        return 404, b"{}", "application/json"
+
+    mock.set_responder(responder)
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        client.post("/fields/sync", headers={"X-API-Key": API_KEY})
+        response = client.get("/fields/1686", headers={"X-API-Key": API_KEY})
+        assert response.status_code == 200
+        body = response.json()
+        assert body["fresh"] is True
+        assert body["field"]["specific_prices"] == [
+            {"title": "Special Price", "price": 135000}
+        ]
+        local = client.get(
+            "/fields", params={"detail": "true"}, headers={"X-API-Key": API_KEY}
+        ).json()["fields"][0]
+        assert local["specific_prices"] == [
+            {"title": "Special Price", "price": 135000}
+        ]
+
+        before = len(mock.requests)
+        missing = client.get("/fields/9999", headers={"X-API-Key": API_KEY})
+        assert missing.status_code == 404
+        assert len(mock.requests) == before
+
+
+def test_endpoint_sync_with_detail_counts(make_config, mock, tmp_path):
+    detail = {
+        **FIELD,
+        "specific_prices": [{"title": "Special Price", "price": 135000}],
+    }
+
+    def responder(path: str):
+        route = unquote(path)
+        if "field-list" in route:
+            return (
+                200,
+                json.dumps({**OK_BODY, "data": [FIELD]}).encode(),
+                "application/json",
+            )
+        if "/field/1686" in route:
+            return (
+                200,
+                json.dumps({**OK_BODY, "data": detail}).encode(),
+                "application/json",
+            )
+        return 404, b"{}", "application/json"
+
+    mock.set_responder(responder)
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.post(
+            "/fields/sync",
+            params={"detail": "true"},
+            headers={"X-API-Key": API_KEY},
+        )
+        assert response.status_code == 200
+        assert response.json()["details"] == {"ok": 1, "failed": 0}
+        local = client.get(
+            "/fields", params={"detail": "true"}, headers={"X-API-Key": API_KEY}
+        ).json()["fields"][0]
+        assert local["specific_prices"] == [
+            {"title": "Special Price", "price": 135000}
+        ]
 
 
 def test_endpoint_sync_requires_api_key(make_config, mock, tmp_path):
