@@ -1,0 +1,549 @@
+# Prompt untuk Agen Dashboard — Menu Lapangan `/internal/a/field` (4 Des 2026)
+
+Tempelkan seluruh dokumen ini ke agen Dashboard. Dokumen ini **baru**; jangan
+menambah isi ke dokumen lama yang sudah dibekukan
+(`docs/INSTRUKSI_AGEN_DASHBOARD.md`, `docs/PROMPT_PERBAIKAN_DASHBOARD.md`).
+
+## Tujuan
+
+Buat menu **Lapangan** yang terpisah dari Coaching, dengan route
+**`/internal/a/field`**. Menu ini menampilkan semua lapangan milik venue aktif
+(nama, harga dasar, harga coret), dan menyediakan:
+
+- daftar lapangan;
+- tambah lapangan;
+- edit lapangan;
+- hapus lapangan (**diblokir sementara — lihat §10**);
+- sinkron ulang daftar dari AYO.
+
+Menu ini **hanya boleh memanggil API layanan `ayo-sync`**. Jangan memanggil AYO
+langsung, jangan memakai endpoint internal AYO dari browser, dan jangan memakai
+`coaching_lapangan`/A–F sebagai sumber daftar.
+
+## Status layanan (penting)
+
+Perubahan layanan untuk harga, detail lapangan, dan multi-gambar **sudah ada di
+kode dan lulus test, tetapi belum tentu sudah di-deploy/restart**. Sebelum
+verifikasi live, pemilik akan menjalankan restart. Dashboard boleh membangun
+UI dan test kontrak sekarang; verifikasi ke sandbox asli dilakukan setelah
+restart.
+
+Jangan menguji ke production. Semua uji memakai `AYO_ENV=sandbox`.
+
+## Aturan keras
+
+1. **Rahasia tidak boleh masuk browser/log/test.** `AYO_API_KEY`, token AYO, dan
+   `X-API-Key` hanya boleh ada di server Dashboard (proxy/BFF). Jangan pernah
+   mengirimkannya ke JavaScript klien, log, screenshot, atau pesan commit.
+2. **Jangan menebak mode.** Baca `GET /meta`; jika gagal, tampilkan “mode tidak
+   diketahui” dan blokir semua tulis.
+3. **Jangan mencampur sandbox dan production.** Cocokkan `env` dari `/meta`,
+   `env` dari respons `/fields`, dan header `X-AYO-Env`. Jika berbeda, batalkan
+   tulis dan tampilkan pesan.
+4. **Jangan memanggil endpoint hapus** sebelum layanan menyediakannya (§10).
+   Jangan mengarang method/path AYO.
+5. **Jangan mengubah kontrak layanan** dan jangan menambah fallback `field_id`
+   tebakan.
+6. **Jangan menyentuh menu Dashboard dan Analisis.**
+
+## Endpoint layanan yang dipakai
+
+Base URL contoh: `https://api.fitcitypadel.com` (produksi) atau URL sandbox
+yang diberikan pemilik. Semua endpoint butuh `X-API-Key` **di server**.
+
+| Kebutuhan | Method + path | Catatan |
+|---|---|---|
+| Identitas lingkungan | `GET /meta` | `env`, `field_write_enabled`, `venue_id`, `fields_count` |
+| Daftar lapangan | `GET /fields?detail=true` | Nama, harga, gambar, status |
+| Detail untuk form edit | `GET /fields/{field_id}` | Detail **segar** dari AVM, termasuk `specific_prices` & `images` |
+| Sinkron ulang | `POST /fields/sync?detail=true` | Read-only ke AYO; satu request per lapangan |
+| Tambah | `POST /fields` | JSON atau `multipart/form-data` |
+| Ubah | `PATCH /fields/{field_id}` | JSON atau `multipart/form-data`; field yang tidak dikirim memakai nilai lokal |
+| Hapus permanen | **belum ada** | Jangan dipanggil; lihat §10 |
+
+### 5.1 `GET /meta`
+
+```json
+{
+  "env": "sandbox",
+  "venue_id": 1330,
+  "timezone": "Asia/Makassar",
+  "window_days": 30,
+  "booking_write_enabled": true,
+  "field_write_enabled": true,
+  "fields_count": 9
+}
+```
+
+- `field_write_enabled=false` → tombol Tambah/Edit/Hapus **nonaktif**.
+- `env` menentukan kumpulan data. Jangan menebak dari ID lapangan.
+
+### 5.2 `GET /fields?detail=true`
+
+```json
+{
+  "env": "sandbox",
+  "fields": [
+    {
+      "field_id": 1664,
+      "name": "Padel #1",
+      "sport": "Padel",
+      "session_duration": 60,
+      "open_time": "08:00",
+      "close_time": "23:00",
+      "description": "Lapangan indoor",
+      "base_price": 150000,
+      "strike_price": 200000,
+      "specific_prices": [],
+      "holiday_prices": null,
+      "special_notes": "Harga akhir pekan",
+      "is_active": 1,
+      "is_duplicate": 0,
+      "is_web": 1,
+      "field_type": "indoor",
+      "field_mat_type": "vinyl",
+      "sport_ids": [12],
+      "image_id": 2440,
+      "images": [
+        {"id": 2440, "priority": 1},
+        {"id": 2441, "priority": 2}
+      ],
+      "image_ids": [2440, 2441],
+      "managed_at": "2026-12-01T02:00:00Z"
+    }
+  ]
+}
+```
+
+Tanpa `detail=true`, harga dan gambar **tidak** ikut. Menu Lapangan wajib
+memakai `detail=true`.
+
+### 5.3 `GET /fields/{field_id}`
+
+Dipakai saat membuka form edit. Response:
+
+```json
+{
+  "env": "sandbox",
+  "fresh": true,
+  "field": {
+    "field_id": 1686,
+    "name": "Test-0",
+    "base_price": 200000,
+    "strike_price": 0,
+    "specific_prices": [],
+    "holiday_prices": null,
+    "special_notes": null,
+    "image_id": 2440,
+    "images": [
+      {"id": 2440, "priority": 1},
+      {"id": 2441, "priority": 2}
+    ],
+    "image_ids": [2440, 2441]
+  }
+}
+```
+
+- `404 not_found` → lapangan belum ada di cache lokal; jalankan
+  `POST /fields/sync?detail=true` lalu coba lagi.
+- Jangan menampilkan form edit dengan harga kosong hanya karena memakai
+  `GET /fields` biasa.
+
+### 5.4 `POST /fields/sync?detail=true`
+
+Menyegarkan daftar dan mengambil detail tiap lapangan. Contoh respons:
+
+```json
+{
+  "synced": true,
+  "created": 0,
+  "updated": 9,
+  "total": 9,
+  "details": {"ok": 9, "failed": 0},
+  "at": "2026-12-04T12:00:00Z"
+}
+```
+
+- Tidak menulis ke AYO.
+- Bisa lambat (satu request AYO per lapangan); tampilkan loading dan tombol
+  nonaktif selama proses.
+
+## 6. Payload lengkap — semua yang ada di form AVM
+
+Menu Lapangan **bukan hanya nama dan harga**. Isi form harus memuat semua
+parameter yang dikirim ke AVM. Gunakan tabel ini sebagai checklist.
+
+| Parameter API | Tipe | Wajib | Contoh | Keterangan |
+|---|---|---|---|---|
+| `name` | string | ya | `"Lapangan G"` | Nama lapangan |
+| `description` | string | tidak | `"Indoor, vinyl"` | Deskripsi |
+| `sport_ids` | int[] | tidak | `[12]` | Bawaan `[12]` (Padel). Multipart: string JSON `"[12]"` |
+| `field_type` | string | tidak | `"indoor"` | Jenis lapangan |
+| `field_mat_type` | string | tidak | `"vinyl"` | Jenis alas |
+| `duration_per_session` | int | tidak | `60` | Menit |
+| `base_price` | int | ya (form) | `150000` | Rupiah, tanpa titik/koma |
+| `strike_price` | int | tidak | `200000` | `0` bila tidak ada harga coret |
+| `specific_prices` | array | tidak | lihat §6.1 | Harga khusus; JSON string pada multipart |
+| `holiday_prices` | array | tidak | lihat §6.2 | Harga libur; layanan mengirim entri aman bila kosong |
+| `is_active` | bool/int | tidak | `1` | `0` = nonaktif |
+| `is_duplicate` | int | tidak | `0` | Bawaan `0` |
+| `is_web` | bool | tidak | `true` | Bawaan `true` |
+| `special_notes` | string | tidak | `"Harga akhir pekan"` | Catatan |
+| `image_ids` | int[] | tidak* | `[2441, 2440]` | Urutan semua gambar lama; JSON array |
+| `images[0]`, `images[1]`, … | file | tidak* | file PNG | Maks. 10 file; create wajib minimal satu |
+
+\* Create wajib punya minimal satu gambar: file `images[0]` (disarankan) atau
+`image_id`/`image_ids` yang sudah ada. `image_id` hanya gambar utama
+(kompatibilitas); jangan dipakai untuk mengelola galeri.
+
+`venue_id` **tidak perlu** dikirim Dashboard; layanan mengisinya dari
+lingkungan aktif. `field_id` pada PATCH diambil dari URL, bukan body.
+
+### 6.1 Bentuk `specific_prices`
+
+Kirim array objek. Bentuk tiap objek mengikuti AVM:
+
+```json
+[
+  {
+    "id": 0,
+    "field_id": 1688,
+    "venue_id": 1330,
+    "duration_per_session": 60,
+    "is_priority": 0,
+    "title": "Special Price 2",
+    "price": 135000,
+    "strike_price": 150000,
+    "field_specific_price_history_id": 0,
+    "id_update_lapangan_terpengaruh": null,
+    "type": "day",
+    "days": [
+      {"day": "Senin",  "session_type": "unavailable", "time_slots": []},
+      {"day": "Selasa", "session_type": "unavailable", "time_slots": []},
+      {"day": "Rabu",   "session_type": "unavailable", "time_slots": []},
+      {"day": "Kamis",  "session_type": "unavailable", "time_slots": []},
+      {"day": "Jum'at", "session_type": "unavailable", "time_slots": []},
+      {"day": "Sabtu",  "session_type": "unavailable", "time_slots": []},
+      {"day": "Minggu", "session_type": "unavailable", "time_slots": []}
+    ],
+    "start_date": null,
+    "end_date": null,
+    "is_deleted_all": false,
+    "special_price_slots": [
+      {"day": "Senin",  "is_open": true,  "hours": [{"start": "18:00", "end": "19:00"}]},
+      {"day": "Selasa", "is_open": false, "hours": []},
+      {"day": "Rabu",   "is_open": false, "hours": []},
+      {"day": "Kamis",  "is_open": false, "hours": []},
+      {"day": "Jum'at", "is_open": false, "hours": []},
+      {"day": "Sabtu",  "is_open": false, "hours": []},
+      {"day": "Minggu", "is_open": false, "hours": []}
+    ]
+  }
+]
+```
+
+- Nama hari memakai bahasa Indonesia persis seperti di atas (`Jum'at` memakai
+  apostrof).
+- `id` = `0` untuk entri baru.
+- Layanan mengisi/menimpa `field_id`/`venue_id` agar menunjuk ke lapangan
+  target.
+- Jika form belum siap menyusun struktur ini, gunakan **textarea JSON** dengan
+  validasi “harus array objek”. Jangan mengirim objek sederhana
+  `{"day":1,"price":...}`.
+
+### 6.2 Bentuk `holiday_prices`
+
+Array objek dengan kunci yang dikirim sebagai `holiday_prices[i][key]` ke AVM.
+Minimal:
+
+```json
+[
+  {
+    "field_id": 1688,
+    "venue_id": 1330,
+    "is_deleted_all": false
+  }
+]
+```
+
+- Boolean harus `true`/`false`.
+- Bila Dashboard tidak mengisi, layanan mengirim satu entri aman
+  (`is_deleted_all=false`) agar tidak menghapus harga libur.
+- Jangan mengirim `holiday_prices: []` saat PATCH kecuali pengguna memang
+  bermaksud mengosongkan.
+
+### 6.3 Gambar
+
+- Baca `images`/`image_ids` dari `GET /fields/{field_id}`.
+- Tampilkan semua gambar sesuai urutan `image_ids`.
+- Untuk menyusun ulang, kirim `image_ids` (JSON array) tanpa file.
+- Untuk menambah foto, kirim file `images[0]`, `images[1]`, … bersama
+  `image_ids` foto lama. Request menjadi `multipart/form-data`.
+- Create: minimal satu file; gunakan `images[0]`, `images[1]`, ….
+- Maksimal 10 gambar. Lebih dari itu → `422 too_many_images`.
+- `image_id` hanya gambar utama; jangan mengandalkannya untuk galeri.
+- Fitur **hapus satu gambar** belum tersedia di layanan; jangan tampilkan
+  tombol hapus gambar sampai layanan menyediakannya.
+
+### 6.4 Field AVM yang belum masuk kontrak tulis
+
+Respons AVM juga memuat `status`, `date_published`, `is_permanent_active`,
+`is_permanent_active_by`, `is_manual_duration`, `has_matchcam`, `ordering`,
+`venue_sport_id`, `desc_points`, `certification`, dan `venue`. Dokumentasi form
+yang diberikan **belum memastikan** nama parameter tulis untuk field-field itu.
+
+- Jangan menambahkan input untuk field tersebut sebelum pemilik/AYO
+  mengonfirmasi nama parameter tulisnya.
+- Untuk status aktif/nonaktif, gunakan `is_active` (0/1).
+- Jangan mengirim `has_matchcam`/`ordering`/`is_permanent_active` sebagai
+  tebakan.
+
+## 7. Contoh request
+
+### 7.1 Create JSON (hanya gambar lama)
+
+Gunakan ini hanya bila gambar sudah ada. Untuk create normal, pakai multipart.
+
+```bash
+curl -s -X POST "https://api.fitcitypadel.com/fields" \
+  -H "X-API-Key: $AYO_SYNC_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Lapangan G",
+    "description": "Indoor, vinyl",
+    "sport_ids": [12],
+    "field_type": "indoor",
+    "field_mat_type": "vinyl",
+    "duration_per_session": 60,
+    "base_price": 150000,
+    "strike_price": 200000,
+    "specific_prices": [],
+    "holiday_prices": [],
+    "is_active": 1,
+    "is_duplicate": 0,
+    "is_web": true,
+    "special_notes": "Harga akhir pekan",
+    "image_ids": [2440]
+  }'
+```
+
+### 7.2 Create multipart (dua gambar) — bentuk yang disarankan
+
+```bash
+curl -s -X POST "https://api.fitcitypadel.com/fields" \
+  -H "X-API-Key: $AYO_SYNC_API_KEY" \
+  -F "name=Lapangan G" \
+  -F "description=Indoor, vinyl" \
+  -F "sport_ids=[12]" \
+  -F "field_type=indoor" \
+  -F "field_mat_type=vinyl" \
+  -F "duration_per_session=60" \
+  -F "base_price=150000" \
+  -F "strike_price=200000" \
+  -F "specific_prices=[]" \
+  -F "holiday_prices=[]" \
+  -F "is_active=1" \
+  -F "is_duplicate=0" \
+  -F "is_web=true" \
+  -F "special_notes=Harga akhir pekan" \
+  -F "images[0]=@lapangan-g-1.png" \
+  -F "images[1]=@lapangan-g-2.png"
+```
+
+### 7.3 PATCH nama saja (harga & gambar harus tetap)
+
+```bash
+curl -s -X PATCH "https://api.fitcitypadel.com/fields/1686" \
+  -H "X-API-Key: $AYO_SYNC_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Lapangan D Baru"}'
+```
+
+Layanan mengambil `base_price`, `strike_price`, `specific_prices`,
+`holiday_prices`, `special_notes`, `image_ids`, dan field lain yang tidak
+dikirim dari baris lokal.
+
+### 7.4 PATCH urutan gambar
+
+```bash
+curl -s -X PATCH "https://api.fitcitypadel.com/fields/1686" \
+  -H "X-API-Key: $AYO_SYNC_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Lapangan D", "image_ids": [2441, 2440]}'
+```
+
+### 7.5 PATCH tambah gambar
+
+```bash
+curl -s -X PATCH "https://api.fitcitypadel.com/fields/1686" \
+  -H "X-API-Key: $AYO_SYNC_API_KEY" \
+  -F "name=Lapangan D" \
+  -F "image_ids=[2440,2441]" \
+  -F "images[0]=@foto-baru.png"
+```
+
+## 8. Respons dan error
+
+Sukses create:
+
+```json
+{"saved": true, "action": "created", "field_id": 1688, "message": "Berhasil menyimpan Data", "synced": true}
+```
+
+Sukses update:
+
+```json
+{"saved": true, "action": "updated", "field_id": 1686, "message": "Berhasil menyimpan Data", "synced": true}
+```
+
+Kode error yang harus ditangani:
+
+| HTTP | `code` | Arti |
+|---|---|---|
+| 403 | `write_disabled` | `AVM_WRITE_ENABLED=false`; nonaktifkan tombol tulis |
+| 403 | `ayo_no_access` | Token sah tetapi tidak punya akses venue |
+| 404 | `not_found` | Lapangan tidak ada di cache lokal |
+| 422 | `invalid_parameter` | Body/parameter tidak valid |
+| 422 | `image_required` | Create belum punya gambar |
+| 422 | `too_many_images` | Lebih dari 10 gambar |
+| 422 | `ayo_rejected` | AVM menolak payload; tampilkan pesan aman dari layanan |
+| 502 | `ayo_auth_failed` | Token AYO ditolak/kedaluwarsa |
+| 502 | `ayo_unavailable` | AVM tidak dapat dihubungi |
+| 503 | `ayo_not_configured` | Token AVM belum dikonfigurasi |
+
+Jangan menampilkan token, URL lengkap berisi token, atau body mentah AYO.
+
+## 9. UI yang diminta
+
+### 9.1 Navigasi
+
+- Tambah menu **“Lapangan”** dengan route **`/internal/a/field`**.
+- Menu ini **terpisah** dari Coaching; jangan menaruhnya di dalam halaman
+  Coaching.
+- Jangan mengubah menu Dashboard dan Analisis.
+
+### 9.2 Daftar
+
+Kolom minimal:
+
+| Kolom | Sumber |
+|---|---|
+| Nama | `name` |
+| Harga Dasar | `base_price`, format `Rp150.000` |
+| Harga Coret | `strike_price`; tampilkan `-` bila `0` |
+| Status | `is_active` (Aktif/Nonaktif) |
+| Gambar | jumlah `image_ids` |
+| Aksi | Edit, Hapus (disabled), Nonaktifkan (opsional) |
+
+- Tombol **Sinkron** memanggil `POST /fields/sync?detail=true`.
+- Tombol **Tambah** membuka form create.
+- Baris kosong → tampilkan panduan menjalankan Sinkron.
+- `field_write_enabled=false` → sembunyikan/nonaktifkan tombol tulis.
+
+### 9.3 Form tambah/edit
+
+Bagian form:
+
+1. **Informasi dasar**: nama, deskripsi, olahraga, jenis lapangan, jenis alas,
+   durasi sesi.
+2. **Harga**: harga dasar, harga coret, catatan harga.
+3. **Harga khusus**: editor `specific_prices` (textarea JSON yang tervalidasi
+   atau editor baris).
+4. **Harga libur**: editor `holiday_prices`.
+5. **Gambar**: galeri, urutan, tambah file.
+6. **Pengaturan**: aktif/nonaktif, duplikat, web.
+
+Validasi:
+
+- `name` wajib, tidak boleh kosong.
+- `base_price`/`strike_price` bilangan bulat ≥ 0; jangan kirim
+  `"Rp150.000"`/`"150.000"`.
+- `duration_per_session` bilangan bulat > 0.
+- `specific_prices`/`holiday_prices` harus array objek.
+- Create minimal satu gambar.
+- Maksimal 10 gambar.
+
+Saat edit:
+
+- Ambil data dari `GET /fields/{field_id}`.
+- Jangan mengirim `specific_prices: []`/`holiday_prices: []` kecuali pengguna
+  mengosongkannya.
+- Kirim `image_ids` agar foto lama tidak hilang.
+- Setelah simpan, panggil ulang `GET /fields/{field_id}` dan
+  `GET /fields?detail=true` untuk menampilkan hasil sebenarnya.
+
+## 10. Hapus permanen — DIBLOKIR
+
+Pemilik meminta **hapus permanen dari AVM**, bukan sekadar nonaktif. Namun:
+
+- Layanan `ayo-sync` **belum punya endpoint hapus**.
+- Dokumentasi AYO yang ada hanya mencakup daftar, detail, dan
+  tambah/ubah (`venue-owner/venue-field`).
+- Method/path hapus belum diketahui dan belum disetujui.
+
+Karena itu:
+
+1. **Jangan** memanggil `DELETE /fields/{id}` (belum ada).
+2. **Jangan** memanggil endpoint AYO apa pun dari Dashboard.
+3. **Jangan** mengarang method/path hapus.
+4. Tampilkan tombol **Hapus** dalam keadaan **disabled** dengan keterangan
+   “Menunggu endpoint hapus dari AYO”.
+5. Sementara ini, sediakan **Nonaktifkan** lewat `PATCH /fields/{id}` dengan
+   `{"is_active": 0}` bila pemilik menyetujui; ini bukan hapus permanen.
+
+Agar fitur hapus bisa dikerjakan, pemilik perlu mendapatkan dari AYO:
+
+- method dan path resmi hapus lapangan;
+- parameter wajib (`field_id`, `venue_id`, `signature`, token, dll.);
+- bentuk respons sukses dan error;
+- apakah hapus bersifat permanen atau soft delete;
+- apakah gambar ikut terhapus.
+
+Setelah itu layanan akan menambah endpoint hapus (mis. `DELETE
+/fields/{field_id}`) dan dokumen ini diperbarui. Baru setelah itu Dashboard
+boleh mengaktifkan tombol Hapus.
+
+## 11. Bukti yang wajib dikirim agen Dashboard
+
+Jangan menyatakan selesai tanpa bukti berikut:
+
+1. Screenshot menu **Lapangan** di `/internal/a/field`, terpisah dari
+   Coaching.
+2. Respons `GET /meta` dan `GET /fields?detail=true` (tanpa `X-API-Key`).
+3. Form tambah dengan **semua** field di §6 terisi; screenshot form.
+4. Request body create (redaksi kunci/token) dan respons sukses.
+5. Screenshot AVM sandbox yang menunjukkan lapangan baru, harga, dan kedua
+   gambar.
+6. `GET /fields/{field_id}` setelah create: harga, `specific_prices`,
+   `image_ids`.
+7. Edit **nama saja**: before/after `base_price`, `strike_price`,
+   `specific_prices`, `image_ids` — harus sama.
+8. Reorder gambar: before/after `image_ids` berubah, jumlah gambar tetap.
+9. `specific_prices` diisi lalu dibaca balik; nilainya sama.
+10. Tombol Hapus disabled dengan alasan yang benar; tidak ada request hapus.
+11. Nama test yang dijalankan dan jumlah lulus.
+12. `grep` bukti tidak ada `X-API-Key`/token di kode klien, log, atau test.
+
+## 12. Kriteria terima
+
+- Route `/internal/a/field` ada dan menu terpisah dari Coaching.
+- Daftar menampilkan nama, harga dasar, dan harga coret dari
+  `GET /fields?detail=true`.
+- Tambah lapangan mengirim **semua** parameter form AVM, bukan hanya nama dan
+  gambar.
+- Edit nama saja tidak mengosongkan harga, harga khusus, atau gambar.
+- Multi-gambar dan urutannya tersimpan.
+- `specific_prices`/`holiday_prices` berbentuk sesuai AVM.
+- Mode sandbox/production tidak tercampur; `/meta` gagal → tulis diblokir.
+- Tidak ada rahasia di browser/log/test.
+- Hapus permanen tetap disabled sampai endpoint AYO tersedia dan disetujui.
+
+## 13. Cara menjawab
+
+Pilih salah satu, jangan mencampur:
+
+- **“Selesai”** → sertakan 12 bukti di §11.
+- **“Sebagian”** → sebutkan nomor yang belum, alasannya, dan jangan menyatakan
+  menu Lapangan selesai.
+- **“Terblokir”** → sebutkan blocker (mis. endpoint hapus belum ada) dan
+  pekerjaan lain yang tetap selesai.
