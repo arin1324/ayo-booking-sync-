@@ -620,10 +620,18 @@ Gambar"`.
 
 Harga dikirim sebagai **bilangan bulat rupiah** (contoh `150000`, bukan
 `"Rp150.000"`). Pada `multipart/form-data`, `specific_prices`/`holiday_prices`
-dikirim sebagai **string JSON** (contoh `[{"day":1,"price":200000}]`), bukan
-`specific_prices[0][...]`. `field-list` AVM tidak mengembalikan
-`specific_prices`/`holiday_prices`; layanan mengingat nilai yang dikirim agar
-`PATCH` berikutnya tidak mengosongkannya.
+dikirim sebagai **string JSON**, bukan `specific_prices[0][...]`. Bentuk tiap
+entri `specific_prices` mengikuti AVM (`title`, `price`, `strike_price`,
+`type`, `days[]`, `special_price_slots[]`, dst.); contoh lengkap ada di
+`docs/INSTRUKSI_FIELD_HARGA_DASHBOARD_2026-12-04.md`. `field-list` AVM tidak
+mengembalikan `specific_prices`/`holiday_prices`; layanan mengingat nilai yang
+dikirim agar `PATCH` berikutnya tidak mengosongkannya, dan
+`GET /fields/{field_id}` mengambil nilai sebenarnya dari AVM.
+
+> Nama parameter tulis `specific_prices` adalah yang dipakai layanan dan sudah
+> lolos uji sandbox; dokumen AYO menampilkannya terpotong (`specific_pric`).
+> Konfirmasi akhir dilakukan dengan membaca kembali `specific_prices` lewat
+> `GET /fields/{field_id}` setelah update.
 
 Contoh JSON:
 

@@ -93,6 +93,61 @@ memakai nilai bawaan `0`.
 
 `field_id` di body/URL harus **angka**, bukan string.
 
+### Bentuk `specific_prices` yang dipakai AVM
+
+Harga khusus **bukan** objek sederhana. AVM memakai struktur berikut (contoh
+satu entri; nilai `field_id`/`venue_id` disesuaikan layanan):
+
+```json
+[
+  {
+    "id": 0,
+    "field_id": 1688,
+    "venue_id": 1330,
+    "duration_per_session": 60,
+    "is_priority": 0,
+    "title": "Special Price 2",
+    "price": 135000,
+    "strike_price": 150000,
+    "field_specific_price_history_id": 0,
+    "id_update_lapangan_terpengaruh": null,
+    "type": "day",
+    "days": [
+      {"day": "Senin",  "session_type": "unavailable", "time_slots": []},
+      {"day": "Selasa", "session_type": "unavailable", "time_slots": []},
+      {"day": "Rabu",   "session_type": "unavailable", "time_slots": []},
+      {"day": "Kamis",  "session_type": "unavailable", "time_slots": []},
+      {"day": "Jum'at", "session_type": "unavailable", "time_slots": []},
+      {"day": "Sabtu",  "session_type": "unavailable", "time_slots": []},
+      {"day": "Minggu", "session_type": "unavailable", "time_slots": []}
+    ],
+    "start_date": null,
+    "end_date": null,
+    "is_deleted_all": false,
+    "special_price_slots": [
+      {"day": "Senin",  "is_open": true,  "hours": [{"start": "18:00", "end": "19:00"}]},
+      {"day": "Selasa", "is_open": false, "hours": []},
+      {"day": "Rabu",   "is_open": false, "hours": []},
+      {"day": "Kamis",  "is_open": false, "hours": []},
+      {"day": "Jum'at", "is_open": false, "hours": []},
+      {"day": "Sabtu",  "is_open": false, "hours": []},
+      {"day": "Minggu", "is_open": false, "hours": []}
+    ]
+  }
+]
+```
+
+Nama hari memakai bahasa Indonesia persis seperti di atas (`Jum'at` memakai
+apostrof). `id` = `0` untuk entri baru. **Jangan mengarang bentuk lain**; bila
+Dashboard belum bisa menyusun struktur ini, sediakan textarea JSON dan
+validasi bahwa hasilnya array objek.
+
+> **Belum terkonfirmasi:** dokumen AYO menulis nama parameter form sebagai
+> `specific_pric` (terpotong). Layanan ini mengirim **`specific_prices`** dan
+> sudah lolos uji tulis sandbox, tetapi apakah harga khusus benar-benar
+> tersimpan baru bisa dipastikan lewat `GET /fields/{field_id}` setelah update.
+> Verifikasi ini wajib sebelum menandai fitur selesai.
+
 ## Yang harus diubah di Dashboard
 
 1. **Form tambah lapangan** wajib punya input:
@@ -101,9 +156,9 @@ memakai nilai bawaan `0`.
    - Harga khusus (`specific_prices`) — opsional; minimal textarea JSON atau
      baris hari/harga.
    - Catatan (`special_notes`) — opsional.
-2. **Form edit** mengambil nilai awal dari `GET /fields?detail=true`, bukan
-   `GET /fields` biasa. Jangan menampilkan harga kosong hanya karena memakai
-   endpoint tanpa `detail`.
+2. **Form edit** mengambil nilai awal dari `GET /fields/{field_id}` (detail
+   segar dari AVM, termasuk `specific_prices`), bukan `GET /fields` biasa.
+   Jangan menampilkan harga kosong hanya karena memakai endpoint tanpa `detail`.
 3. **Daftar/detail lapangan** menampilkan harga dengan format rupiah
    (`Rp150.000`). Sumbernya tetap `GET /fields?detail=true`.
 4. **Kirim angka**: `base_price`/`strike_price` sebagai integer. Jangan
@@ -120,9 +175,10 @@ memakai nilai bawaan `0`.
    `base_price=150000`, `strike_price=200000`, dan satu `specific_prices`.
 2. Buktikan body permintaan memuat harga (redaksi `X-API-Key`/token).
 3. Buka AVM sandbox dan tunjukkan harga tersebut tersimpan.
-4. Panggil `GET /fields?detail=true` dan tunjukkan harga yang sama.
+4. Panggil `GET /fields/{field_id}` dan `GET /fields?detail=true`; tunjukkan
+   harga dan `specific_prices` yang sama.
 5. Ubah **nama saja** lewat Dashboard, lalu buktikan harga tidak berubah di
-   AVM maupun di `GET /fields?detail=true`.
+   AVM maupun di `GET /fields/{field_id}` dan `GET /fields?detail=true`.
 6. Kirim screenshot form tambah/edit, respons layanan, dan tampilan AVM.
 
 ## Kriteria terima
