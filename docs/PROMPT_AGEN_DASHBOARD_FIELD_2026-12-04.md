@@ -1,8 +1,40 @@
-# Prompt untuk Agen Dashboard — Menu Lapangan `/internal/a/field` (4 Des 2026)
+# Tugas untuk Agen Dashboard — Menu Lapangan `/internal/field` (4 Des 2026)
 
-Tempelkan seluruh dokumen ini ke agen Dashboard. Dokumen ini **baru**; jangan
+## Pembuka
+
+Anda bertugas di **VPS-DASH**, server Dashboard. Saat ini data lapangan masih
+menyatu di dalam menu Coaching. Pemilik ingin menu **Lapangan** yang terpisah,
+dengan route **`/internal/field`**, agar daftar lapangan (nama, harga dasar,
+harga coret) bisa dilihat, ditambah, diedit, dan dihapus tanpa masuk ke
+Coaching.
+
+Layanan `ayo-sync` di **VPS-API** sudah menyediakan endpoint daftar, detail,
+tambah, ubah, hapus, dan sinkron lapangan. Tugas Anda membangun UI dan alur
+data di VPS-DASH; **jangan mengubah layanan di VPS-API** dan jangan memanggil
+AVM langsung dari browser.
+
+Dokumen ini adalah acuan kerja. Baca seluruhnya sebelum mengubah kode. Jangan
 menambah isi ke dokumen lama yang sudah dibekukan
 (`docs/INSTRUKSI_AGEN_DASHBOARD.md`, `docs/PROMPT_PERBAIKAN_DASHBOARD.md`).
+
+## Yang perlu dilakukan
+
+1. **Buat menu dan route** `/internal/field`, terpisah dari Coaching.
+2. **Tampilkan daftar lapangan** dari `GET /fields?detail=true`: nama, harga
+   dasar, harga coret, status, jumlah gambar, dan aksi.
+3. **Buat form tambah/edit** yang mengirim **semua** parameter form AVM, bukan
+   hanya nama dan gambar (rincian di §6).
+4. **Implementasikan hapus permanen** lewat `DELETE /fields/{field_id}` dengan
+   dialog konfirmasi; tangani `409 field_has_active_schedule` (rincian di §10).
+5. **Panggil sync saat halaman dibuka** dan rekonsiliasi mirror `ayo_fields`
+   agar lapangan yang dihapus langsung di AVM ikut hilang (rincian di §5.4 dan
+   §9.2a).
+6. **Jaga lingkungan dan rahasia**: cocokkan `env` dari `/meta`, jangan
+   menaruh `X-API-Key` di browser.
+7. **Siapkan bukti** sesuai §11 sebelum menyatakan selesai.
+
+Rincian teknis, kontrak API, contoh body, dan kriteria terima ada di bagian
+berikut.
 
 ## Istilah (penting)
 
@@ -11,7 +43,7 @@ menambah isi ke dokumen lama yang sudah dibekukan
   `/var/lib/ayo-sync`, menyimpan token AVM. **Semua endpoint `/fields`,
   `/meta`, `/bookings` ada di sini.** Perintah `systemctl`/`journalctl`/
   `curl 127.0.0.1:8000` dijalankan di VPS ini.
-- **VPS-DASH** — server Dashboard: route `/internal/a/field`, tabel mirror
+- **VPS-DASH** — server Dashboard: route `/internal/field`, tabel mirror
   `ayo_fields`, memanggil VPS-API lewat `https://api.fitcitypadel.com` dengan
   `X-API-Key` di sisi server. Perubahan kode Dashboard dijalankan di VPS ini.
 - **AVM sandbox** — `beta-1.ayodev.xyz` / `avm-sandbox.ayodev.xyz`, tujuan
@@ -21,33 +53,16 @@ Alur: **Browser → VPS-DASH → VPS-API → AVM**.
 
 Jangan menyebut “VPS” tanpa keterangan; selalu tulis VPS-API atau VPS-DASH.
 
-## Tujuan
-
-Buat menu **Lapangan** yang terpisah dari Coaching, dengan route
-**`/internal/a/field`**. Menu ini menampilkan semua lapangan milik venue aktif
-(nama, harga dasar, harga coret), dan menyediakan:
-
-- daftar lapangan;
-- tambah lapangan;
-- edit lapangan;
-- hapus lapangan (**permanen, dengan konfirmasi — lihat §10**);
-- sinkron ulang daftar dari **AVM**.
-
-Menu ini **hanya boleh memanggil API layanan `ayo-sync`**. Jangan memanggil AVM
-langsung dari browser dan jangan memakai `coaching_lapangan`/A–F sebagai sumber
-daftar.
-
 **Ruang lingkup data:** semua data lapangan berasal dari **API internal AVM**
 (`beta-1.ayodev.xyz`), **bukan AYO Open API** dan bukan endpoint kalender AYO.
 Jangan memakai endpoint Open API/kalender AYO untuk menu ini.
 
 ## Status layanan (penting)
 
-Perubahan layanan untuk harga, detail lapangan, dan multi-gambar **sudah ada di
-kode dan lulus test, tetapi belum tentu sudah di-deploy/restart**. Sebelum
-verifikasi live, pemilik akan menjalankan restart. Dashboard boleh membangun
-UI dan test kontrak sekarang; verifikasi ke sandbox asli dilakukan setelah
-restart.
+Per 4 Desember 2026 21:30 WIB, **VPS-API sudah menjalankan kode terbaru** untuk
+harga, detail lapangan, multi-gambar, rekonsiliasi hapus, dan hapus permanen.
+Meski demikian, verifikasi live tetap harus dilakukan di **sandbox**; jangan
+menganggap fitur selesai hanya karena kode sudah terpasang.
 
 Jangan menguji ke production. Semua uji memakai `AYO_ENV=sandbox`.
 
@@ -462,7 +477,7 @@ Jangan menampilkan token, URL lengkap berisi token, atau body mentah AVM.
 
 ### 9.1 Navigasi
 
-- Tambah menu **“Lapangan”** dengan route **`/internal/a/field`**.
+- Tambah menu **“Lapangan”** dengan route **`/internal/field`**.
 - Menu ini **terpisah** dari Coaching; jangan menaruhnya di dalam halaman
   Coaching.
 - Jangan mengubah menu Dashboard dan Analisis.
@@ -632,7 +647,7 @@ Jika lapangan dihapus **langsung di AVM sandbox** (bukan lewat Dashboard):
 
 Jangan menyatakan selesai tanpa bukti berikut:
 
-1. Screenshot menu **Lapangan** di `/internal/a/field`, terpisah dari
+1. Screenshot menu **Lapangan** di `/internal/field`, terpisah dari
    Coaching.
 2. Respons `GET /meta` dan `GET /fields?detail=true` (tanpa `X-API-Key`).
 3. Form tambah dengan **semua** field di §6 terisi; screenshot form.
@@ -660,7 +675,7 @@ Jangan menyatakan selesai tanpa bukti berikut:
 
 ## 12. Kriteria terima
 
-- Route `/internal/a/field` ada dan menu terpisah dari Coaching.
+- Route `/internal/field` ada dan menu terpisah dari Coaching.
 - Daftar menampilkan nama, harga dasar, dan harga coret dari
   `GET /fields?detail=true`.
 - Tambah lapangan mengirim **semua** parameter form AVM, bukan hanya nama dan
