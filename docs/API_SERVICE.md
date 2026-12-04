@@ -709,10 +709,11 @@ Error penting: `404 not_found` (lapangan tidak ada di tabel lokal),
 `422 image_required` (lapangan belum punya gambar dan tidak ada `image`/
 `image_ids`), `422 too_many_images` (lebih dari 10 gambar).
 
-> **Hapus permanen belum tersedia.** Layanan belum punya endpoint hapus dan
-> endpoint hapus AVM belum didokumentasikan/disetujui. Jangan memanggil
-> `DELETE /fields/{id}` atau mengarang endpoint AYO. Sementara ini gunakan
-> `PATCH` dengan `{"is_active": 0}` untuk menonaktifkan lapangan.
+> **Hapus permanen belum tersedia.** AVM sandbox punya tombol hapus, tetapi
+> request API-nya belum terdokumentasi di layanan ini. Jangan memanggil
+> `DELETE /fields/{id}` atau mengarang endpoint AVM. Sementara ini gunakan
+> `PATCH` dengan `{"is_active": 0}` untuk menonaktifkan lapangan. Setelah
+> request hapus AVM diketahui, layanan akan menambah endpoint hapus.
 
 ---
 

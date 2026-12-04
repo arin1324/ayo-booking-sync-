@@ -14,11 +14,15 @@ Buat menu **Lapangan** yang terpisah dari Coaching, dengan route
 - tambah lapangan;
 - edit lapangan;
 - hapus lapangan (**diblokir sementara — lihat §10**);
-- sinkron ulang daftar dari AYO.
+- sinkron ulang daftar dari **AVM**.
 
-Menu ini **hanya boleh memanggil API layanan `ayo-sync`**. Jangan memanggil AYO
-langsung, jangan memakai endpoint internal AYO dari browser, dan jangan memakai
-`coaching_lapangan`/A–F sebagai sumber daftar.
+Menu ini **hanya boleh memanggil API layanan `ayo-sync`**. Jangan memanggil AVM
+langsung dari browser dan jangan memakai `coaching_lapangan`/A–F sebagai sumber
+daftar.
+
+**Ruang lingkup data:** semua data lapangan berasal dari **API internal AVM**
+(`beta-1.ayodev.xyz`), **bukan AYO Open API** dan bukan endpoint kalender AYO.
+Jangan memakai endpoint Open API/kalender AYO untuk menu ini.
 
 ## Status layanan (penting)
 
@@ -41,7 +45,7 @@ Jangan menguji ke production. Semua uji memakai `AYO_ENV=sandbox`.
    `env` dari respons `/fields`, dan header `X-AYO-Env`. Jika berbeda, batalkan
    tulis dan tampilkan pesan.
 4. **Jangan memanggil endpoint hapus** sebelum layanan menyediakannya (§10).
-   Jangan mengarang method/path AYO.
+   Jangan mengarang method/path AVM.
 5. **Jangan mengubah kontrak layanan** dan jangan menambah fallback `field_id`
    tebakan.
 6. **Jangan menyentuh menu Dashboard dan Analisis.**
@@ -56,7 +60,7 @@ yang diberikan pemilik. Semua endpoint butuh `X-API-Key` **di server**.
 | Identitas lingkungan | `GET /meta` | `env`, `field_write_enabled`, `venue_id`, `fields_count` |
 | Daftar lapangan | `GET /fields?detail=true` | Nama, harga, gambar, status |
 | Detail untuk form edit | `GET /fields/{field_id}` | Detail **segar** dari AVM, termasuk `specific_prices` & `images` |
-| Sinkron ulang | `POST /fields/sync?detail=true` | Read-only ke AYO; satu request per lapangan |
+| Sinkron ulang | `POST /fields/sync?detail=true` | Read-only ke AVM; satu request per lapangan |
 | Tambah | `POST /fields` | JSON atau `multipart/form-data` |
 | Ubah | `PATCH /fields/{field_id}` | JSON atau `multipart/form-data`; field yang tidak dikirim memakai nilai lokal |
 | Hapus permanen | **belum ada** | Jangan dipanggil; lihat §10 |
@@ -164,8 +168,8 @@ Menyegarkan daftar dan mengambil detail tiap lapangan. Contoh respons:
 }
 ```
 
-- Tidak menulis ke AYO.
-- Bisa lambat (satu request AYO per lapangan); tampilkan loading dan tombol
+- Tidak menulis ke AVM.
+- Bisa lambat (satu request AVM per lapangan); tampilkan loading dan tombol
   nonaktif selama proses.
 
 ## 6. Payload lengkap — semua yang ada di form AVM
@@ -292,7 +296,7 @@ Respons AVM juga memuat `status`, `date_published`, `is_permanent_active`,
 `venue_sport_id`, `desc_points`, `certification`, dan `venue`. Dokumentasi form
 yang diberikan **belum memastikan** nama parameter tulis untuk field-field itu.
 
-- Jangan menambahkan input untuk field tersebut sebelum pemilik/AYO
+- Jangan menambahkan input untuk field tersebut sebelum pemilik/AVM
   mengonfirmasi nama parameter tulisnya.
 - Untuk status aktif/nonaktif, gunakan `is_active` (0/1).
 - Jangan mengirim `has_matchcam`/`ordering`/`is_permanent_active` sebagai
@@ -407,11 +411,11 @@ Kode error yang harus ditangani:
 | 422 | `image_required` | Create belum punya gambar |
 | 422 | `too_many_images` | Lebih dari 10 gambar |
 | 422 | `ayo_rejected` | AVM menolak payload; tampilkan pesan aman dari layanan |
-| 502 | `ayo_auth_failed` | Token AYO ditolak/kedaluwarsa |
+| 502 | `ayo_auth_failed` | Token AVM ditolak/kedaluwarsa (kode layanan tetap `ayo_auth_failed`) |
 | 502 | `ayo_unavailable` | AVM tidak dapat dihubungi |
 | 503 | `ayo_not_configured` | Token AVM belum dikonfigurasi |
 
-Jangan menampilkan token, URL lengkap berisi token, atau body mentah AYO.
+Jangan menampilkan token, URL lengkap berisi token, atau body mentah AVM.
 
 ## 9. UI yang diminta
 
@@ -472,34 +476,39 @@ Saat edit:
 - Setelah simpan, panggil ulang `GET /fields/{field_id}` dan
   `GET /fields?detail=true` untuk menampilkan hasil sebenarnya.
 
-## 10. Hapus permanen — DIBLOKIR
+## 10. Hapus permanen — DIBLOKIR sementara
 
-Pemilik meminta **hapus permanen dari AVM**, bukan sekadar nonaktif. Namun:
+Pemilik mengonfirmasi **AVM sandbox punya tombol hapus lapangan** dan meminta
+hapus permanen dari AVM, bukan sekadar nonaktif. Namun:
 
 - Layanan `ayo-sync` **belum punya endpoint hapus**.
-- Dokumentasi AYO yang ada hanya mencakup daftar, detail, dan
+- Dokumentasi AVM yang diberikan baru mencakup daftar, detail, dan
   tambah/ubah (`venue-owner/venue-field`).
-- Method/path hapus belum diketahui dan belum disetujui.
+- Request API yang dipanggil tombol hapus AVM belum diketahui.
 
 Karena itu:
 
 1. **Jangan** memanggil `DELETE /fields/{id}` (belum ada).
-2. **Jangan** memanggil endpoint AYO apa pun dari Dashboard.
+2. **Jangan** memanggil endpoint AVM/AYO apa pun dari Dashboard.
 3. **Jangan** mengarang method/path hapus.
 4. Tampilkan tombol **Hapus** dalam keadaan **disabled** dengan keterangan
-   “Menunggu endpoint hapus dari AYO”.
+   “Menunggu endpoint hapus AVM”.
 5. Sementara ini, sediakan **Nonaktifkan** lewat `PATCH /fields/{id}` dengan
    `{"is_active": 0}` bila pemilik menyetujui; ini bukan hapus permanen.
 
-Agar fitur hapus bisa dikerjakan, pemilik perlu mendapatkan dari AYO:
+Agar fitur hapus bisa dikerjakan, pemilik perlu memberikan **request API hapus
+dari AVM sandbox** (bukan dari AYO Open API):
 
-- method dan path resmi hapus lapangan;
-- parameter wajib (`field_id`, `venue_id`, `signature`, token, dll.);
+- method dan path (tanpa nilai `mobile_token`/`signature`);
+- `Content-Type`;
+- body/parameter yang dikirim (redaksi token);
 - bentuk respons sukses dan error;
-- apakah hapus bersifat permanen atau soft delete;
+- apakah hapus permanen atau soft delete;
 - apakah gambar ikut terhapus.
 
-Setelah itu layanan akan menambah endpoint hapus (mis. `DELETE
+Cara aman mendapatkannya: buka AVM sandbox, aktifkan DevTools → Network, hapus
+**satu lapangan uji**, lalu salin method/path/body/respons. Jangan menyalin
+nilai token. Setelah itu layanan akan menambah endpoint hapus (mis. `DELETE
 /fields/{field_id}`) dan dokumen ini diperbarui. Baru setelah itu Dashboard
 boleh mengaktifkan tombol Hapus.
 
@@ -536,7 +545,8 @@ Jangan menyatakan selesai tanpa bukti berikut:
 - `specific_prices`/`holiday_prices` berbentuk sesuai AVM.
 - Mode sandbox/production tidak tercampur; `/meta` gagal → tulis diblokir.
 - Tidak ada rahasia di browser/log/test.
-- Hapus permanen tetap disabled sampai endpoint AYO tersedia dan disetujui.
+- Hapus permanen tetap disabled sampai endpoint hapus AVM tersedia dan
+  disetujui.
 
 ## 13. Cara menjawab
 
