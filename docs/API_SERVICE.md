@@ -280,6 +280,11 @@ curl -s -H "X-API-Key: $KUNCI" \
       "field_mat_type": "vinyl",
       "sport_ids": [12],
       "image_id": 123456,
+      "images": [
+        {"id": 123456, "priority": 1},
+        {"id": 123457, "priority": 2}
+      ],
+      "image_ids": [123456, 123457],
       "managed_at": "2026-12-01T02:00:00Z"
     }
   ]
@@ -287,12 +292,19 @@ curl -s -H "X-API-Key: $KUNCI" \
 ```
 
 Tanpa `detail`, hanya `field_id`, `name`, `sport`, `session_duration`,
-`open_time`, `close_time`. **Harga tidak ikut tanpa `detail=true`.** Dashboard
-yang menampilkan atau mengedit harga wajib memakai `?detail=true`.
+`open_time`, `close_time`. **Harga dan galeri gambar tidak ikut tanpa
+`detail=true`.** Dashboard yang menampilkan atau mengedit harga/gambar wajib
+memakai `?detail=true` atau `GET /fields/{field_id}`.
 
-`specific_prices` dan `holiday_prices` adalah array JSON apa adanya dari input
-dashboard (bentuknya ditentukan AVM); `null` berarti belum pernah diisi.
+`specific_prices` dan `holiday_prices` adalah array JSON dari input dashboard
+(bentuknya ditentukan AVM); `null` berarti belum pernah diisi. Layanan mengisi
+`field_id`/`venue_id` pada tiap entri agar selalu menunjuk ke lapangan target.
 `is_duplicate`/`is_web` disimpan sebagai 0/1.
+
+`images` adalah daftar objek gambar dari AVM; `image_ids` adalah ID gambar
+berurutan yang dipakai untuk `ordered_network_images`. `image_id` tetap ada
+sebagai gambar utama (kompatibilitas). Untuk menampilkan/mengubah semua foto,
+Dashboard memakai `images`/`image_ids`, bukan hanya `image_id`.
 
 `env` harus sama dengan `env` dari `/meta` dan header `X-AYO-Env`. Dashboard
 wajib membandingkannya sebelum menulis mirror `ayo_fields`; jika berbeda,
@@ -325,7 +337,13 @@ curl -s -H "X-API-Key: $KUNCI" \
     "specific_prices": [
       { "title": "Special Price", "price": 135000 }
     ],
-    "special_notes": null
+    "special_notes": null,
+    "image_id": 2440,
+    "images": [
+      { "id": 2440, "priority": 1 },
+      { "id": 2441, "priority": 2 }
+    ],
+    "image_ids": [2440, 2441]
   }
 }
 ```
@@ -605,18 +623,26 @@ Tambah lapangan. Body JSON **atau** `multipart/form-data` (untuk file gambar).
 | `base_price` | int | tidak | Harga dasar (rupiah); disimpan dan dikirim ke AVM |
 | `strike_price` | int | tidak | Harga coret; disimpan dan dikirim ke AVM |
 | `specific_prices` | array | tidak | Daftar harga khusus (JSON); disimpan lokal |
-| `holiday_prices` | array | tidak | Daftar harga libur (JSON); hanya dikirim bila diisi |
+| `holiday_prices` | array | tidak | Daftar harga libur (JSON); entri aman dikirim bila kosong |
 | `is_active` | bool | tidak | Bawaan `true` |
 | `is_duplicate` | int | tidak | Bawaan `0` |
 | `is_web` | bool | tidak | Bawaan `true` |
-| `image_id` | int | tidak* | ID gambar yang sudah ada |
+| `image_id` | int | tidak* | ID gambar utama (kompatibilitas) |
+| `image_ids` | int[] | tidak* | Urutan **semua** gambar yang sudah ada; JSON array |
 | `special_notes` | string | tidak | Catatan; disimpan lokal |
 | `image` | file | tidak* | Part `image`, `images[0]`, atau `file` |
+| `images[n]` | file | tidak* | Banyak gambar: `images[0]`, `images[1]`, ... (maks. 10) |
 
-\* Salah satu dari `image` atau `image_id` wajib; tanpa keduanya →
-`422 image_required`. Format yang terbukti diterima AYO sandbox: **PNG**;
-JPEG belum diuji. Tanpa file valid, AYO membalas pesan `"Wajib Upload
-Gambar"`.
+\* Minimal satu gambar: file (`image`/`images[n]`) atau ID (`image_id`/
+`image_ids`); tanpa itu → `422 image_required`. Format yang terbukti diterima
+AYO sandbox: **PNG**; JPEG belum diuji. Tanpa file valid, AYO membalas pesan
+`"Wajib Upload Gambar"`.
+
+`image_ids` dipakai untuk mengatur urutan dan mempertahankan semua foto saat
+update. `image_id` tetap diisi otomatis dari gambar pertama. Create mengirim
+file pada part `images[0]`, `images[1]`, ...; update dengan file baru memakai
+`multipart/form-data` (upload gambar baru saat update **belum diuji** ke AVM
+asli).
 
 Harga dikirim sebagai **bilangan bulat rupiah** (contoh `150000`, bukan
 `"Rp150.000"`). Pada `multipart/form-data`, `specific_prices`/`holiday_prices`
@@ -647,7 +673,8 @@ Contoh multipart:
 ```bash
 curl -s -X POST -H "X-API-Key: $KUNCI" \
   -F "name=Lapangan G" -F "base_price=150000" -F "duration_per_session=60" \
-  -F "image=@lapangan-g.png" \
+  -F "images[0]=@lapangan-g-1.png" \
+  -F "images[1]=@lapangan-g-2.png" \
   https://api.fitcitypadel.com/fields
 ```
 
@@ -680,7 +707,7 @@ nama saja tidak mengosongkan harga.
 
 Error penting: `404 not_found` (lapangan tidak ada di tabel lokal),
 `422 image_required` (lapangan belum punya gambar dan tidak ada `image`/
-`image_id`).
+`image_ids`), `422 too_many_images` (lebih dari 10 gambar).
 
 ---
 

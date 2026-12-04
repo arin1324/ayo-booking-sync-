@@ -124,6 +124,22 @@ def test_upsert_stores_price_details(conn):
     assert row["is_web"] == 0
 
 
+def test_upsert_stores_all_images_in_priority_order(conn):
+    listing = {
+        **FIELD,
+        "images": [
+            {"id": 2441, "priority": 2},
+            {"id": 2440, "priority": 1},
+            {"id": 2442, "priority": 3},
+        ],
+    }
+    upsert_fields(conn, [listing], ts=TS, tenant_id=1)
+    row = _row(conn)
+    assert row["image_id"] == 2440
+    assert row["image_ids"] == "[2440,2441,2442]"
+    assert json.loads(row["images"]) == listing["images"]
+
+
 def test_upsert_preserves_price_details_when_listing_omits_them(conn):
     listing = {
         **FIELD,

@@ -339,7 +339,9 @@ pemilik 4 Desember 2026; jangan memanggil endpoint AVM lain.
 `field-list` tidak memuat kunci top-level `sport_ids`/`field_type`/`field_mat_type`.
 Pemetaan ke tabel lokal: `sports[].id` → `sport_ids`, `sports[].name` → `sport`,
 `desc_points` judul `"Jenis lapangan"` → `field_type` dan `"Jenis Alas"` →
-`field_mat_type` (§14.1 `docs/API_CRM.md`).
+`field_mat_type` (§14.1 `docs/API_CRM.md`). `images[]` disimpan lengkap di
+`fields.images`; `fields.image_ids` menyimpan ID berurutan menurut `priority`
+(dipakai untuk `ordered_network_images`).
 
 **Bentuk request simpan:**
 
@@ -351,9 +353,17 @@ Pasangan form (urutan penting) dibangun oleh `build_field_form`: `field_id`
 (hanya update), `venue_id`, `name`, `description`, `sport_ids` (**string JSON**
 mis. `[12]`), `field_type`, `field_mat_type`, `duration_per_session`,
 `base_price`, `strike_price`, `specific_prices` (string JSON), `is_active`
-(0/1), `is_duplicate`, `is_web` (`true`/`false`), `holiday_prices[i][...]`,
-`ordered_network_images[0][order]`, `ordered_network_images[0][id]`,
-`mobile_token`, `special_notes`.
+(0/1), `is_duplicate`, `is_web` (`true`/`false`), `holiday_prices[i][...]`
+(boolean ditulis `true`/`false`), `ordered_network_images[n][order]`,
+`ordered_network_images[n][id]` untuk **semua** gambar, `mobile_token`,
+`special_notes`.
+
+- Create: file gambar pada part `images[0]`, `images[1]`, ... (maksimal 10).
+- Update: `image_ids` menentukan urutan gambar yang sudah ada; file baru pada
+  `images[n]` membuat request menjadi `multipart/form-data`. Upload gambar baru
+  saat update belum diuji ke AVM asli.
+- `specific_prices`/`holiday_prices` dinormalisasi agar `field_id` dan
+  `venue_id` selalu menunjuk ke lapangan/venue target.
 
 `field-list` tidak memuat `specific_prices`/`holiday_prices`/`special_notes`/
 `is_duplicate`/`is_web`. Layanan menyimpannya di tabel `fields` saat dikirim
@@ -402,7 +412,9 @@ CREATE TABLE IF NOT EXISTS fields (
   field_type       TEXT,
   field_mat_type   TEXT,
   sport_ids        TEXT,                          -- JSON array, mis. '[12]'
-  image_id         INTEGER,
+  image_id         INTEGER,                       -- gambar utama (lama)
+  images           TEXT,                          -- JSON array objek images[] AVM
+  image_ids        TEXT,                          -- JSON array ID gambar berurutan
   managed_at       TEXT                           -- UTC ISO 8601 'Z'
 );
 

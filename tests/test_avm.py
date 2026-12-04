@@ -85,6 +85,20 @@ def test_update_sends_urlencoded(mock: MockAyo):
     assert parsed["field_id"] == ["1686"]
 
 
+def test_build_field_form_sends_all_ordered_images():
+    field = {**UPDATE_FIELD, "image_ids": [2440, 2441]}
+    form = dict(build_field_form(field, mobile_token=TOKEN))
+    assert form["ordered_network_images[0][order]"] == "1"
+    assert form["ordered_network_images[0][id]"] == "2440"
+    assert form["ordered_network_images[1][order]"] == "2"
+    assert form["ordered_network_images[1][id]"] == "2441"
+
+
+def test_build_field_form_writes_holiday_boolean_lowercase():
+    form = dict(build_field_form(UPDATE_FIELD, mobile_token=TOKEN))
+    assert form["holiday_prices[0][is_deleted_all]"] == "false"
+
+
 def test_create_sends_multipart_with_image(mock: MockAyo):
     mock.set_json({"error": False, "message": "Berhasil menyimpan Data", "status_code": 200})
     _client(mock.root_url).save_field(
@@ -95,6 +109,23 @@ def test_create_sends_multipart_with_image(mock: MockAyo):
     assert b'name="images[0]"' in mock.last_body
     assert b'filename="lap.png"' in mock.last_body
     assert TOKEN.encode() in mock.last_body
+
+
+def test_create_sends_multiple_images(mock: MockAyo):
+    mock.set_json({"error": False, "message": "Berhasil menyimpan Data", "status_code": 200})
+    _client(mock.root_url).save_field(
+        CREATE_FIELD,
+        images=[
+            ("satu.png", b"\x89PNG\r\n\x1a\nSATU", "image/png"),
+            ("dua.png", b"\x89PNG\r\n\x1a\nDUA", "image/png"),
+        ],
+    )
+
+    assert mock.last_headers["content-type"].startswith("multipart/form-data")
+    assert b'name="images[0]"' in mock.last_body
+    assert b'filename="satu.png"' in mock.last_body
+    assert b'name="images[1]"' in mock.last_body
+    assert b'filename="dua.png"' in mock.last_body
 
 
 def test_body_403_is_auth_error(mock: MockAyo):

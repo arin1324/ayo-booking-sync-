@@ -97,6 +97,8 @@ CREATE TABLE IF NOT EXISTS fields (
   field_mat_type   TEXT,
   sport_ids        TEXT,
   image_id         INTEGER,
+  images           TEXT,
+  image_ids        TEXT,
   managed_at       TEXT,
   PRIMARY KEY (tenant_id, field_id)
 );
@@ -119,6 +121,8 @@ FIELD_EXTRA_COLUMNS = {
     "field_mat_type": "TEXT",
     "sport_ids": "TEXT",
     "image_id": "INTEGER",
+    "images": "TEXT",
+    "image_ids": "TEXT",
     "managed_at": "TEXT",
 }
 

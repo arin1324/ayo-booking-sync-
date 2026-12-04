@@ -50,7 +50,13 @@ memakai nilai bawaan `0`.
       "special_notes": "harga akhir pekan",
       "is_active": 1,
       "is_web": 1,
-      "is_duplicate": 0
+      "is_duplicate": 0,
+      "image_id": 2440,
+      "images": [
+        {"id": 2440, "priority": 1},
+        {"id": 2441, "priority": 2}
+      ],
+      "image_ids": [2440, 2441]
     }
   ]
 }
@@ -70,7 +76,13 @@ memakai nilai bawaan `0`.
     "specific_prices": [
       {"title": "Special Price 2", "price": 135000, "type": "day"}
     ],
-    "special_notes": null
+    "special_notes": null,
+    "image_id": 2440,
+    "images": [
+      {"id": 2440, "priority": 1},
+      {"id": 2441, "priority": 2}
+    ],
+    "image_ids": [2440, 2441]
   }
 }
 ```
@@ -90,8 +102,28 @@ memakai nilai bawaan `0`.
 | `special_notes` | string | Catatan harga |
 | `is_web` | bool | Bawaan `true` |
 | `is_duplicate` | int | Bawaan `0` |
+| `image_ids` | int[] | Urutan semua gambar lama; JSON array |
+| `images[0]`, `images[1]`, ... | file | Gambar baru; maksimal 10 file |
 
 `field_id` di body/URL harus **angka**, bukan string.
+
+### Gambar lapangan (multi-gambar)
+
+AVM menyimpan beberapa gambar dengan urutan. Dashboard **wajib** memakai
+`image_ids` (bukan hanya `image_id`) agar semua foto tidak terhapus saat update:
+
+- Baca `images`/`image_ids` dari `GET /fields/{field_id}`.
+- Tampilkan semua gambar sesuai urutan `image_ids`.
+- Saat menyimpan urutan baru, kirim `image_ids` sebagai JSON array, mis.
+  `[2441, 2440]`.
+- Saat menambah foto, kirim file pada part `images[0]`, `images[1]`, ...
+  bersama `image_ids` foto lama. Request menjadi `multipart/form-data`.
+- Create wajib punya minimal satu gambar (file atau `image_ids`).
+- `image_id` hanya gambar utama (kompatibilitas); jangan dipakai untuk
+  mengelola galeri.
+
+> Upload gambar baru saat **update** memakai multipart dan belum diuji ke AVM
+> asli. Uji di sandbox dengan satu lapangan sebelum dipakai di production.
 
 ### Bentuk `specific_prices` yang dipakai AVM
 
@@ -156,6 +188,8 @@ validasi bahwa hasilnya array objek.
    - Harga khusus (`specific_prices`) — opsional; minimal textarea JSON atau
      baris hari/harga.
    - Catatan (`special_notes`) — opsional.
+   - Gambar (`images[0]`, `images[1]`, ...) — minimal satu; mendukung banyak
+     gambar.
 2. **Form edit** mengambil nilai awal dari `GET /fields/{field_id}` (detail
    segar dari AVM, termasuk `specific_prices`), bukan `GET /fields` biasa.
    Jangan menampilkan harga kosong hanya karena memakai endpoint tanpa `detail`.
@@ -166,7 +200,10 @@ validasi bahwa hasilnya array objek.
 5. **Jangan mengirim `specific_prices: []` atau `holiday_prices: []` saat
    PATCH** kecuali pengguna memang mengosongkannya. Layanan mempertahankan
    nilai lokal bila kunci tidak dikirim.
-6. **Jangan memakai `coaching_lapangan`/A–F** sebagai sumber daftar lapangan;
+6. **Form edit gambar** memakai `images`/`image_ids` dari
+   `GET /fields/{field_id}`; kirim `image_ids` agar urutan/foto lama tidak
+   hilang. Jangan hanya mengandalkan `image_id`.
+7. **Jangan memakai `coaching_lapangan`/A–F** sebagai sumber daftar lapangan;
    tetap `GET /fields`.
 
 ## Verifikasi wajib (sandbox)
@@ -177,9 +214,12 @@ validasi bahwa hasilnya array objek.
 3. Buka AVM sandbox dan tunjukkan harga tersebut tersimpan.
 4. Panggil `GET /fields/{field_id}` dan `GET /fields?detail=true`; tunjukkan
    harga dan `specific_prices` yang sama.
-5. Ubah **nama saja** lewat Dashboard, lalu buktikan harga tidak berubah di
-   AVM maupun di `GET /fields/{field_id}` dan `GET /fields?detail=true`.
-6. Kirim screenshot form tambah/edit, respons layanan, dan tampilan AVM.
+5. Ubah **nama saja** lewat Dashboard, lalu buktikan harga **dan galeri
+   gambar** tidak berubah di AVM maupun di `GET /fields/{field_id}` dan
+   `GET /fields?detail=true`.
+6. Susun ulang urutan gambar (kirim `image_ids` terbalik) dan buktikan urutan
+   berubah tanpa kehilangan foto.
+7. Kirim screenshot form tambah/edit, respons layanan, dan tampilan AVM.
 
 ## Kriteria terima
 
@@ -187,5 +227,7 @@ validasi bahwa hasilnya array objek.
   pengguna.
 - Harga dasar/coret/khusus tampil dan bisa diedit.
 - Update nama saja tidak mengosongkan harga.
+- Galeri gambar bisa ditambah, dilihat, dan diurutkan; update nama saja tidak
+  menghapus foto selain gambar utama.
 - Semua bukti memakai layanan sandbox asli (`api.fitcitypadel.com`), bukan
   mock.

@@ -56,19 +56,32 @@ class AvmPayloadError(AvmError):
         self.safe_message = safe_message
 
 
+def _form_value(value: Any) -> str:
+    """Format nilai form: boolean lowercase, list/dict JSON, sisanya string."""
+
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    if value is None:
+        return ""
+    return str(value)
+
+
 def build_field_form(
     field: Mapping[str, Any], *, mobile_token: str
 ) -> list[tuple[str, str]]:
     """Susun pasangan form sesuai urutan aplikasi AVM (lihat §14.3).
 
     ``sport_ids`` dan ``specific_prices`` dikirim sebagai **string JSON**
-    (mis. ``[12]``), bukan ``sport_ids[]=12``.
+    (mis. ``[12]``), bukan ``sport_ids[]=12``. Semua gambar yang ada dikirim
+    sebagai ``ordered_network_images[n]`` agar update tidak menghapus foto.
     """
 
     pairs: list[tuple[str, str]] = []
 
     def add(name: str, value: Any) -> None:
-        pairs.append((name, str(value)))
+        pairs.append((name, _form_value(value)))
 
     if field.get("field_id") is not None:
         add("field_id", field["field_id"])
@@ -88,10 +101,14 @@ def build_field_form(
     for index, item in enumerate(field.get("holiday_prices") or []):
         for key, value in item.items():
             add(f"holiday_prices[{index}][{key}]", value)
-    image_id = field.get("image_id")
-    if image_id is not None:
-        add("ordered_network_images[0][order]", 1)
-        add("ordered_network_images[0][id]", image_id)
+    image_ids = field.get("image_ids")
+    if not isinstance(image_ids, list):
+        image_ids = []
+        if field.get("image_id") is not None:
+            image_ids.append(field["image_id"])
+    for index, image_id in enumerate(image_ids):
+        add(f"ordered_network_images[{index}][order]", index + 1)
+        add(f"ordered_network_images[{index}][id]", image_id)
     add("mobile_token", mobile_token)
     add("special_notes", field.get("special_notes", ""))
     return pairs
@@ -182,8 +199,9 @@ class AvmClient:
         field: Mapping[str, Any],
         *,
         image: tuple[str, bytes, str] | None = None,
+        images: list[tuple[str, bytes, str]] | None = None,
     ) -> dict[str, Any]:
-        """Simpan lapangan. ``image`` wajib untuk create, opsional untuk update."""
+        """Simpan lapangan. ``images`` wajib untuk create, opsional untuk update."""
 
         token = self._token_provider()
         if not token:
@@ -192,15 +210,19 @@ class AvmClient:
         pairs = build_field_form(field, mobile_token=token)
         data = dict(pairs)
         headers = {"Accept": "application/json"}
+        uploads = list(images or [])
+        if image is not None:
+            uploads.insert(0, image)
 
         try:
-            if image is not None:
-                # multipart/form-data: teks + file gambar pada part images[0].
+            if uploads:
+                # multipart/form-data: teks + file gambar images[0], images[1], ...
+                files = [
+                    (f"images[{index}]", upload)
+                    for index, upload in enumerate(uploads)
+                ]
                 response = self._client.post(
-                    self._url(),
-                    data=data,
-                    files={"images[0]": image},
-                    headers=headers,
+                    self._url(), data=data, files=files, headers=headers
                 )
             else:
                 headers["Content-Type"] = "application/x-www-form-urlencoded"

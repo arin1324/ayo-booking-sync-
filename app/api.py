@@ -10,6 +10,7 @@ import asyncio
 import hmac
 import json
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -84,9 +85,13 @@ def _parse_ts(value: str | None) -> datetime | None:
         return None
 
 
+_IMAGE_PART = re.compile(r"^images\[(\d*)\]$")
+_MAX_FIELD_IMAGES = 10
+
+
 async def _read_field_payload(
     request: Request,
-) -> tuple[dict[str, Any], tuple[str, bytes, str] | None]:
+) -> tuple[dict[str, Any], list[tuple[str, bytes, str]]]:
     """Baca input JSON atau multipart/form-data beserta file gambar (bila ada)."""
 
     content_type = (request.headers.get("content-type") or "").lower()
@@ -103,7 +108,7 @@ async def _read_field_payload(
                 status_code=422,
                 detail={"code": "invalid_parameter", "message": "Body harus objek JSON."},
             )
-        return data, None
+        return data, []
 
     try:
         form = await request.form()
@@ -114,23 +119,47 @@ async def _read_field_payload(
         ) from None
 
     data: dict[str, Any] = {}
-    image: tuple[str, bytes, str] | None = None
+    uploads: list[tuple[int, tuple[str, bytes, str]]] = []
     for key, value in form.multi_items():
         if isinstance(value, UploadFile):
-            if key in ("image", "images[0]", "file") and image is None:
-                content = await value.read()
-                image = (
-                    value.filename or "upload",
-                    content,
-                    value.content_type or "application/octet-stream",
+            order: int | None = None
+            if key in ("image", "file"):
+                order = 0
+            elif key == "images":
+                order = len(uploads)
+            else:
+                match = _IMAGE_PART.match(key)
+                if match:
+                    order = int(match.group(1)) if match.group(1) else len(uploads)
+            if order is None:
+                continue
+            content = await value.read()
+            uploads.append(
+                (
+                    order,
+                    (
+                        value.filename or "upload",
+                        content,
+                        value.content_type or "application/octet-stream",
+                    ),
                 )
+            )
             continue
         if key in data:
             existing = data[key]
             data[key] = existing + [value] if isinstance(existing, list) else [existing, value]
         else:
             data[key] = value
-    return data, image
+    if len(uploads) > _MAX_FIELD_IMAGES:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "too_many_images",
+                "message": f"Maksimal {_MAX_FIELD_IMAGES} gambar per lapangan.",
+            },
+        )
+    uploads.sort(key=lambda item: item[0])
+    return data, [upload for _, upload in uploads]
 
 
 def _json_column(value: Any) -> Any:
@@ -167,6 +196,8 @@ def _row_to_base(row: Any) -> dict[str, Any]:
         "is_web": row["is_web"],
         "is_active": row["is_active"],
         "image_id": row["image_id"],
+        "images": _json_column(row["images"]),
+        "image_ids": _json_column(row["image_ids"]),
     }
 
 
@@ -183,6 +214,8 @@ def _field_extras(
         extras["is_duplicate"] = field.get("is_duplicate")
     if is_create or "is_web" in data:
         extras["is_web"] = field.get("is_web")
+    if is_create or "image_ids" in data or "image_id" in data:
+        extras["image_ids"] = field.get("image_ids")
     # Stub holiday_prices untuk update bukan data sebenarnya; hanya simpan bila
     # dashboard benar-benar mengirim daftar.
     if "holiday_prices" in data and field.get("holiday_prices"):
@@ -212,6 +245,8 @@ def _field_detail_item(row: Any) -> dict[str, Any]:
         "field_mat_type": row["field_mat_type"],
         "sport_ids": _json_column(row["sport_ids"]),
         "image_id": row["image_id"],
+        "images": _json_column(row["images"]),
+        "image_ids": _json_column(row["image_ids"]),
         "managed_at": row["managed_at"],
     }
 
@@ -221,7 +256,7 @@ def _save_field_blocking(
     provider: Any,
     lock: threading.Lock,
     field: dict[str, Any],
-    image: tuple[str, bytes, str] | None,
+    images: list[tuple[str, bytes, str]] | None,
     is_create: bool,
     extras: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, int] | None, int | None]:
@@ -238,7 +273,7 @@ def _save_field_blocking(
             conn,
             client,
             field,
-            image=image,
+            images=images,
             venue_id=cfg.avm_venue_id,
             ts=ts,
             tenant_id=cfg.tenant_id,
@@ -1425,7 +1460,7 @@ def create_app(
             "SELECT field_id, name, sport, session_duration, open_time, close_time, "
             "description, base_price, strike_price, specific_prices, holiday_prices, "
             "special_notes, is_active, is_duplicate, is_web, field_type, "
-            "field_mat_type, sport_ids, image_id, managed_at "
+            "field_mat_type, sport_ids, image_id, images, image_ids, managed_at "
             "FROM fields WHERE tenant_id = ? ORDER BY field_id",
             (app_cfg.tenant_id,),
         ).fetchall()
@@ -1593,7 +1628,7 @@ def create_app(
     async def create_field(request: Request) -> Any:
         app_cfg: Config = request.app.state.cfg
         _require_write(app_cfg)
-        data, image = await _read_field_payload(request)
+        data, images = await _read_field_payload(request)
         field = build_field_payload(data, venue_id=app_cfg.avm_venue_id)
         extras = _field_extras(data, field, is_create=True)
         if not field["name"]:
@@ -1601,7 +1636,7 @@ def create_app(
                 status_code=422,
                 detail={"code": "invalid_parameter", "message": "Parameter 'name' wajib diisi."},
             )
-        if image is None and field.get("image_id") is None:
+        if not images and not field.get("image_ids"):
             raise HTTPException(
                 status_code=422,
                 detail={
@@ -1618,7 +1653,7 @@ def create_app(
                     request.app.state.avm_db,
                     request.app.state.avm_write_lock,
                     field,
-                    image,
+                    images,
                     True,
                     extras,
                 )
@@ -1646,7 +1681,7 @@ def create_app(
                 status_code=404,
                 detail={"code": "not_found", "message": "Lapangan tidak ditemukan."},
             )
-        data, image = await _read_field_payload(request)
+        data, images = await _read_field_payload(request)
         field = build_field_payload(
             data,
             venue_id=app_cfg.avm_venue_id,
@@ -1662,7 +1697,7 @@ def create_app(
                     "message": "Parameter 'name' tidak boleh kosong.",
                 },
             )
-        if image is None and field.get("image_id") is None:
+        if not images and not field.get("image_ids"):
             raise HTTPException(
                 status_code=422,
                 detail={
@@ -1679,7 +1714,7 @@ def create_app(
                     request.app.state.avm_db,
                     request.app.state.avm_write_lock,
                     field,
-                    image,
+                    images,
                     False,
                     extras,
                 )

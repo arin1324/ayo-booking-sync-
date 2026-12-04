@@ -13,7 +13,9 @@ def test_create_defaults():
     assert payload["duration_per_session"] == 60
     assert payload["is_active"] is True
     assert payload["is_web"] is True
-    assert payload["holiday_prices"] == []
+    assert payload["holiday_prices"] == [
+        {"field_id": 0, "venue_id": 3749, "is_deleted_all": False}
+    ]
 
 
 def test_form_strings_are_coerced():
@@ -32,7 +34,9 @@ def test_form_strings_are_coerced():
     assert payload["base_price"] == 250000
     assert payload["is_active"] is False
     assert payload["is_web"] is False
-    assert payload["specific_prices"] == [{"day": 1}]
+    assert payload["specific_prices"] == [
+        {"day": 1, "venue_id": 3749, "field_id": 0}
+    ]
 
 
 def test_update_uses_base_and_adds_holiday_entry():
@@ -50,6 +54,45 @@ def test_update_uses_base_and_adds_holiday_entry():
     assert payload["name"] == "Baru"
     assert payload["base_price"] == 100000  # dari base
     assert payload["image_id"] == 2440
+    assert payload["image_ids"] == [2440]
+    assert payload["holiday_prices"] == [
+        {"field_id": 1686, "venue_id": 1330, "is_deleted_all": False}
+    ]
+
+
+def test_image_ids_keep_order_and_first_image():
+    payload = build_field_payload(
+        {"name": "Lapangan X", "image_ids": "[2441,2440]"}, venue_id=1330
+    )
+    assert payload["image_ids"] == [2441, 2440]
+    assert payload["image_id"] == 2441
+
+
+def test_specific_prices_are_bound_to_target_field():
+    payload = build_field_payload(
+        {
+            "name": "Lapangan X",
+            "specific_prices": [
+                {"title": "A", "price": 100000, "field_id": 999, "venue_id": 999}
+            ],
+        },
+        venue_id=1330,
+        field_id=1686,
+    )
+    assert payload["specific_prices"] == [
+        {"title": "A", "price": 100000, "venue_id": 1330, "field_id": 1686}
+    ]
+
+
+def test_holiday_prices_default_is_deleted_all_false():
+    payload = build_field_payload(
+        {
+            "name": "Lapangan X",
+            "holiday_prices": [{"field_id": 1686, "venue_id": 1330}],
+        },
+        venue_id=1330,
+        field_id=1686,
+    )
     assert payload["holiday_prices"] == [
         {"field_id": 1686, "venue_id": 1330, "is_deleted_all": False}
     ]

@@ -84,6 +84,63 @@ def _as_json_list(value: Any) -> list[Any]:
     return []
 
 
+def _as_opt_int_list(value: Any) -> list[int] | None:
+    """Daftar ID gambar; ``None`` bila tidak dikirim, ``[]`` bila kosong."""
+
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                return None
+            value = parsed if isinstance(parsed, list) else None
+        else:
+            value = [part for part in text.split(",") if part.strip()]
+    if isinstance(value, (list, tuple)):
+        result: list[int] = []
+        for item in value:
+            number = _as_int(item, None)
+            if number is not None:
+                result.append(number)
+        return result
+    number = _as_int(value, None)
+    return [number] if number is not None else None
+
+
+def _normalize_price_items(
+    items: list[Any], *, venue_id: int, field_id: int | None
+) -> list[dict[str, Any]]:
+    """Pastikan harga khusus/libur menunjuk ke lapangan dan venue yang benar."""
+
+    result: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        normalized = dict(item)
+        normalized["venue_id"] = venue_id
+        if field_id is not None:
+            normalized["field_id"] = field_id
+        elif not normalized.get("field_id"):
+            normalized["field_id"] = 0
+        result.append(normalized)
+    return result
+
+
+def _normalize_holiday_prices(
+    items: list[Any], *, venue_id: int, field_id: int | None
+) -> list[dict[str, Any]]:
+    result = _normalize_price_items(items, venue_id=venue_id, field_id=field_id)
+    for item in result:
+        if item.get("is_deleted_all") is None:
+            item["is_deleted_all"] = False
+    return result
+
+
 def _pick(
     data: Mapping[str, Any], base: Mapping[str, Any], key: str, default: Any = None
 ) -> Any:
@@ -110,8 +167,24 @@ def build_field_payload(
     def pick(key: str, default: Any = None) -> Any:
         return _pick(data, base, key, default)
 
+    venue = _as_int(pick("venue_id"), venue_id) or venue_id
+    image_ids = _as_opt_int_list(pick("image_ids"))
+    if image_ids is None:
+        single_image = _as_int(pick("image_id"), None)
+        image_ids = [single_image] if single_image is not None else None
+    specific_prices = _normalize_price_items(
+        _as_json_list(pick("specific_prices")),
+        venue_id=venue,
+        field_id=field_id,
+    )
+    holiday_prices = _normalize_holiday_prices(
+        _as_json_list(pick("holiday_prices")),
+        venue_id=venue,
+        field_id=field_id,
+    )
+
     payload: dict[str, Any] = {
-        "venue_id": _as_int(pick("venue_id"), venue_id) or venue_id,
+        "venue_id": venue,
         "name": str(pick("name", "") or "").strip(),
         "description": str(pick("description", "") or ""),
         "sport_ids": _as_int_list(
@@ -122,25 +195,27 @@ def build_field_payload(
         "duration_per_session": _as_int(pick("duration_per_session"), 60) or 60,
         "base_price": _as_int(pick("base_price"), 0) or 0,
         "strike_price": _as_int(pick("strike_price"), 0) or 0,
-        "specific_prices": _as_json_list(pick("specific_prices")),
+        "specific_prices": specific_prices,
         "is_active": _as_bool(pick("is_active"), True),
         "is_duplicate": _as_int(pick("is_duplicate"), 0) or 0,
         "is_web": _as_bool(pick("is_web"), True),
-        "holiday_prices": _as_json_list(pick("holiday_prices")),
-        "image_id": _as_int(pick("image_id"), None),
+        "holiday_prices": holiday_prices,
+        "image_id": image_ids[0] if image_ids else _as_int(pick("image_id"), None),
+        "image_ids": image_ids,
         "special_notes": str(pick("special_notes", "") or ""),
     }
 
     if field_id is not None:
         payload["field_id"] = field_id
-        # Update: AVM mengharapkan satu entri holiday_prices. Bila dashboard
-        # tidak mengirimnya, pakai entri aman (tidak menghapus semua).
-        if not payload["holiday_prices"]:
-            payload["holiday_prices"] = [
-                {
-                    "field_id": field_id,
-                    "venue_id": payload["venue_id"],
-                    "is_deleted_all": False,
-                }
-            ]
+    # AVM mengharapkan satu entri holiday_prices (aplikasinya selalu mengirim).
+    # Bila dashboard tidak mengirim, pakai entri aman (tidak menghapus semua);
+    # pada create ``field_id`` belum ada sehingga dipakai 0.
+    if not payload["holiday_prices"]:
+        payload["holiday_prices"] = [
+            {
+                "field_id": field_id if field_id is not None else 0,
+                "venue_id": payload["venue_id"],
+                "is_deleted_all": False,
+            }
+        ]
     return payload

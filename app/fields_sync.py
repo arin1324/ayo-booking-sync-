@@ -36,8 +36,8 @@ INSERT INTO fields
     (tenant_id, field_id, name, sport, session_duration, open_time, close_time,
      updated_at, description, base_price, strike_price, specific_prices,
      holiday_prices, special_notes, is_active, is_duplicate, is_web, field_type,
-     field_mat_type, sport_ids, image_id, managed_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+     field_mat_type, sport_ids, image_id, images, image_ids, managed_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 """
 
 _UPDATE_SQL = """
@@ -58,6 +58,8 @@ UPDATE fields SET
     field_mat_type = COALESCE(?, field_mat_type),
     sport_ids = COALESCE(?, sport_ids),
     image_id = COALESCE(?, image_id),
+    images = COALESCE(?, images),
+    image_ids = COALESCE(?, image_ids),
     managed_at = ?,
     updated_at = ?
 WHERE tenant_id = ? AND field_id = ?
@@ -118,18 +120,34 @@ def _json_text(value: Any) -> str | None:
     return None
 
 
-def _first_image_id(field: dict[str, Any]) -> int | None:
+def _image_ids(field: dict[str, Any]) -> list[int]:
+    """ID gambar berurutan; utamakan ``image_ids``, lalu ``images[].priority``."""
+
+    raw = field.get("image_ids")
+    if isinstance(raw, list):
+        ids = [_as_opt_int(value) for value in raw]
+        return [value for value in ids if value is not None]
     images = field.get("images")
     if not isinstance(images, list):
-        return None
-    for item in images:
+        return []
+    indexed: list[tuple[int, int]] = []
+    for index, item in enumerate(images):
         if isinstance(item, dict):
             image_id = _as_opt_int(item.get("id"))
+            priority = _as_opt_int(item.get("priority"))
         else:
             image_id = _as_opt_int(item)
-        if image_id is not None:
-            return image_id
-    return None
+            priority = None
+        if image_id is None:
+            continue
+        indexed.append((priority if priority is not None else index, image_id))
+    indexed.sort(key=lambda pair: pair[0])
+    return [image_id for _, image_id in indexed]
+
+
+def _first_image_id(field: dict[str, Any]) -> int | None:
+    ids = _image_ids(field)
+    return ids[0] if ids else None
 
 
 def _sport_ids(field: dict[str, Any]) -> list[Any] | None:
@@ -237,6 +255,13 @@ def upsert_fields(
             sport_ids_json = _sport_ids_json(field)
             specific_prices_json = _json_text(field.get("specific_prices"))
             holiday_prices_json = _json_text(field.get("holiday_prices"))
+            image_ids = _image_ids(field)
+            images_json = _json_text(field.get("images"))
+            image_ids_json = (
+                _json_text(image_ids)
+                if "images" in field or "image_ids" in field
+                else None
+            )
             special_notes = field.get("special_notes")
             if special_notes is not None:
                 special_notes = str(special_notes)
@@ -265,6 +290,8 @@ def upsert_fields(
                         field_mat_type,
                         sport_ids_json,
                         _first_image_id(field),
+                        images_json,
+                        image_ids_json,
                         ts,
                     ),
                 )
@@ -289,6 +316,8 @@ def upsert_fields(
                         field_mat_type,
                         sport_ids_json,
                         _first_image_id(field),
+                        images_json,
+                        image_ids_json,
                         ts,
                         ts,
                         tenant_id,
@@ -327,6 +356,10 @@ def remember_field_extras(
         values.append(("is_duplicate", _as_opt_int(extras["is_duplicate"])))
     if "is_web" in extras:
         values.append(("is_web", _as_opt_flag(extras["is_web"])))
+    if "images" in extras:
+        values.append(("images", _json_text(extras["images"])))
+    if "image_ids" in extras:
+        values.append(("image_ids", _json_text(extras["image_ids"])))
 
     # Nilai None tidak menimpa data lama; gunakan [] / "" untuk mengosongkan.
     values = [(column, value) for column, value in values if value is not None]
@@ -440,7 +473,8 @@ def save_and_sync(
     client: AvmClient,
     field: dict[str, Any],
     *,
-    image: tuple[str, bytes, str] | None,
+    image: tuple[str, bytes, str] | None = None,
+    images: list[tuple[str, bytes, str]] | None = None,
     venue_id: int,
     ts: str,
     tenant_id: int,
@@ -467,7 +501,10 @@ def save_and_sync(
         except (AyoError, KeyError, TypeError, ValueError):
             before = None
 
-    body = client.save_field(field, image=image)
+    uploads = list(images or [])
+    if image is not None:
+        uploads.insert(0, image)
+    body = client.save_field(field, images=uploads)
 
     summary: dict[str, int] | None = None
     new_id: int | None = None
