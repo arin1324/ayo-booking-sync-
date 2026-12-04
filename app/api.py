@@ -1617,6 +1617,7 @@ def create_app(
             "synced": True,
             "created": summary["created"],
             "updated": summary["updated"],
+            "deleted": summary.get("deleted", 0),
             "total": summary["total"],
             "at": clock.utc_iso(),
         }

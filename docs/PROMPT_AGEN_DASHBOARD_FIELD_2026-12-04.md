@@ -162,6 +162,7 @@ Menyegarkan daftar dan mengambil detail tiap lapangan. Contoh respons:
   "synced": true,
   "created": 0,
   "updated": 9,
+  "deleted": 1,
   "total": 9,
   "details": {"ok": 9, "failed": 0},
   "at": "2026-12-04T12:00:00Z"
@@ -169,8 +170,14 @@ Menyegarkan daftar dan mengambil detail tiap lapangan. Contoh respons:
 ```
 
 - Tidak menulis ke AVM.
+- `deleted` = lapangan lokal yang tidak ada lagi di AVM dan ditandai
+  `deleted_at`; daftar kosong tidak menandai apa pun.
 - Bisa lambat (satu request AVM per lapangan); tampilkan loading dan tombol
   nonaktif selama proses.
+- **Panggil sync saat halaman dibuka** (minimal `POST /fields/sync` tanpa
+  `detail`, atau `?detail=true` bila perlu harga khusus), lalu
+  `GET /fields?detail=true`. Ini membuat lapangan yang dihapus langsung dari
+  AVM ikut hilang dari daftar Dashboard.
 
 ## 6. Payload lengkap — semua yang ada di form AVM
 
@@ -439,6 +446,9 @@ Kolom minimal:
 | Gambar | jumlah `image_ids` |
 | Aksi | Edit, Hapus (disabled), Nonaktifkan (opsional) |
 
+- Saat halaman dibuka, panggil `POST /fields/sync` (tanpa `detail`) lebih dulu,
+  lalu `GET /fields?detail=true`. Ini menyamakan daftar dengan AVM, termasuk
+  saat lapangan dihapus langsung dari AVM.
 - Tombol **Sinkron** memanggil `POST /fields/sync?detail=true`.
 - Tombol **Tambah** membuka form create.
 - Baris kosong → tampilkan panduan menjalankan Sinkron.

@@ -264,6 +264,29 @@ def test_sync_fields_calls_field_list(conn, mock: MockAyo):
     assert "mobile_token=" in path
 
 
+def test_sync_marks_missing_fields_deleted(conn, mock: MockAyo):
+    other = {**FIELD, "id": 1687, "name": "Lapangan E"}
+    upsert_fields(conn, [FIELD, other], ts=TS, tenant_id=1)
+    mock.set_json({**OK_BODY, "data": [FIELD]})
+    client = AvmClient(base_url=mock.root_url, token_provider=lambda: TOKEN)
+    summary = sync_fields(conn, client, 1330, ts=TS2, tenant_id=1)
+    assert summary["deleted"] == 1
+    row = _row(conn, 1687)
+    assert row["deleted_at"] == TS2
+    assert row["is_active"] == 0
+    # Lapangan yang masih ada tidak ikut ditandai.
+    assert _row(conn, 1686)["deleted_at"] is None
+
+
+def test_sync_empty_list_does_not_mark_all_deleted(conn, mock: MockAyo):
+    upsert_fields(conn, [FIELD], ts=TS, tenant_id=1)
+    mock.set_json({**OK_BODY, "data": []})
+    client = AvmClient(base_url=mock.root_url, token_provider=lambda: TOKEN)
+    summary = sync_fields(conn, client, 1330, ts=TS2, tenant_id=1)
+    assert summary["deleted"] == 0
+    assert _row(conn)["deleted_at"] is None
+
+
 def _app(make_config, mock: MockAyo, tmp_path, **overrides):
     token_file = tmp_path / "avm_token"
     token_file.write_text(TOKEN, encoding="utf-8")
@@ -410,6 +433,23 @@ def test_endpoint_sync_with_detail_counts(make_config, mock, tmp_path):
         assert local["specific_prices"] == [
             {"title": "Special Price", "price": 135000}
         ]
+
+
+def test_endpoint_sync_marks_missing_field_deleted(make_config, mock, tmp_path):
+    other = {**FIELD, "id": 1687, "name": "Lapangan E"}
+    mock.set_json({**OK_BODY, "data": [FIELD, other]})
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        client.post("/fields/sync", headers={"X-API-Key": API_KEY})
+        mock.set_json({**OK_BODY, "data": [FIELD]})
+        response = client.post("/fields/sync", headers={"X-API-Key": API_KEY})
+        assert response.status_code == 200
+        assert response.json()["deleted"] == 1
+
+        listing = client.get(
+            "/fields", params={"detail": "true"}, headers={"X-API-Key": API_KEY}
+        ).json()["fields"]
+        assert [item["field_id"] for item in listing] == [1686]
 
 
 def test_endpoint_sync_requires_api_key(make_config, mock, tmp_path):

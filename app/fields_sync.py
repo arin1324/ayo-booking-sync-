@@ -382,6 +382,39 @@ def remember_field_extras(
             return conn.execute(sql, params).rowcount
 
 
+def mark_missing_fields_deleted(
+    conn: sqlite3.Connection,
+    seen_ids: Iterable[Any],
+    *,
+    tenant_id: int,
+    ts: str,
+    lock: threading.Lock | None = None,
+) -> int:
+    """Tandai lapangan lokal yang tidak ada lagi di ``field-list`` AVM.
+
+    Daftar kosong dianggap mencurigakan (bisa respons rusak/venue kosong);
+    lapangan lokal **tidak** ditandai agar data tidak hilang massal.
+    """
+
+    seen = {value for value in (_as_opt_int(item) for item in seen_ids) if value is not None}
+    if not seen:
+        logger.warning("field-list kosong; lapangan lokal tidak ditandai hilang")
+        return 0
+    placeholders = ",".join("?" for _ in seen)
+    sql = (
+        "UPDATE fields SET deleted_at = ?, is_active = 0, updated_at = ? "
+        "WHERE tenant_id = ? AND deleted_at IS NULL "
+        f"AND field_id NOT IN ({placeholders})"
+    )
+    params: list[Any] = [ts, ts, tenant_id, *seen]
+    if lock is None:
+        with conn:
+            return conn.execute(sql, params).rowcount
+    with lock:
+        with conn:
+            return conn.execute(sql, params).rowcount
+
+
 def mark_field_deleted(
     conn: sqlite3.Connection,
     field_id: int,
@@ -481,11 +514,20 @@ def sync_fields(
                 logger.warning("fields detail gagal field_id=%s", field_id)
         summary["detail_ok"] = detail_ok
         summary["detail_failed"] = detail_failed
+    summary["deleted"] = mark_missing_fields_deleted(
+        conn,
+        (item.get("id") for item in fields),
+        tenant_id=tenant_id,
+        ts=ts,
+        lock=lock,
+    )
     logger.info(
-        "fields sync venue=%s created=%s updated=%s detail_ok=%s detail_failed=%s",
+        "fields sync venue=%s created=%s updated=%s deleted=%s "
+        "detail_ok=%s detail_failed=%s",
         venue_id,
         summary["created"],
         summary["updated"],
+        summary["deleted"],
         summary.get("detail_ok"),
         summary.get("detail_failed"),
     )

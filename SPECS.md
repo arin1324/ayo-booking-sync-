@@ -938,12 +938,20 @@ menulis log akses).
 
 Memerlukan `X-API-Key`. Detail endpoint dan bentuk form ada di §3.8.
 
-**`POST /fields/sync`** → panggil `field-list` AYO lalu upsert tabel lokal.
-Tidak menimpa `open_time`/`close_time` (dikelola sinkron kalender).
+**`POST /fields/sync`** → panggil `field-list` AVM lalu upsert tabel lokal.
+Tidak menimpa `open_time`/`close_time` (dikelola sinkron kalender). Lapangan
+lokal yang tidak ada lagi di daftar ditandai `deleted_at`/`is_active=0`
+(`deleted` pada respons); daftar kosong **tidak** menandai apa pun.
 
 ```json
-{ "synced": true, "created": 0, "updated": 6, "total": 6, "at": "2026-12-01T03:00:00Z" }
+{ "synced": true, "created": 0, "updated": 6, "deleted": 1, "total": 6, "at": "2026-12-01T03:00:00Z" }
 ```
+
+**`DELETE /fields/{field_id}`** → hapus permanen lewat AVM
+(`delete_field=true`). Bila AVM menolak karena jadwal aktif → `409
+field_has_active_schedule`. Setelah sukses baris lokal ditandai `deleted_at`
+(tidak dihapus fisik); sinkron berikutnya memulihkan bila lapangan masih ada di
+AVM.
 
 **`POST /fields`** → tambah lapangan. Body `multipart/form-data` dengan file
 `image` (atau JSON dengan `image_id` gambar yang sudah ada). Wajib `name` dan

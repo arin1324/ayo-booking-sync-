@@ -604,9 +604,14 @@ Query `detail=true` juga mengambil detail tiap lapangan (termasuk
 jumlahnya dilaporkan di `details`.
 
 ```json
-{ "synced": true, "created": 8, "updated": 0, "total": 8,
+{ "synced": true, "created": 8, "updated": 0, "deleted": 0, "total": 8,
   "details": { "ok": 8, "failed": 0 }, "at": "2026-12-01T03:00:00Z" }
 ```
+
+`deleted` = jumlah lapangan lokal yang **tidak ada lagi** di `field-list` AVM
+dan ditandai `deleted_at`. Daftar kosong tidak menandai apa pun (pengaman agar
+respons rusak tidak menghapus semua lapangan). Jalankan sync ini setelah
+menghapus lapangan langsung dari AVM agar daftar Dashboard ikut hilang.
 
 ### 4.2 `POST /fields`
 
