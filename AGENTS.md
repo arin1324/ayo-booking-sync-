@@ -6,7 +6,7 @@ Urutan baca: `AGENTS.md` (file ini) → `PRD.md` (apa dan kenapa) → `SPECS.md`
 Jika isi tiga file bertentangan, yang berlaku: AGENTS.md (aturan keselamatan) > SPECS.md > PRD.md.
 Jika ragu, tanya pemilik. Jangan menebak, terutama untuk hal yang menyangkut data pelanggan, rahasia, atau server.
 
-Versi: 1.1 (1 Desember 2026) — menambah kelola data lapangan (venue-field) lewat dashboard.
+Versi: 1.2 (6 Desember 2026) — menambah aturan payment link single; dashboard wajib lewat API layanan.
 
 ---
 
@@ -18,9 +18,10 @@ Layanan kecil di VPS yang:
 2. menyimpannya di database dan mencatat setiap perubahan booking,
 3. menyediakan REST API agar aplikasi pemilik (di server lain) dapat membaca jadwal dan mengecek ketersediaan lapangan berdasarkan tanggal dan jam,
 4. mengelola (menambah dan mengubah) **data lapangan** milik venue sendiri lewat dashboard pemilik, yang diteruskan ke AYO (lihat §4.2a),
-5. membuat, mengubah (replace: batal lalu buat ulang), dan membatalkan **booking** lewat **AYO Open API resmi** (`create-reservation`/`cancel-reservation`) atas perintah pemilik dari dashboard; sandbox lebih dulu, production bergerbang (lihat §4.2b).
+5. membuat, mengubah (replace: batal lalu buat ulang), dan membatalkan **booking** lewat **AYO Open API resmi** (`create-reservation`/`cancel-reservation`) atas perintah pemilik dari dashboard; sandbox lebih dulu, production bergerbang (lihat §4.2b),
+6. membuat **single payment link** untuk reservasi yang sudah ada, atas perintah pemilik dari dashboard, lewat endpoint internal AYO (lihat §4.2c). **Dashboard wajib memanggil API layanan ini dan tidak boleh terhubung langsung ke AYO.**
 
-Di luar **data lapangan** (§4.2a) dan **booking** lewat **Open API resmi** (§4.2b) di atas, layanan tidak menulis apa pun ke AYO. Penulisan booking **dimatikan secara bawaan** (`AYO_WRITE_ENABLED=false`) dan selalu bergerbang ganda (lihat aturan keselamatan di bawah). Sumber baca kalender tetap hanya dibaca.
+Di luar **data lapangan** (§4.2a), **booking** lewat **Open API resmi** (§4.2b), dan **single payment link** (§4.2c) di atas, layanan tidak menulis apa pun ke AYO. Penulisan booking **dimatikan secara bawaan** (`AYO_WRITE_ENABLED=false`); penulisan payment link juga **akan dimatikan secara bawaan** (`AYO_PAYMENT_WRITE_ENABLED=false`) dan keduanya selalu bergerbang ganda (lihat aturan keselamatan di bawah). Sumber baca kalender tetap hanya dibaca.
 
 Data venue (bukan rahasia, tetapi jangan dipakai di luar proyek ini):
 
@@ -85,7 +86,7 @@ Lokasi di server (lihat SPECS §9): kode `/opt/ayo-sync`, data `/var/lib/ayo-syn
 
 ### 4.2 Interaksi dengan AYO
 
-- Hanya request `GET` ke endpoint kalender, hanya untuk venue ID dan field ID dari konfigurasi. Jangan menjelajah ID lain dan jangan memanggil endpoint lain, kecuali daftar pelanggan (`gateway.ayo.co.id`, `customer-lists`) **setelah** OD-9 dan OD-10 terjawab dan pemilik mengaktifkan fitur itu, dan penulisan lewat **Open API resmi** yang diatur di §4.2a/§4.2b.
+- Hanya request `GET` ke endpoint kalender, hanya untuk venue ID dan field ID dari konfigurasi. Jangan menjelajah ID lain dan jangan memanggil endpoint lain, kecuali daftar pelanggan (`gateway.ayo.co.id`, `customer-lists`) **setelah** OD-9 dan OD-10 terjawab dan pemilik mengaktifkan fitur itu, dan penulisan lewat **Open API resmi** serta **single payment link** yang diatur di §4.2a/§4.2b/§4.2c.
 - Patuhi batas laju di SPECS §5. Jangan menaikkan frekuensi atau paralelisme tanpa persetujuan pemilik. Maksimal 3 request bersamaan ke AYO.
 - Pengujian memakai `tests/mock_ayo.py`, bukan AYO asli. Uji ke AYO asli hanya jika pemilik memintanya, dan hanya beberapa request (satu putaran `--once` sudah cukup).
 - Jika AYO membalas 401 atau 403, anggap token kedaluwarsa: berhenti polling agresif, tandai `auth_failed`, dan beri tahu pemilik. Jangan mencoba menebak atau mengambil token dengan cara lain.
@@ -116,6 +117,20 @@ Lokasi di server (lihat SPECS §9): kode `/opt/ayo-sync`, data `/var/lib/ayo-syn
 - **Cek bentrok slot**: sebelum membuat, layanan menolak bila ada booking aktif yang tumpang tindih (`409 slot_taken`). Saat replace, booking yang sedang diganti dikecualikan.
 - Uji tulis memakai `tests/mock_ayo.py`. Uji ke Open API asli hanya bila pemilik meminta, mulai dari **sandbox**, dengan jumlah request minimal, dan hasilnya dilaporkan.
 - Jangan mencetak/menyimpan rahasia: URL/body yang memuat `token`/`signature` tidak pernah di-log, dan `token`/`signature` dari respons dibuang sebelum disimpan ke tabel audit `booking_writes`.
+
+### 4.2c Interaksi tulis dengan AYO (payment link single)
+
+- **Aturan wajib:** dashboard/aplikasi pemilik **tidak boleh** terhubung langsung ke AYO, termasuk endpoint payment link. Dashboard hanya boleh memanggil REST API layanan ini dengan `X-API-Key`. `mobile_token` AYO **tidak boleh** diberikan, disimpan, atau dipakai di dashboard/browser.
+- Yang boleh dibuat hanya **single payment link** untuk satu reservasi yang sudah ada. **Multiple payment link belum diizinkan** sampai pemilik memutuskan.
+- Endpoint AYO yang boleh dipanggil hanya: `GET venue-owner/payment-links`, `GET venue-owner/reservation-payment/get-recommended-price`, `GET venue-owner/payment-expiry-time`, `GET venue-owner/venue-payment-link/check-tnc`, dan `POST venue-owner/reservation-payment/single-payment-link?signature=`. Jangan menjelajah endpoint payment lain. `signature` dikirim kosong sampai AYO menyatakan lain (jangan menebak).
+- Payment link **bukan booking**: tidak membuat atau membatalkan reservasi dan tidak mengubah okupansi. Reservasi sudah menempati slot sejak dibuat, terlepas dari status pembayaran.
+- Nominal default **wajib** dari `get-recommended-price` AYO, bukan `total_price` lokal yang sering berisi placeholder.
+- Tulis payment link **akan dimatikan secara bawaan** (`AYO_PAYMENT_WRITE_ENABLED=false`). Di `AYO_ENV=production` juga menuntut persetujuan pemilik dan konfirmasi eksplisit; jangan aktifkan production sebelum sandbox terbukti.
+- **Anti-dobel** wajib: satu reservasi tidak boleh punya dua link aktif. Cek link `PENDING` di AYO dan simpan jejak `payment_link_id` per `reservation_time_id`/`source_ref`.
+- `reservation_time_id` harus dipetakan dengan bukti. Jangan menebak dari `booking_id`; verifikasi di sandbox sebelum menulis.
+- Jangan mencetak/menyimpan `mobile_token`, `random_token`, atau URL pembayaran di log. Respons yang disimpan ke tabel audit harus dibersihkan dari rahasia; data `phone` pelanggan mengikuti §4.3.
+- **Pembatalan reservasi saat link kedaluwarsa belum diputuskan.** Jangan mengotomatiskan pembatalan atau menganggap AYO membatalkan sendiri. Tunggu alur bisnis dari pemilik (PRD OD-13).
+- Uji dengan `tests/mock_ayo.py`. Uji ke AYO asli hanya bila pemilik meminta, mulai dari sandbox, jumlah request minimal, dan hasilnya dilaporkan.
 
 ### 4.3 Data
 
@@ -151,7 +166,7 @@ Aturan keselamatan tambahan:
 ## 5. Cara kerja
 
 1. Baca ketiga dokumen. Catat pertanyaan terbuka (PRD §9) yang menghalangi pekerjaanmu.
-2. Kerjakan berurutan per milestone (lihat PRD §7). M6 (pelanggan) hanya setelah OD-9 dan OD-10 terjawab; M7 (Open API) dan M8 (kelola lapangan) sesuai kesepakatan pemilik. Jangan melompat.
+2. Kerjakan berurutan per milestone (lihat PRD §7). M6 (pelanggan) hanya setelah OD-9 dan OD-10 terjawab; M7 (Open API) dan M8 (kelola lapangan) sesuai kesepakatan pemilik; M9 (single payment link) setelah alur bisnis saat link kedaluwarsa dijelaskan pemilik. Jangan melompat.
 3. Untuk tiap milestone: tulis rencana singkat → implementasi dalam langkah kecil → jalankan test → tulis laporan → tunggu persetujuan pemilik sebelum lanjut atau sebelum deploy ke produksi.
 4. Commit kecil dengan pesan jelas. Satu commit, satu tujuan.
 5. Setelah deploy, verifikasi dengan `systemctl status`, `journalctl`, dan `GET /health`, lalu laporkan hasilnya.
@@ -193,6 +208,8 @@ Aturan keselamatan tambahan:
 - Lapangan AVM (`venue-owner/venue-field`, teruji **sandbox** 2026-11-30): autentikasi cukup `mobile_token` (param `signature=` dikirim kosong). Update = `application/x-www-form-urlencoded` dengan `field_id`; create = `multipart/form-data` dengan file gambar pada part `images[0]` (tanpa file → `"Wajib Upload Gambar"`). `sport_ids`/`specific_prices` dikirim sebagai **string JSON**, bukan array berindeks.
 - Respons AVM memakai `error:false` + `status_code:201` untuk penolakan (mis. `"Wajib Upload Gambar"`), jadi sukses **hanya** bila `error` bukan `true` dan status 200. Token kosong/salah → `403 "Invalid Credential"`; token sah tanpa akses venue → `201 "Anda Tidak Memiliki Hak Akses..."`.
 - Respons create AVM **tidak** mengembalikan `field_id` baru; layanan menebak ID baru dengan membandingkan `field-list` sebelum dan sesudah simpan.
+- Payment link AYO (`docs/ayo-venue-owner-payment-link-api.md`): create **single** tidak mengembalikan URL/`random_token`; daftar link harus dibaca ulang. `expired_in` dalam jam (kirim `value`, bukan `id`). `payment_link_type` single `"Hanya jadwal ini"` dan multiple `"Hanya Jadwal Ini"` — jangan dinormalisasi. Slot dengan link `PENDING` ditolak `403`. `reservation_time_id` kemungkinan sama dengan `order_detail_id`/`id` kalender, tetapi **belum diverifikasi**; jangan menebak.
+- Nominal payment link reservasi manual **jangan** diambil dari `total_price` kalender (sering placeholder `1`); pakai `get-recommended-price` AYO.
 
 ## 10. Format laporan ke pemilik
 
@@ -207,4 +224,4 @@ Bahasa Indonesia, ringkas, dengan urutan:
 
 ## 11. Yang harus ditanyakan ke pemilik (jangan diputuskan sendiri)
 
-Lihat PRD §9. Ringkasnya: zona waktu venue, status booking batal yang sebenarnya, masa berlaku token, izin dan cara `signature` untuk daftar pelanggan (OD-9, OD-10), data kontak yang boleh diekspos (OD-8), arti `venue_id=0` dan batas `limit` (OD-11), apakah pesanan dari aplikasi pemilik nanti dikirim ke AYO lewat API resmi, dan **persetujuan menulis data lapangan ke AYO production** (OD-12). Domain sudah ditetapkan (`api.fitcitypadel.com`); pastikan DNS mengarah ke VPS sebelum menjalankan Caddy.
+Lihat PRD §9. Ringkasnya: zona waktu venue, status booking batal yang sebenarnya, masa berlaku token, izin dan cara `signature` untuk daftar pelanggan (OD-9, OD-10), data kontak yang boleh diekspos (OD-8), arti `venue_id=0` dan batas `limit` (OD-11), apakah pesanan dari aplikasi pemilik nanti dikirim ke AYO lewat API resmi, **persetujuan menulis data lapangan ke AYO production** (OD-12), serta **alur bisnis payment link saat kedaluwarsa dan persetujuan menulis payment link ke production** (OD-13). Domain sudah ditetapkan (`api.fitcitypadel.com`); pastikan DNS mengarah ke VPS sebelum menjalankan Caddy.

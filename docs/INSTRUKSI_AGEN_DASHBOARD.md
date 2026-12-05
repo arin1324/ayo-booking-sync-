@@ -54,7 +54,12 @@ dipakai untuk menulis data operasional.
    tampilkan "muat ulang daftar lapangan", panggil ulang `GET /fields`, lalu
    ulangi. Jangan menganggap `unknown` = tersedia.
 6. **Jangan mencampur** data sandbox dan produksi dalam satu tampilan.
-7. **Jangan memanggil endpoint internal AYO** dari browser; cukup API layanan.
+7. **Dashboard tidak boleh terhubung langsung ke AYO.** Jangan memanggil
+   endpoint internal AYO (termasuk payment link) dari browser/server dashboard;
+   semua lewat REST API `ayo-sync`. Jangan menyimpan atau menerima
+   `mobile_token`, `api_token`, atau `private_key` AYO di dashboard. Payment
+   link single hanya boleh dibuat lewat API layanan setelah endpoint-nya
+   tersedia.
 8. **Verifikasi env saat sync lapangan.** Bandingkan `env` dari `GET /fields`
    (atau header `X-AYO-Env`) dengan `env` dari `GET /meta`. Jika berbeda,
    batalkan sync dan tampilkan error; jangan menulis mirror `ayo_fields`.
@@ -99,6 +104,9 @@ Semua butuh header `X-API-Key`.
 - Jangan menulis data produksi atau mengubah layanan `ayo-sync`.
 - Jangan menampilkan/menyimpan rahasia (`mobile_token`, `api_token`,
   `private_key`, `X-API-Key`) di frontend, log, atau commit.
+- Jangan memanggil AYO langsung untuk payment link; semua lewat API layanan.
+  Multiple payment link belum termasuk cakupan.
+
 ## 6. Kelola lapangan (nama, tambah, ubah) lewat API layanan
 
 Kedepannya dashboard AYO (AVM) **tidak dipakai**; semua perubahan lapangan

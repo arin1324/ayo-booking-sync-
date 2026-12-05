@@ -1,6 +1,6 @@
 # SPECS: AYO Booking Sync
 
-Versi: 1.1 (1 Desember 2026)
+Versi: 1.2 (6 Desember 2026)
 Dokumen terkait: `AGENTS.md` (aturan kerja agen), `PRD.md` (kebutuhan produk)
 
 Kata "wajib" (MUST), "dilarang" (MUST NOT), dan "sebaiknya" (SHOULD) dipakai dengan arti baku. Nilai bawaan boleh diubah lewat konfigurasi (§2), tidak lewat kode.
@@ -34,7 +34,7 @@ Seluruh logika memakai `clock.now()` (waktu UTC, dapat diganti saat test) dan `c
 
 Sumber data kedua (opsional, milestone M6): daftar pelanggan dari `gateway.ayo.co.id` (§3.6, §5.7). Fitur ini **dimatikan** secara bawaan; pola `signature` dan izin dikonfirmasi pemilik 2026-11-28, dan aktivasi production menunggu validasi terkontrol (PRD OD-9 dan OD-10).
 
-Sumber data ketiga (milestone M8): **kelola data lapangan** lewat aplikasi internal AVM (`venue-owner/venue-field` dan `field-list`, §3.8). Penulisan **booking** dilakukan lewat **AYO Open API resmi** (`create-reservation`/`cancel-reservation`, §3.7) dan diteruskan dari dashboard lewat API layanan ini (§7.10). Keduanya **dimatikan secara bawaan**: lapangan lewat `AVM_WRITE_ENABLED` (+ `AVM_ALLOW_PRODUCTION` di production), booking lewat `AYO_WRITE_ENABLED` (+ `confirm`/`confirm_production`). Selain keduanya, layanan hanya membaca.
+Sumber data ketiga (milestone M8): **kelola data lapangan** lewat aplikasi internal AVM (`venue-owner/venue-field` dan `field-list`, §3.8). Penulisan **booking** dilakukan lewat **AYO Open API resmi** (`create-reservation`/`cancel-reservation`, §3.7) dan diteruskan dari dashboard lewat API layanan ini (§7.10). Sumber keempat (rencana M9): **single payment link** untuk reservasi yang sudah ada, lewat endpoint internal AYO (§3.9); dashboard **wajib** memanggil API layanan ini dan tidak boleh terhubung langsung ke AYO. Ketiganya **dimatikan secara bawaan**: lapangan lewat `AVM_WRITE_ENABLED` (+ `AVM_ALLOW_PRODUCTION` di production), booking lewat `AYO_WRITE_ENABLED` (+ `confirm`/`confirm_production`), payment link lewat `AYO_PAYMENT_WRITE_ENABLED`. Selain jalur tersebut, layanan hanya membaca.
 
 ## 2. Konfigurasi
 
@@ -316,10 +316,10 @@ Open API resmi untuk production adalah **M7**; pemilih `AYO_CALENDAR_SOURCE` /
 
 ### 3.8 Kelola lapangan (AVM internal, tulis)
 
-Klien: `app/ayo_avm.py`. Ini **satu-satunya jalur tulis** ke AYO di layanan ini
-(selain CLI Open API di §3.7, yang terpisah). Teruji **sandbox** 2026-11-30
-(venue `1330`); production **belum** (menunggu OD-12). Bukti lengkap ada di
-`docs/API_CRM.md` §14.3.
+Klien: `app/ayo_avm.py`. Ini jalur tulis **data lapangan**; jalur tulis lain
+adalah Open API resmi (§3.7) dan single payment link (§3.9, rencana). Teruji
+**sandbox** 2026-11-30 (venue `1330`); production **belum** (menunggu OD-12).
+Bukti lengkap ada di `docs/API_CRM.md` §14.3.
 
 **Endpoint** (host dari `AYO_AVM_BASE_URL`):
 
@@ -403,6 +403,43 @@ membuat aplikasi **menolak start**.
 
 Aturan §3.1 berlaku sama: URL, body, dan `mobile_token` tidak boleh dicetak atau
 di-log (logger httpx/httpcore/urllib3 diset WARNING+).
+
+### 3.9 Payment link single (rencana, M9)
+
+**Aturan wajib:** dashboard/aplikasi pemilik **tidak boleh** memanggil AYO
+langsung. Semua akses payment link lewat REST API layanan ini; token AYO tidak
+boleh diberikan ke dashboard/browser.
+
+**Endpoint AYO** (host/token AVM, `signature` kosong):
+
+| Metode | Path | Fungsi |
+|---|---|---|
+| `GET` | `/api/v2/venue-owner/payment-links` | Daftar link (filter tanggal/status, paginasi) |
+| `GET` | `/api/v2/venue-owner/reservation-payment/get-recommended-price` | Harga rekomendasi per `reservation_time_id` |
+| `GET` | `/api/v2/venue-owner/payment-expiry-time` | Opsi `expired_in` (jam) |
+| `GET` | `/api/v2/venue-owner/venue-payment-link/check-tnc` | Cek TnC venue |
+| `POST` | `/api/v2/venue-owner/reservation-payment/single-payment-link?signature=` | Buat satu link |
+
+Jangan menjelajah endpoint payment lain. Hanya **single link** yang termasuk
+cakupan; multiple link belum diizinkan.
+
+**Ketentuan:**
+
+- Nominal default dari `get-recommended-price`, bukan `total_price` lokal yang
+  sering placeholder.
+- `expired_in` dikirim dalam jam (`value`, bukan `id`).
+- `payment_link_type` single `"Hanya jadwal ini"` — jangan dinormalisasi.
+- Cek link `PENDING` sebelum membuat; satu reservasi tidak boleh punya dua link
+  aktif. Simpan `payment_link_id` per `reservation_time_id`/`source_ref`.
+- `reservation_time_id` harus diverifikasi di sandbox; jangan menebak dari
+  `booking_id`.
+- Gate `AYO_PAYMENT_WRITE_ENABLED=false` (bawaan, saat diimplementasikan);
+  production menuntut persetujuan pemilik.
+- `mobile_token`, `random_token`, dan URL pembayaran tidak boleh masuk log.
+- **Pembatalan reservasi saat link kedaluwarsa belum diputuskan** (OD-13).
+  Jangan mengotomatiskan pembatalan.
+
+Dokumen rujukan: `docs/ayo-venue-owner-payment-link-api.md`.
 
 ## 4. Model data (SQLite)
 

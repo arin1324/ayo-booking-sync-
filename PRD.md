@@ -1,6 +1,6 @@
 # PRD: AYO Booking Sync
 
-Versi: 1.1 (1 Desember 2026)
+Versi: 1.2 (6 Desember 2026)
 Pemilik produk: pemilik venue (pengguna proyek ini)
 Dokumen terkait: `AGENTS.md` (aturan kerja agen), `SPECS.md` (spesifikasi teknis)
 
@@ -20,13 +20,14 @@ Kalender booking AYO tersedia lewat endpoint internal aplikasi AYO (dipakai deng
 4. Menyediakan REST API agar aplikasi pemilik di server lain dapat membaca jadwal dan mengecek ketersediaan lapangan per tanggal dan jam.
 5. Menyediakan REST API agar dashboard pemilik dapat menambah dan mengubah **data lapangan** (nama, harga, status, gambar) yang diteruskan ke AYO, dengan salinan lokal di tabel `fields`.
 6. Menyediakan REST API agar dashboard pemilik dapat membuat, mengubah (**replace**: batal lalu buat ulang), dan membatalkan **booking** lewat **AYO Open API resmi** (`create-reservation`/`cancel-reservation`), dengan pengaman berlapis, pencatatan anti-dobel, dan jejak audit di tabel `booking_writes`. Sandbox lebih dulu; production bergerbang.
+7. Menyediakan REST API agar dashboard pemilik dapat membuat **single payment link** untuk reservasi yang sudah ada, diteruskan ke AYO. **Dashboard tidak boleh terhubung langsung ke AYO**; semua akses lewat layanan ini. Multiple link belum termasuk.
 
 ## 3. Non-tujuan (di luar cakupan saat ini)
 
 - Menulis booking lewat endpoint internal AYO atau hasil sadapan. Penulisan booking **hanya** lewat **AYO Open API resmi** (`create-reservation`/`cancel-reservation`), **dimatikan secara bawaan** (`AYO_WRITE_ENABLED=false`), dan production menuntut konfirmasi ganda. Open API **tidak** dapat membuat `order` (pesanan aplikasi AYO), hanya `reservation`.
 - Mengelola hal di luar venue milik pemilik sendiri. Layanan hanya menyentuh venue ID di konfigurasi.
 - Antarmuka pengguna (web atau mobile). Layanan ini hanya API.
-- Pembayaran, penagihan, dan laporan keuangan.
+- Rekonsiliasi pembayaran, pengingat, laporan keuangan, dan **multiple payment link**. Yang masuk cakupan hanya **single payment link** untuk reservasi yang sudah ada (FR-24).
 - Banyak venue sekaligus. Rancangan boleh memudahkan perluasan nanti, tetapi tidak dikerjakan sekarang.
 - Menjamin 100% mencegah bentrok jadwal. Layanan memberi status "tersedia" menurut kondisi AYO pada saat dicek, bukan penguncian slot.
 
@@ -77,6 +78,8 @@ Prioritas: **P0** wajib, **P1** penting, **P2** opsional.
 | FR-21 | `POST /fields/sync` menyegarkan salinan lokal tabel `fields` dari AYO (`field-list`). `GET /fields?detail=true` menampilkan kolom manajemen. Sesudah create/update, baris lokal disegarkan; bila penyegaran gagal, penulisan tetap dilaporkan berhasil (`synced:false`). | P1 |
 | FR-22 | Data lapangan yang tidak lagi muncul di AYO **tidak dihapus** dan tidak dinonaktifkan otomatis; hanya tidak diperbarui. | P0 |
 | FR-23 | Dashboard pemilik dapat **membuat** (`POST /bookings`), **membatalkan** (`POST /bookings/{order_detail_id}/cancel`), dan **mengubah/replace** (`POST /bookings/{order_detail_id}/replace`) booking lewat layanan ini, diteruskan ke **AYO Open API resmi**. Dimatikan secara bawaan (`AYO_WRITE_ENABLED=false`); production juga menuntut `confirm_production`. Slot bentrok ditolak dan `source_ref` mencegah dobel kirim (SPECS §3.7, §7.10). | P1 |
+| FR-24 | Dashboard pemilik dapat membuat **single payment link** untuk satu reservasi yang sudah ada lewat layanan ini. Nominal default dari `get-recommended-price` AYO, bukan `total_price` lokal. Akan dimatikan secara bawaan (`AYO_PAYMENT_WRITE_ENABLED=false`); multiple link belum termasuk. **Dashboard wajib memanggil API layanan ini dan tidak boleh terhubung langsung ke AYO.** | P1 |
+| FR-25 | Dashboard dapat membaca daftar payment link dan statusnya lewat layanan ini. `mobile_token`, `random_token`, URL pembayaran, dan `phone` pelanggan diperlakukan sebagai data sensitif (tidak masuk log; `phone` hanya bila diizinkan). | P1 |
 
 ## 6. Kebutuhan non-fungsional
 
@@ -104,6 +107,7 @@ Prioritas: **P0** wajib, **P1** penting, **P2** opsional.
 | M6 | Sinkronisasi daftar pelanggan dari AYO (`customer-lists`) dan pengayaan `GET /customer` (telepon dan email hanya bila diizinkan) | Test T23 sampai T31 lulus (selesai); sinkronisasi penuh terhadap AYO asli menunggu kunci tanda tangan dan persetujuan pemilik |
 | M7 (opsional) | **Migrasi sumber internal → Open API resmi AYO untuk production.** Sandbox Open API sudah teruji untuk booking (2026-11-28); Open API production belum (secret dan key belum diminta ke AYO). Customer belum tersedia di sandbox. Ditambah: penerima notifikasi (Notify Booking), ekspor Excel, migrasi ke PostgreSQL bila perlu. **Create/cancel/replace booking lewat API layanan ini sudah dikerjakan** (FR-23), sandbox lebih dulu | Ditentukan setelah M5 |
 | M8 | **Kelola data lapangan dari dashboard** lewat layanan ini (endpoint internal AYO `venue-owner/venue-field` + `field-list`), tabel `fields` lokal, gate tulis `AVM_*`. Diteruskan dari CRM/dashboard pemilik (lihat `docs/API_CRM.md`) | Test endpoint lulus (mock); uji terkontrol di sandbox AYO; production menunggu OD-12 |
+| M9 | **Single payment link dari dashboard** lewat layanan ini (endpoint internal AYO `venue-owner/payment-*`), hanya single link, tabel audit, gate `AYO_PAYMENT_WRITE_ENABLED=false`. **Dashboard tidak terhubung langsung ke AYO.** Multiple link dan pembatalan saat link kedaluwarsa menunggu keputusan pemilik (OD-13) | Test mock lulus; uji sandbox; production menunggu persetujuan |
 
 Setiap milestone berakhir dengan laporan ke pemilik dan persetujuan sebelum lanjut.
 
@@ -121,6 +125,7 @@ Ketergantungan:
 - `mobile_token` pemilik. Token ini dipakai bersama oleh kalender dan daftar pelanggan.
 - (Opsional, M6) Endpoint daftar pelanggan di `gateway.ayo.co.id`. `signature` memakai pola Open API resmi; endpoint ini **tidak punya sandbox**.
 - Open API resmi: **sandbox sudah teruji untuk booking (2026-11-28)**; production belum (secret dan key belum diminta ke AYO). Customer belum tersedia di sandbox.
+- Payment link memakai host/token AVM internal; sandbox memakai venue `1330`, production memakai venue `3749`. Production belum diuji dan alur pembatalan saat link kedaluwarsa belum diputuskan (OD-13).
 - Domain `api.fitcitypadel.com` untuk HTTPS. A record harus mengarah ke IP VPS sebelum Caddy dijalankan.
 
 Risiko:
@@ -131,6 +136,7 @@ Risiko:
 | Endpoint internal berubah tanpa pemberitahuan | Parser gagal | Validasi ketat respons, data tidak pernah dihapus karena respons tidak valid, alarm lewat `/health`; rencanakan peralihan ke API resmi |
 | Pemesanan di AYO terjadi di antara pengecekan dan konfirmasi | Bentrok jadwal | Pengecekan ulang saat konfirmasi; jangka panjang: kirim pesanan ke AYO lewat API resmi (M7) |
 | Status booking batal belum diketahui | Slot batal terhitung terisi | Konfigurasi `AYO_FREE_STATUSES`, catat status yang terlihat, validasi dengan data nyata |
+| Link pembayaran kedaluwarsa tetapi reservasi tidak otomatis batal | Slot tetap terkunci; admin mengira slot sudah lepas | Jangan auto-cancel; tampilkan status link; tunggu alur bisnis pemilik (OD-13) |
 | VPS kecil kehabisan memori | Layanan mati | Satu proses, tanpa dependency berat, systemd `Restart=always`, pantau RAM |
 | `signature` `customer-lists` belum divalidasi terhadap production (polanya sama dengan Open API, tetapi belum diuji) | Fitur pelanggan sementara gagal (401/403) | Klien gagal tertutup dan tidak menulis data; uji satu request terkontrol dengan izin pemilik; fallback: `/customer` diturunkan dari booking |
 | Menyimpan telepon dan email pelanggan | Tanggung jawab atas data pribadi (di Indonesia diatur UU PDP; ini bukan nasihat hukum) | Simpan seperlunya, jangan di log atau fixture, ekspos hanya dengan flag, batasi dengan kunci API, izin file dan backup ketat |
@@ -151,6 +157,7 @@ Risiko:
 | OD-10 | Cara menghitung `signature` pada request `customer-lists`, hubungan `token`-nya dengan `mobile_token`, dan masa berlakunya | **Dijawab pemilik (2026-11-28): pola sama Open API resmi (HMAC-SHA512, dihitung ulang per halaman), token = `mobile_token` kalender, `limit` selalu 10.** Uji sandbox 2026-12-01: token valid, kunci dikonfirmasi sama dengan private key Open API sandbox, tetapi semua variasi urutan dan subset parameter ditolak `401`. Uji dihentikan; formula internal belum terkonfirmasi | M6 (validasi) |
 | OD-11 | Batas maksimum `limit`, dan arti `venue_id` | `venue_id` = **ID venue nyata (`3749`)**; `limit` **selalu 10** (observasi 2026-11-28) | M6 |
 | OD-12 | Bolehkah layanan ini **menulis data lapangan** ke AYO production (bukan sekadar sandbox), dan sejak kapan? | Sandbox diizinkan untuk uji terkontrol; production **belum** diaktifkan (`AVM_ALLOW_PRODUCTION=false`) sampai pemilik menyetujui | M8 production |
+| OD-13 | Alur bisnis payment link saat kedaluwarsa: apakah reservasi dibatalkan otomatis oleh AYO, siapa yang membatalkan, dan apakah link bisa dibatalkan/diperbarui? | **Menunggu penjelasan pemilik.** Single link disetujui; multiple link belum. Dashboard wajib lewat API layanan, bukan AYO langsung | M9 dan production |
 
 Catatan observasi (2026-11-23, sinkronisasi nyata pertama):
 
@@ -164,6 +171,12 @@ Catatan observasi (2026-11-28, klarifikasi pemilik soal sumber data):
 - Rencana: sumber internal **digantikan Open API resmi untuk production** setelah secret dan key dari AYO tersedia (M7). Pemilih sumber (`AYO_CALENDAR_SOURCE` / `AYO_CUSTOMER_SOURCE`) sudah disiapkan.
 - Daftar pelanggan `customer-lists`: `signature` memakai pola Open API resmi, **token sama dengan `mobile_token` kalender**, `limit` selalu `10`, `venue_id` = ID venue nyata (`3749`).
 
+Catatan keputusan (6 Des 2026, payment link):
+
+- **Wajib:** dashboard/aplikasi pemilik tidak boleh terhubung langsung ke AYO; semua akses payment link lewat REST API layanan ini. Token AYO tidak boleh ada di dashboard/browser.
+- Tahap awal hanya **single payment link** untuk reservasi yang sudah ada. Multiple link ditunda.
+- Reservasi sudah menempati slot sejak dibuat; payment link tidak mengubah okupansi. Pembatalan saat link kedaluwarsa menunggu penjelasan pemilik (OD-13).
+
 ## 10. Kriteria keberhasilan
 
 - Pada pengecekan sampel, tidak ada kasus "tersedia" untuk slot yang sudah terlihat terisi di AYO lebih dari 1 menit sebelumnya (hari ini dan besok).
@@ -176,6 +189,7 @@ Catatan observasi (2026-11-28, klarifikasi pemilik soal sumber data):
 
 - **Order**: booking yang dibuat pelanggan lewat aplikasi AYO (`source_table = order`).
 - **Reservation**: booking yang dibuat manual oleh pengelola venue (`source_table = reservation`).
+- **Payment link**: tautan pembayaran AYO untuk satu reservasi (single) atau beberapa reservasi (multiple). Pada tahap ini hanya single yang termasuk cakupan.
 - **Slot**: satu sesi 60 menit pada satu lapangan.
 - **Baseline**: pengambilan penuh pertama; tidak menghasilkan event.
 - **Rolling**: jendela tanggal yang bergeser mengikuti hari ini.

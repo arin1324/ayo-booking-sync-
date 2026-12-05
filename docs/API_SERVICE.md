@@ -5,15 +5,17 @@ dan agen/aplikasi lain. Semua endpoint, parameter, dan bentuk respons di sini
 diambil dari kode `app/api.py` dan sudah diuji dengan mock (`pytest`).
 
 - Versi layanan: `1.0.0` (lihat `GET /health` → `version`)
-- Versi dokumen: 1.2 — 3 Desember 2026 (menambah `/meta`, header `no-store`,
-  `X-AYO-Env`, dan catatan idempotensi per slot)
+- Versi dokumen: 1.3 — 6 Desember 2026 (menambah catatan rencana payment link
+  single; dashboard wajib lewat API layanan)
 - Dokumen terkait: `SPECS.md` (spesifikasi), `docs/RUNBOOK.md` (operasional),
   `docs/API_CRM.md` (kebutuhan dashboard), `docs/AYO_API_DOC.md` (dokumen
   vendor AYO — **rahasia**, tidak di-commit).
 
 > Dokumen ini **bukan** dokumentasi AYO. Layanan ini hanya perantara: membaca
-> kalender AYO, mengelola data lapangan lewat AVM, dan menulis booking lewat
-> AYO Open API resmi.
+> kalender AYO, mengelola data lapangan lewat AVM, menulis booking lewat AYO
+> Open API resmi, dan (rencana) membuat single payment link lewat endpoint
+> internal AYO. **Dashboard tidak boleh memanggil AYO langsung**; semua akses
+> lewat API layanan ini.
 
 ---
 
@@ -1065,6 +1067,24 @@ Peringatan penting untuk dashboard:
 - Validasi lokal (field, format, bentrok slot) dilakukan **sebelum**
   pembatalan, untuk mengurangi risiko itu.
 - Slot booking yang sedang diganti dikecualikan dari cek bentrok.
+
+### 5.5 Payment link single (rencana, belum tersedia)
+
+Pembuatan **single payment link** akan tersedia lewat layanan ini, bukan lewat
+panggilan langsung dashboard ke AYO.
+
+- **Belum diimplementasikan.** Jangan memakai endpoint payment link sebelum
+  kontraknya ditambahkan ke dokumen ini.
+- **Wajib:** dashboard/aplikasi pemilik tidak boleh terhubung langsung ke AYO.
+  `mobile_token` AYO tidak boleh diberikan, disimpan, atau dipakai di
+  dashboard/browser.
+- Cakupan awal hanya **single link**; multiple link belum termasuk.
+- Nominal default harus diambil dari harga rekomendasi AYO, bukan `total_price`
+  lokal yang sering placeholder.
+- Tulis payment link akan dimatikan secara bawaan
+  (`AYO_PAYMENT_WRITE_ENABLED=false`).
+- Alur pembatalan reservasi saat link kedaluwarsa masih menunggu keputusan
+  pemilik (PRD OD-13).
 
 ---
 
