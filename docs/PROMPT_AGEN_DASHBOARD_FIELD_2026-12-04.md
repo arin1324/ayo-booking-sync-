@@ -111,6 +111,8 @@ yang diberikan pemilik. Semua endpoint butuh `X-API-Key` **di server**.
 | Tambah | `POST /fields` | JSON atau `multipart/form-data` |
 | Ubah | `PATCH /fields/{field_id}` | JSON atau `multipart/form-data`; field yang tidak dikirim memakai nilai lokal |
 | Hapus permanen | `DELETE /fields/{field_id}` | Tanpa body; 409 bila jadwal aktif |
+| Jadwal operasional venue | `GET /operation-times` | Baca `regular`/`specific` (venue) |
+| Simpan jadwal venue | `POST /operation-times` | Gate terpisah; lihat §5.5 |
 
 ### 5.1 `GET /meta`
 
@@ -232,6 +234,34 @@ Menyegarkan daftar dan mengambil detail tiap lapangan. Contoh respons:
   `detail`, atau `?detail=true` bila perlu harga khusus), lalu
   `GET /fields?detail=true`. Ini membuat lapangan yang dihapus langsung dari
   AVM ikut hilang dari daftar Dashboard.
+
+### 5.5 Jadwal operasional venue (Atur hari & jam)
+
+Jadwal ini **venue-level**, berlaku untuk semua lapangan.
+
+- Baca: `GET /operation-times` → `{env, venue_id, regular, specific}`.
+- Tulis: `POST /operation-times` (JSON), gerbang terpisah
+  `AVM_SCHEDULE_WRITE_ENABLED`. Bila mati → `403 schedule_write_disabled`.
+
+```json
+{
+  "type": "regular",
+  "deleted_ids": [],
+  "operation_times": [
+    {"day": "Senin", "is_open": true,
+     "hours": [{"id": 3647, "open": "08:00", "close": "22:00"}]},
+    {"day": "Selasa", "is_open": false, "hours": []}
+  ]
+}
+```
+
+- `regular` wajib memuat 7 hari; `is_open` boolean; jam `HH:MM` dan tutup
+  harus setelah buka.
+- `deleted_ids` untuk menghapus rentang jam (ID dari `hours[].id`).
+- Layar “Atur hari & jam”: buka/tutup per hari, tambah rentang, salin ke semua
+  hari. Jangan campur dengan form Tambah/Ubah lapangan.
+- Karena memengaruhi ketersediaan semua lapangan, tampilkan peringatan dan
+  jangan aktifkan di production tanpa persetujuan.
 
 ## 6. Payload lengkap — semua yang ada di form AVM
 

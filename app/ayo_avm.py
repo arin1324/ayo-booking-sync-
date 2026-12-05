@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import urllib.parse
 from typing import Any, Callable, Mapping
 
 import httpx
@@ -31,8 +32,10 @@ logger = logging.getLogger("ayo.avm")
 
 VENUE_FIELD_PATH = "/api/v2/venue-owner/venue-field"
 VENUE_BOOKING_PATH = "/api/v2/venue_booking/path"
+VENUE_BOOKING_POST_PATH = "/api/v2/venue_booking/path_post"
 FIELD_LIST_PATH = "field-list"
 FIELD_DETAIL_PATH = "field"
+OPERATION_TIMES_PATH = "operation-times"
 
 
 class AvmError(AyoError):
@@ -135,6 +138,24 @@ def build_field_form(
     return pairs
 
 
+def build_operation_times_form(
+    payload: Mapping[str, Any], *, mobile_token: str
+) -> list[tuple[str, str]]:
+    """Susun form ``operation-times`` (jadwal operasional venue).
+
+    ``operation_times`` dan ``deleted_ids`` diratakan menjadi kunci berindeks,
+    mis. ``operation_times[0][day]`` dan ``operation_times[0][hours][0][open]``.
+    """
+
+    pairs: list[tuple[str, str]] = []
+    payload_type = str(payload.get("type") or "regular")
+    _add_nested(pairs, "deleted_ids", list(payload.get("deleted_ids") or []))
+    _add_nested(pairs, "operation_times", list(payload.get("operation_times") or []))
+    pairs.append(("type", payload_type))
+    pairs.append(("mobile_token", mobile_token))
+    return pairs
+
+
 class AvmClient:
     """Klien tipis untuk kelola lapangan di AVM internal.
 
@@ -214,6 +235,54 @@ class AvmClient:
         if not isinstance(data, dict):
             raise AvmError("data_not_object")
         return data
+
+    def fetch_operation_times(self, venue_id: int) -> dict[str, Any]:
+        """Ambil jadwal operasional venue (``regular``/``specific``)."""
+
+        body = self._fetch_booking_path(
+            f"venue/{venue_id}/{OPERATION_TIMES_PATH}"
+        )
+        data = body.get("data")
+        if isinstance(data, dict):
+            return data
+        if isinstance(body.get("regular"), list) or isinstance(
+            body.get("specific"), list
+        ):
+            return {
+                "regular": body.get("regular") or [],
+                "specific": body.get("specific") or [],
+            }
+        raise AvmError("data_not_object")
+
+    def save_operation_times(
+        self, venue_id: int, payload: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Simpan jadwal operasional venue lewat ``path_post``."""
+
+        token = self._token_provider()
+        if not token:
+            raise AvmError("token_empty")
+
+        pairs = build_operation_times_form(payload, mobile_token=token)
+        url = f"{self._base_url}{VENUE_BOOKING_POST_PATH}"
+        params = {
+            "url_path": f"venue/{venue_id}/{OPERATION_TIMES_PATH}",
+            "signature": "",
+        }
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/x-www-form-urlencoded",
+        }
+        try:
+            response = self._client.post(
+                url,
+                params=params,
+                content=urllib.parse.urlencode(pairs),
+                headers=headers,
+            )
+        except httpx.HTTPError as exc:  # nama kelas saja, tanpa pesan/URL
+            raise AvmError(type(exc).__name__) from None
+        return self._parse(response)
 
     def save_field(
         self,

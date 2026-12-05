@@ -807,6 +807,73 @@ Error penting: `403 write_disabled`, `404 not_found`,
 
 ---
 
+### 4.5 `GET /operation-times`
+
+Jadwal operasional **venue** (bukan per lapangan). Response AVM dibaca apa
+adanya: `regular` (7 hari) dan `specific` (pengecualian tanggal).
+
+```bash
+curl -s -H "X-API-Key: $KUNCI" \
+  "https://api.fitcitypadel.com/operation-times"
+```
+
+```json
+{
+  "env": "sandbox",
+  "venue_id": 1330,
+  "regular": [
+    {"day": "Senin", "is_open": true,
+     "hours": [{"id": 3647, "open": "08:00", "close": "22:00"}]}
+  ],
+  "specific": []
+}
+```
+
+- Satu request AVM per panggilan; tidak di-cache.
+- `502 ayo_auth_failed`/`ayo_unavailable` bila AVM gagal.
+
+### 4.6 `POST /operation-times`
+
+Simpan jadwal operasional venue. **Gerbang terpisah**:
+`AVM_SCHEDULE_WRITE_ENABLED=false` (bawaan) → `403 schedule_write_disabled`.
+Di production juga butuh `AVM_ALLOW_PRODUCTION=true`.
+
+```bash
+curl -s -X POST -H "X-API-Key: $KUNCI" -H "Content-Type: application/json" \
+  -d '{
+    "type": "regular",
+    "deleted_ids": [],
+    "operation_times": [
+      {"day": "Senin", "is_open": true,
+       "hours": [{"id": 3647, "open": "08:00", "close": "22:00"}]}
+    ]
+  }' \
+  https://api.fitcitypadel.com/operation-times
+```
+
+```json
+{
+  "saved": true,
+  "message": "Berhasil menyimpan Data",
+  "type": "regular",
+  "regular": [ ... ],
+  "specific": []
+}
+```
+
+- `type`: `regular` (bawaan) atau `specific`.
+- `operation_times`: untuk `regular` wajib memuat 7 hari; tiap hari
+  `{"day", "is_open", "hours":[{"id"?,"open","close"}]}`; jam `HH:MM` dan
+  tutup harus setelah buka.
+- `deleted_ids`: ID jam yang dihapus (dari `hours[].id`).
+- Layanan mengirim form berindeks ke AVM:
+  `operation_times[0][day]`, `operation_times[0][hours][0][open]`,
+  `deleted_ids[0]`, `type`, `mobile_token`.
+- Mengubah jadwal **memengaruhi ketersediaan semua lapangan**. Uji sandbox
+  lebih dulu; jangan nyalakan di production tanpa persetujuan.
+- Error: `403 schedule_write_disabled`, `422 invalid_parameter`,
+  `502 ayo_auth_failed`/`ayo_unavailable`.
+
 ## 5. Booking (tulis ke AYO lewat Open API resmi)
 
 Menulis **reservasi** (`booking_source=reservation`) lewat AYO Open API

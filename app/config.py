@@ -154,6 +154,8 @@ class Config:
     user_id: int = 0
     # Pengaman endpoint tulis lapangan. Bawaan mati.
     avm_write_enabled: bool = False
+    # Pengaman terpisah untuk tulis jadwal operasional venue (Atur hari & jam).
+    avm_schedule_write_enabled: bool = False
     # Pengaman ganda: tulis AVM di production wajib disetujui eksplisit.
     avm_allow_production: bool = False
     # --- Kesiapan multi-tenant (SaaS) ---
@@ -419,14 +421,28 @@ def load_config(
     if user_id < 0:
         raise ConfigError("AYO_USER_ID tidak boleh negatif.")
     avm_write_enabled = _as_bool(e, "AVM_WRITE_ENABLED", False)
+    avm_schedule_write_enabled = _as_bool(
+        e, "AVM_SCHEDULE_WRITE_ENABLED", False
+    )
     avm_allow_production = _as_bool(e, "AVM_ALLOW_PRODUCTION", False)
     if avm_write_enabled and env_name == "production" and not avm_allow_production:
         raise ConfigError(
             "AVM_WRITE_ENABLED=true di AYO_ENV=production ditolak tanpa "
             "AVM_ALLOW_PRODUCTION=true (pengaman tulis ganda)."
         )
-    if avm_write_enabled and not avm_token_file:
-        raise ConfigError("AYO_AVM_TOKEN_FILE wajib bila AVM_WRITE_ENABLED=true.")
+    if (
+        avm_schedule_write_enabled
+        and env_name == "production"
+        and not avm_allow_production
+    ):
+        raise ConfigError(
+            "AVM_SCHEDULE_WRITE_ENABLED=true di AYO_ENV=production ditolak "
+            "tanpa AVM_ALLOW_PRODUCTION=true (pengaman tulis ganda)."
+        )
+    if (avm_write_enabled or avm_schedule_write_enabled) and not avm_token_file:
+        raise ConfigError(
+            "AYO_AVM_TOKEN_FILE wajib bila tulis AVM diaktifkan."
+        )
 
     api_key = (e.get("AYO_API_KEY") or "").strip()
     if require_api_key and len(api_key) < 32:
@@ -650,6 +666,7 @@ def load_config(
         avm_venue_id=avm_venue_id,
         user_id=user_id,
         avm_write_enabled=avm_write_enabled,
+        avm_schedule_write_enabled=avm_schedule_write_enabled,
         avm_allow_production=avm_allow_production,
         tenant_id=tenant_id,
         api_threads=api_threads,

@@ -323,6 +323,138 @@ def _fetch_field_detail_blocking(
         client.close()
 
 
+def _fetch_operation_times_blocking(cfg: Config) -> dict[str, Any]:
+    client = AvmClient(
+        base_url=cfg.avm_base_url,
+        token_provider=TokenFile(cfg.avm_token_file).read,
+        timeout=cfg.http_timeout,
+        user_id=cfg.user_id,
+    )
+    try:
+        return client.fetch_operation_times(cfg.avm_venue_id)
+    finally:
+        client.close()
+
+
+def _save_operation_times_blocking(
+    cfg: Config, payload: dict[str, Any]
+) -> dict[str, Any]:
+    client = AvmClient(
+        base_url=cfg.avm_base_url,
+        token_provider=TokenFile(cfg.avm_token_file).read,
+        timeout=cfg.http_timeout,
+        user_id=cfg.user_id,
+    )
+    try:
+        return client.save_operation_times(cfg.avm_venue_id, payload)
+    finally:
+        client.close()
+
+
+_OPERATION_DAYS = (
+    "Senin",
+    "Selasa",
+    "Rabu",
+    "Kamis",
+    "Jum'at",
+    "Sabtu",
+    "Minggu",
+)
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def _invalid_parameter(message: str) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={"code": "invalid_parameter", "message": message},
+    )
+
+
+def _validate_operation_times(
+    payload: dict[str, Any]
+) -> tuple[str, list[dict[str, Any]], list[int]]:
+    """Validasi payload jadwal operasional venue (regular/specific)."""
+
+    schedule_type = str(payload.get("type") or "regular").strip().lower()
+    if schedule_type not in ("regular", "specific"):
+        raise _invalid_parameter("Parameter 'type' harus 'regular' atau 'specific'.")
+
+    raw_times = payload.get("operation_times")
+    if not isinstance(raw_times, list) or not raw_times:
+        raise _invalid_parameter("Parameter 'operation_times' wajib berupa array.")
+
+    cleaned: list[dict[str, Any]] = []
+    seen_days: set[str] = set()
+    for item in raw_times:
+        if not isinstance(item, dict):
+            raise _invalid_parameter("Setiap operation_times harus objek.")
+        day = str(item.get("day") or "").strip()
+        if schedule_type == "regular" and day not in _OPERATION_DAYS:
+            raise _invalid_parameter(f"Nama hari tidak dikenal: '{day}'.")
+        if day in seen_days:
+            raise _invalid_parameter(f"Hari '{day}' duplikat.")
+        seen_days.add(day)
+        is_open = item.get("is_open")
+        if not isinstance(is_open, bool):
+            raise _invalid_parameter(f"'is_open' hari {day} harus boolean.")
+        raw_hours = item.get("hours") or []
+        if not isinstance(raw_hours, list):
+            raise _invalid_parameter(f"'hours' hari {day} harus array.")
+        if is_open and not raw_hours:
+            raise _invalid_parameter(f"Hari {day} terbuka tetapi tanpa jam.")
+        hours: list[dict[str, Any]] = []
+        for hour in raw_hours:
+            if not isinstance(hour, dict):
+                raise _invalid_parameter(f"Jam hari {day} harus objek.")
+            open_time = str(hour.get("open") or "").strip()
+            close_time = str(hour.get("close") or "").strip()
+            if not _HHMM.match(open_time) or not _HHMM.match(close_time):
+                raise _invalid_parameter(
+                    f"Jam hari {day} harus format HH:MM (24 jam)."
+                )
+            if close_time <= open_time:
+                raise _invalid_parameter(
+                    f"Jam tutup hari {day} harus setelah jam buka."
+                )
+            entry: dict[str, Any] = {"open": open_time, "close": close_time}
+            hour_id = hour.get("id")
+            if hour_id not in (None, "", 0, "0"):
+                number = _as_int(hour_id, None)
+                if number is None:
+                    raise _invalid_parameter(f"ID jam hari {day} tidak valid.")
+                entry["id"] = number
+            hours.append(entry)
+        cleaned.append({"day": day, "is_open": is_open, "hours": hours})
+
+    if schedule_type == "regular" and seen_days != set(_OPERATION_DAYS):
+        missing = sorted(set(_OPERATION_DAYS) - seen_days)
+        raise _invalid_parameter(
+            "Jadwal regular harus memuat 7 hari; kurang: " + ", ".join(missing)
+        )
+
+    raw_deleted = payload.get("deleted_ids") or []
+    if not isinstance(raw_deleted, list):
+        raise _invalid_parameter("'deleted_ids' harus array.")
+    deleted_ids: list[int] = []
+    for value in raw_deleted:
+        number = _as_int(value, None)
+        if number is None:
+            raise _invalid_parameter("'deleted_ids' harus berisi angka.")
+        deleted_ids.append(number)
+    return schedule_type, cleaned, deleted_ids
+
+
+def _as_int(value: Any, default: int | None) -> int | None:
+    if value is None or isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return value
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
 def _avm_http_error(exc: Exception) -> HTTPException:
     """Petakan error AVM ke respons API (kode snake_case, pesan Indonesia)."""
     if isinstance(exc, AvmAuthError):
@@ -1647,6 +1779,19 @@ def create_app(
                 },
             )
 
+    def _require_schedule_write(app_cfg: Config) -> None:
+        if not app_cfg.avm_schedule_write_enabled:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "schedule_write_disabled",
+                    "message": (
+                        "Tulis jadwal operasional dimatikan "
+                        "(AVM_SCHEDULE_WRITE_ENABLED=false)."
+                    ),
+                },
+            )
+
     @app.post("/fields", dependencies=[Depends(require_api_key)])
     async def create_field(request: Request) -> Any:
         app_cfg: Config = request.app.state.cfg
@@ -1810,6 +1955,81 @@ def create_app(
             "message": body.get("message"),
             "synced": summary is not None,
             "local_marked": marked > 0,
+        }
+
+    # --- /operation-times (jadwal operasional venue) ----------------------
+    @app.get("/operation-times", dependencies=[Depends(require_api_key)])
+    async def get_operation_times(request: Request) -> Any:
+        """Jadwal operasional venue (``regular`` dan ``specific``)."""
+
+        app_cfg: Config = request.app.state.cfg
+        if not app_cfg.avm_token_file:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "ayo_not_configured",
+                    "message": "Token AVM belum dikonfigurasi.",
+                },
+            )
+        try:
+            async with request.app.state.ayo_sem:
+                data = await db.run_blocking(
+                    _fetch_operation_times_blocking, app_cfg
+                )
+        except AyoError as exc:
+            raise _avm_http_error(exc) from None
+        return {
+            "env": app_cfg.env,
+            "venue_id": app_cfg.avm_venue_id,
+            "regular": data.get("regular") or [],
+            "specific": data.get("specific") or [],
+        }
+
+    @app.post("/operation-times", dependencies=[Depends(require_api_key)])
+    async def post_operation_times(request: Request) -> Any:
+        """Simpan jadwal operasional venue (gerbang terpisah)."""
+
+        app_cfg: Config = request.app.state.cfg
+        _require_schedule_write(app_cfg)
+        payload = await _read_json_object(request)
+        schedule_type, operation_times, deleted_ids = _validate_operation_times(
+            payload
+        )
+        body = {
+            "type": schedule_type,
+            "operation_times": operation_times,
+            "deleted_ids": deleted_ids,
+        }
+        try:
+            async with request.app.state.ayo_sem:
+                response = await db.run_blocking(
+                    _save_operation_times_blocking, app_cfg, body
+                )
+        except AyoError as exc:
+            raise _avm_http_error(exc) from None
+
+        regular: list[Any] = []
+        specific: list[Any] = []
+        try:
+            async with request.app.state.ayo_sem:
+                current = await db.run_blocking(
+                    _fetch_operation_times_blocking, app_cfg
+                )
+            regular = current.get("regular") or []
+            specific = current.get("specific") or []
+        except AyoError:
+            logger.warning("gagal membaca ulang operation-times setelah simpan")
+        logger.info(
+            "operation_times saved venue=%s type=%s",
+            app_cfg.avm_venue_id,
+            schedule_type,
+        )
+        return {
+            "saved": True,
+            "message": response.get("message"),
+            "type": schedule_type,
+            "regular": regular,
+            "specific": specific,
         }
 
     # --- /bookings (tulis lewat Open API resmi) ---------------------------

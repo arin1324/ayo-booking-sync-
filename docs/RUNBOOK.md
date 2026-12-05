@@ -136,6 +136,7 @@ sudo install -m 600 -o ayo -g ayo /path/ke/token /etc/ayo-sync/avm_mobile_token.
 # 2) di /etc/ayo-sync/env (edit manual, izin 600) set:
 #    AYO_ENV=sandbox
 #    AVM_WRITE_ENABLED=true
+#    AVM_SCHEDULE_WRITE_ENABLED=true   # hanya bila Atur hari & jam diuji
 #    (jangan set AYO_AVM_* kecuali memang ingin menimpa)
 
 # 3) restart, lalu lihat banner AVM di log (token TIDAK pernah ditampilkan)
