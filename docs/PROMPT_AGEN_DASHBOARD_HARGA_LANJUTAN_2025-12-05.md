@@ -156,6 +156,28 @@ Layanan meratakan bentuk ini menjadi kunci form AVM, mis.
 `holiday_prices[0][holiday_price_data][0][title]` dan
 `holiday_prices[0][holiday_price_data][0][time_slots][0][hours][0][start]`.
 
+## 2a. Harga per hari → kelompokkan jadi beberapa skema
+
+Bentuk AVM hanya punya **satu** `price`, `strike_price`, dan `duration` per
+objek skema. Wireframe mengumpulkan harga per hari dan durasi per rentang.
+Karena itu, kelompokkan hari/rentang berdasarkan kombinasi
+`(price, strike_price, duration)` yang sama, lalu keluarkan **satu objek per
+kelompok** dengan `title` sama.
+
+- **Jangan** pakai harga hari pertama untuk semua hari (data hilang).
+- **Jangan** menaruh `price` di dalam `special_price_slots[]`/`time_slots[]`
+  kecuali hasil uji sandbox membuktikan AVM menerimanya.
+- Contoh `specific_prices`: jika Senin Rp135.000 dan Selasa Rp150.000, buat
+  dua objek `Promo pagi`; objek pertama `special_price_slots` hanya Senin,
+  objek kedua hanya Selasa.
+- Contoh `holiday_prices`: jika Senin dan Selasa berbeda harga, buat dua entri
+  `holiday_price_data` dengan `title` sama; `time_slots[]` masing-masing hanya
+  memuat hari terkait. Bila durasi rentang berbeda, pisahkan juga per durasi.
+
+Bila ragu, kirim contoh request AVM untuk satu skema dengan dua harga harian
+berbeda; dari situ bisa dipastikan apakah AVM memakai pola kelompok ini atau
+menerima harga per slot.
+
 ## 3. Contoh request
 
 ### JSON
