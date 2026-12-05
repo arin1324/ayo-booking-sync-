@@ -156,6 +156,48 @@ Layanan meratakan bentuk ini menjadi kunci form AVM, mis.
 `holiday_prices[0][holiday_price_data][0][title]` dan
 `holiday_prices[0][holiday_price_data][0][time_slots][0][hours][0][start]`.
 
+**Contoh terkonfirmasi dari AVM (satu skema, dua hari, harga sama):**
+
+```json
+{
+  "holiday_price_data": [
+    {
+      "title": "tester",
+      "duration": 60,
+      "price": "300.000",
+      "strike_price": "350.000",
+      "holiday_price_history_id": 0,
+      "times": [
+        {"duration": 60, "price": 300000, "strike_price": 350000,
+         "start_time": "00:00", "end_time": "00:00"}
+      ],
+      "time_slots": [
+        {"day": "Senin", "is_open": true, "hours": [
+          {"start": "08:00", "end": "13:00"},
+          {"start": "13:00", "end": "22:00"}
+        ]},
+        {"day": "Selasa", "is_open": true, "hours": [
+          {"start": "09:00", "end": "16:00"}
+        ]},
+        {"day": "Rabu", "is_open": false},
+        {"day": "Kamis", "is_open": false},
+        {"day": "Jum'at", "is_open": false},
+        {"day": "Sabtu", "is_open": false},
+        {"day": "Minggu", "is_open": false}
+      ]
+    }
+  ]
+}
+```
+
+- Satu entri `holiday_price_data` = **satu harga**. Banyak rentang jam per hari
+  tetap boleh (array `hours[]`).
+- Jika harga berbeda antar hari, buat **beberapa entri**
+  `holiday_price_data` dengan `title` sama, masing-masing `time_slots` hanya
+  memuat hari dengan harga itu (lihat §2a).
+- `check-unique-name` bukan syarat simpan; tidak perlu dipanggil untuk menulis
+  harga libur.
+
 ## 2a. Harga per hari → kelompokkan jadi beberapa skema
 
 Bentuk AVM hanya punya **satu** `price`, `strike_price`, dan `duration` per
