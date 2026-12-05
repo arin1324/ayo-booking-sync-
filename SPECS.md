@@ -416,8 +416,10 @@ boleh diberikan ke dashboard/browser.
 dan diuji mock (`tests/test_payment_links.py`). **Teruji sandbox terbatas**
 (6 Des 2026, venue `1330`): satu reservasi uji `1295913` + satu single link
 `1951500`; harga rekomendasi `135000` dipakai sebagai nominal, status terbaca
-`PENDING` dari daftar. Production menunggu OD-13 dan persetujuan pemilik.
-Multiple link belum termasuk.
+`PENDING` dari daftar. Penolakan slot pending juga teruji sandbox: percobaan
+kedua menghasilkan `409 payment_link_pending` (pesan “masih pending”).
+Production menunggu OD-13 dan persetujuan pemilik. Multiple link belum
+termasuk.
 
 **Endpoint AYO** (host/token AVM, `signature` kosong; klien
 `app/ayo_payment.py`):
