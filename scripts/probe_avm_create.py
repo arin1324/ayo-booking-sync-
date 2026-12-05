@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Diagnostik create lapangan langsung ke AVM sandbox.
 
-Mencetak HTTP status, Content-Type, dan potongan body (token disamarkan).
-Dipakai saat layanan membalas ``invalid_json`` / ``ayo_unavailable``.
+Menguji beberapa cara mengirim field_id dan part gambar:
+
+- ``images0``          : file ``images[0]``, tanpa field_id.
+- ``images0+field0``   : file ``images[0]`` + ``field_id=0``.
+- ``ordered``          : file ``ordered_images[0][image]`` + ``ordered_images[0][order]``.
+- ``ordered+field0``   : seperti ``ordered`` + ``field_id=0``.
 
 Jalankan sebagai root:
 
@@ -16,14 +20,14 @@ import base64
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import httpx
 
 DEFAULT_ENV = "/etc/ayo-sync/env"
 AVM_FIELD_PATH = "/api/v2/venue-owner/venue-field"
-# PNG 16x16 RGB valid. AVM menolak PNG minimal/rusak dengan HTML
-# "Failed to decode data from file ...".
-PNG_1X1 = base64.b64decode(
+# PNG 16x16 RGB valid.
+PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII="
 )
 
@@ -39,19 +43,7 @@ def load_env(path: str) -> dict[str, str]:
     return values
 
 
-def main() -> int:
-    env = load_env(DEFAULT_ENV)
-    if env.get("AYO_ENV", "").strip().lower() != "sandbox":
-        print("BATAL: AYO_ENV bukan sandbox.")
-        return 2
-    token_file = env.get("AYO_AVM_TOKEN_FILE") or "/etc/ayo-sync/avm_mobile_token.sandbox"
-    base = (env.get("AYO_AVM_BASE_URL") or "https://beta-1.ayodev.xyz").rstrip("/")
-    try:
-        token = Path(token_file).read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        print(f"BATAL: token tidak terbaca ({type(exc).__name__}).")
-        return 2
-
+def base_data(token: str, *, field_zero: bool) -> dict[str, str]:
     data = {
         "venue_id": "1330",
         "name": "PROBE create",
@@ -72,16 +64,53 @@ def main() -> int:
         "mobile_token": token,
         "special_notes": "",
     }
-    files = [("images[0]", ("probe.png", PNG_1X1, "image/png"))]
-    url = f"{base}{AVM_FIELD_PATH}?signature="
+    if field_zero:
+        data["field_id"] = "0"
+    return data
+
+
+def post(
+    base_url: str, data: dict[str, str], files: list[tuple[str, Any]]
+) -> tuple[int, str, str]:
+    url = f"{base_url}/api/v2/venue-owner/venue-field?signature="
     with httpx.Client(timeout=60.0) as client:
         response = client.post(url, data=data, files=files)
-    body = response.text
-    if token:
-        body = body.replace(token, "***")
-    print(f"status={response.status_code}")
-    print(f"content-type={response.headers.get('content-type')}")
-    print(f"body={body[:800]}")
+    return (
+        response.status_code,
+        response.headers.get("content-type", ""),
+        response.text[:500],
+    )
+
+
+def main() -> int:
+    env = load_env(DEFAULT_ENV)
+    if env.get("AYO_ENV", "").strip().lower() != "sandbox":
+        print("BATAL: AYO_ENV bukan sandbox.")
+        return 2
+    token_file = env.get("AYO_AVM_TOKEN_FILE") or "/etc/ayo-sync/avm_mobile_token.sandbox"
+    base = (env.get("AYO_AVM_BASE_URL") or "https://beta-1.ayodev.xyz").rstrip("/")
+    try:
+        token = Path(token_file).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        print(f"BATAL: token tidak terbaca ({type(exc).__name__}).")
+        return 2
+
+    variants = [
+        ("images0", base_data(token, field_zero=False),
+         [("images[0]", ("probe.png", PNG, "image/png"))]),
+        ("images0+field0", base_data(token, field_zero=True),
+         [("images[0]", ("probe.png", PNG, "image/png"))]),
+        ("ordered", {**base_data(token, field_zero=False),
+                     "ordered_images[0][order]": "1"},
+         [("ordered_images[0][image]", ("probe.png", PNG, "image/png"))]),
+        ("ordered+field0", {**base_data(token, field_zero=True),
+                            "ordered_images[0][order]": "1"},
+         [("ordered_images[0][image]", ("probe.png", PNG, "image/png"))]),
+    ]
+    for label, data, files in variants:
+        status, content_type, body = post(base, data, files)
+        print(f"[{label}] status={status} content-type={content_type}")
+        print(f"    body={body[:300]}")
     return 0
 
 
