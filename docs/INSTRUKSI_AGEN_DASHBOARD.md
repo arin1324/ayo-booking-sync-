@@ -88,6 +88,10 @@ dipakai untuk menulis data operasional.
 | `GET /payment-links/tnc` | status TnC venue |
 | `POST /payment-links` | buat single link; wajib `"confirm": true` dan saklar tulis layanan aktif |
 
+Catatan waktu: `transaction_date`, `expired_date`, dan `created_at` pada payment
+link sudah dalam **WITA**; `updated_at` tetap UTC. Jangan menambah 1 jam lagi di
+dashboard.
+
 Semua butuh header `X-API-Key`.
 
 ## 4. Verifikasi (laporkan bukti)

@@ -19,6 +19,7 @@ from dataclasses import replace
 from datetime import date as date_cls
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from anyio import to_thread as anyio_to_thread
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -1016,15 +1017,43 @@ _PAYMENT_LIST_FIELDS = (
     "random_token",
 )
 
+# AYO menghasilkan timestamp lokal payment link (created_at, transaction_date,
+# expired_date) dalam WIB (Asia/Jakarta). Venue dan dashboard memakai WITA
+# (``AYO_TZ``, bawaan ``Asia/Makassar``). Konversi hanya untuk tampilan;
+# nilai mentah tetap disimpan di tabel audit.
+_AYO_PAYMENT_LOCAL_TZ = "Asia/Jakarta"
+_PAYMENT_AYO_DATE_FIELDS = ("transaction_date", "expired_date", "created_at")
+
+
+def _ayo_payment_time_to_venue(value: Any, venue_tz: str) -> Any:
+    """Konversi timestamp lokal AYO (WIB) ke zona venue (WITA).
+
+    Nilai kosong atau yang tidak dapat di-parse dikembalikan apa adanya agar
+    respons AYO yang tidak terduga tidak membuat endpoint gagal.
+    """
+
+    if not isinstance(value, str) or not value.strip():
+        return value
+    try:
+        parsed = datetime.strptime(value.strip(), "%Y-%m-%d %H:%M:%S")
+        source = parsed.replace(tzinfo=ZoneInfo(_AYO_PAYMENT_LOCAL_TZ))
+        target = source.astimezone(ZoneInfo(venue_tz))
+    except (ValueError, KeyError):
+        return value
+    return target.strftime("%Y-%m-%d %H:%M:%S")
+
 
 def _payment_link_item(
-    item: dict[str, Any], *, expose_contact: bool
+    item: dict[str, Any], *, expose_contact: bool, venue_tz: str
 ) -> dict[str, Any]:
     """Ringkas satu item daftar; nomor telepon hanya bila diizinkan (§4.3)."""
 
     result: dict[str, Any] = {"payment_link_id": item.get("id")}
     for key in _PAYMENT_LIST_FIELDS:
-        result[key] = item.get(key)
+        value = item.get(key)
+        if key in _PAYMENT_AYO_DATE_FIELDS:
+            value = _ayo_payment_time_to_venue(value, venue_tz)
+        result[key] = value
     if expose_contact:
         result["phone"] = item.get("phone")
     return result
@@ -2743,6 +2772,7 @@ def create_app(
         )
         return {
             "env": app_cfg.env,
+            "timezone": app_cfg.tz,
             "start_date": start,
             "end_date": end,
             "status": status_value,
@@ -2751,7 +2781,9 @@ def create_app(
             "count": len(items),
             "links": [
                 _payment_link_item(
-                    item, expose_contact=app_cfg.expose_customer_contact
+                    item,
+                    expose_contact=app_cfg.expose_customer_contact,
+                    venue_tz=app_cfg.tz,
                 )
                 for item in items
             ],
@@ -2784,6 +2816,7 @@ def create_app(
             "env": app_cfg.env,
             "reservation_time_id": reservation_time_id,
             **data,
+            "timezone": app_cfg.tz,
         }
 
     @app.get(
@@ -2806,7 +2839,7 @@ def create_app(
             and not isinstance(item.get("value"), bool)
             else 0
         )
-        return {"env": app_cfg.env, "options": options}
+        return {"env": app_cfg.env, "timezone": app_cfg.tz, "options": options}
 
     @app.get("/payment-links/tnc", dependencies=[Depends(require_api_key)])
     async def payment_tnc(request: Request) -> Any:
@@ -2819,7 +2852,12 @@ def create_app(
                 value = await db.run_blocking(_payment_tnc_blocking, app_cfg)
         except AyoError as exc:
             raise _payment_http_error(exc) from None
-        return {"env": app_cfg.env, "data": value, "approved": value == 1}
+        return {
+            "env": app_cfg.env,
+            "timezone": app_cfg.tz,
+            "data": value,
+            "approved": value == 1,
+        }
 
     @app.post("/payment-links", dependencies=[Depends(require_api_key)])
     async def create_payment_link(request: Request) -> Any:
@@ -2929,7 +2967,9 @@ def create_app(
         booking_date = values["booking_date"] or (
             booking_hint["booking_date"] if booking_hint is not None else None
         )
-        expired_date = data.get("expired_date")
+        # AYO mengembalikan waktu WIB; simpan mentah di audit, tampilkan WITA.
+        expired_date_ayo = data.get("expired_date")
+        expired_date = _ayo_payment_time_to_venue(expired_date_ayo, app_cfg.tz)
         audit_raw = json.dumps(
             {
                 "reservation_time_id": values["reservation_time_id"],
@@ -2941,7 +2981,7 @@ def create_app(
                 "source_ref": source_ref,
                 "payment_link_type": SINGLE_LINK_TYPE,
                 "payment_link_id": payment_link_id,
-                "expired_date": expired_date,
+                "expired_date": expired_date_ayo,
             },
             ensure_ascii=False,
         )
@@ -2956,7 +2996,9 @@ def create_app(
             amount=amount,
             expired_in=values["expired_in"],
             status="CREATED",
-            expired_date=expired_date if isinstance(expired_date, str) else None,
+            expired_date=(
+                expired_date_ayo if isinstance(expired_date_ayo, str) else None
+            ),
             booking_date=booking_date,
             raw=audit_raw,
         )
@@ -2971,6 +3013,7 @@ def create_app(
             "amount_source": amount_source,
             "expired_in": values["expired_in"],
             "expired_date": expired_date,
+            "timezone": app_cfg.tz,
             "is_dp": values["is_dp"],
             "payment_link_type": SINGLE_LINK_TYPE,
             "status": "CREATED",

@@ -1,6 +1,6 @@
 # PRD: AYO Booking Sync
 
-Versi: 1.4 (6 Desember 2026) — payment link single: mock + sandbox terbatas; `reservation_time_id` terverifikasi.
+Versi: 1.5 (6 Desember 2026) — payment link: mock + sandbox terbatas; timestamp AYO dikonversi ke WITA; 409 terverifikasi.
 Pemilik produk: pemilik venue (pengguna proyek ini)
 Dokumen terkait: `AGENTS.md` (aturan kerja agen), `SPECS.md` (spesifikasi teknis)
 

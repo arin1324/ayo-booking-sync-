@@ -227,6 +227,11 @@ def test_read_endpoints_work_without_write_gate(make_config, mock, tmp_path):
         assert item["url"] == "https://pay.contoh/rahasia"
         assert item["random_token"] == "AVMDEV2612050000002-RAHASIA"
         assert "phone" not in item
+        # Timestamp lokal AYO (WIB) ditampilkan dalam WITA (+1 jam).
+        assert listing.json()["timezone"] == "Asia/Makassar"
+        assert item["transaction_date"] == "2026-12-05 16:48:48"
+        assert item["expired_date"] == "2026-12-06 16:48:48"
+        assert item["created_at"] == "2026-12-05 16:48:48"
 
         price = client.get(
             "/payment-links/recommended-price",
@@ -235,14 +240,17 @@ def test_read_endpoints_work_without_write_gate(make_config, mock, tmp_path):
         )
         assert price.status_code == 200
         assert price.json()["field_price"]["price"] == 150000
+        assert price.json()["timezone"] == "Asia/Makassar"
 
         expiry = client.get("/payment-links/expiry-options", headers=HEADERS)
         assert expiry.status_code == 200
         assert [o["value"] for o in expiry.json()["options"]] == [1, 12, 24]
+        assert expiry.json()["timezone"] == "Asia/Makassar"
 
         tnc = client.get("/payment-links/tnc", headers=HEADERS)
         assert tnc.status_code == 200
         assert tnc.json()["approved"] is True
+        assert tnc.json()["timezone"] == "Asia/Makassar"
 
     paths = mock.requests
     assert any("venue_id=3749" in p and "start_date=2026-12-05" in p for p in paths)
@@ -347,7 +355,9 @@ def test_create_uses_recommended_price_by_default(make_config, mock, tmp_path):
         assert body["amount_source"] == "recommended"
         assert body["status"] == "CREATED"
         assert body["payment_link_type"] == "Hanya jadwal ini"
-        assert body["expired_date"] == "2026-12-06 15:48:48"
+        assert body["timezone"] == "Asia/Makassar"
+        # AYO mengembalikan 15:48:48 WIB; respons layanan memakai WITA.
+        assert body["expired_date"] == "2026-12-06 16:48:48"
 
         row = client.app.state.db.conn().execute(
             "SELECT * FROM payment_links WHERE tenant_id = 1"
@@ -356,6 +366,8 @@ def test_create_uses_recommended_price_by_default(make_config, mock, tmp_path):
         assert row["reservation_time_id"] == RESERVATION_TIME_ID
         assert row["amount"] == 150000
         assert row["status"] == "CREATED"
+        # Audit menyimpan nilai mentah AYO (WIB).
+        assert row["expired_date"] == "2026-12-06 15:48:48"
 
     assert len([p for p in mock.requests if "recommended-price" in p]) == 1
     creates = [p for p in mock.requests if "single-payment-link" in p]

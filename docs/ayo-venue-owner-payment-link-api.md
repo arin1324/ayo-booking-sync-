@@ -9,6 +9,12 @@
 
 Dokumen ini merangkum endpoint modul **Payment Link** pada sisi *Venue Owner* untuk kebutuhan integrasi **API Agen**. Seluruh informasi diturunkan dari contoh request/response yang tersedia. Bagian yang bersifat **inferensi** (bukan fakta pasti dari sampel) ditandai dengan label `(inferensi)`.
 
+> **Zona waktu (temuan 6 Des 2026):** `created_at`, `transaction_date`, dan
+> `expired_date` pada respons payment link dikirim dalam **WIB
+> (Asia/Jakarta)**, sedangkan `updated_at` dalam UTC. Layanan `ayo-sync`
+> mengonversi field lokal ke **WITA** (`AYO_TZ`) sebelum meneruskannya ke
+> dashboard.
+
 ---
 
 ## 1. Informasi Umum

@@ -441,6 +441,10 @@ cakupan; multiple link belum diizinkan.
   sering placeholder. `amount` eksplisit dari dashboard tetap diizinkan (DP).
 - `expired_in` dikirim dalam jam (`value`, bukan `id`).
 - `payment_link_type` single `"Hanya jadwal ini"` — jangan dinormalisasi.
+- Timestamp lokal AYO (`created_at`, `transaction_date`, `expired_date`)
+  dihasilkan dalam **WIB** (dibuktikan sandbox 6 Des 2026: `updated_at` UTC,
+  field lain +7 jam). Respons API mengonversinya ke **WITA** (`AYO_TZ`);
+  `updated_at` tetap UTC. Tabel audit menyimpan nilai mentah AYO.
 - **Anti-dobel:** `source_ref` yang sudah pernah ditulis mengembalikan hasil
   tersimpan (`duplicate: true`) tanpa memanggil AYO lagi. Jejak disimpan di
   tabel `payment_links` per `payment_link_id`/`reservation_time_id`. AYO juga
@@ -1231,6 +1235,8 @@ Body JSON:
 - `status: "CREATED"` adalah status lokal (AYO tidak mengembalikan status pada
   create). Status berubah menjadi nilai AYO (mis. `PENDING`) setelah
   `GET /payment-links` menyebutkan `payment_link_id` yang sama.
+- `transaction_date`, `expired_date`, dan `created_at` dikembalikan dalam
+  **WITA**; `updated_at` tetap UTC. Audit menyimpan nilai mentah AYO (WIB).
 - Bila `source_ref` sudah pernah ditulis: `"duplicate": true`, hasil tersimpan
   dikembalikan, AYO **tidak** dipanggil lagi.
 - AYO menolak slot yang masih punya link belum lunas →

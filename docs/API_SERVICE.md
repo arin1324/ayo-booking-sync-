@@ -5,8 +5,8 @@ dan agen/aplikasi lain. Semua endpoint, parameter, dan bentuk respons di sini
 diambil dari kode `app/api.py` dan sudah diuji dengan mock (`pytest`).
 
 - Versi layanan: `1.0.0` (lihat `GET /health` → `version`)
-- Versi dokumen: 1.5 — 6 Desember 2026 (payment link single: tambah bukti uji
-  sandbox, catatan pemetaan `reservation_time_id`, dan filter tanggal daftar)
+- Versi dokumen: 1.6 — 6 Desember 2026 (payment link: timestamp AYO WIB
+  dikonversi ke WITA pada respons API; field `timezone` ditambahkan)
 - Dokumen terkait: `SPECS.md` (spesifikasi), `docs/RUNBOOK.md` (operasional),
   `docs/API_CRM.md` (kebutuhan dashboard), `docs/AYO_API_DOC.md` (dokumen
   vendor AYO — **rahasia**, tidak di-commit).
@@ -1085,6 +1085,12 @@ Semua endpoint di bawah memakai `X-API-Key` dan host/token AVM internal.
 dengan nominal dari `recommended-price`, status terbaca `PENDING`.
 **Production belum diuji.**
 
+> **Zona waktu:** field waktu yang berasal dari AYO (`transaction_date`,
+> `expired_date`, `created_at`) dikembalikan dalam **WITA** (zona venue,
+> `AYO_TZ`). AYO mengirimnya dalam WIB; nilai mentah tetap disimpan di tabel
+> audit. `updated_at` tetap **UTC** (akhiran `Z`). Setiap respons payment
+> menyertakan `timezone`.
+
 #### `GET /payment-links` — daftar link
 
 Query:
@@ -1108,6 +1114,7 @@ Respons:
 ```json
 {
   "env": "sandbox",
+  "timezone": "Asia/Makassar",
   "start_date": "2026-12-05", "end_date": "2026-12-05",
   "status": "all", "start_from": 0, "limit": 10, "count": 1,
   "links": [
@@ -1116,8 +1123,8 @@ Respons:
       "amount": 150000, "status": "PENDING", "transaction_status": "",
       "is_dp": 0, "is_multiple": 0, "payment_name": "Latihan",
       "note": "ERERE", "total_fields": 1, "total_slots": 1,
-      "venue_id": 3749, "transaction_date": "2026-12-05 15:48:48",
-      "expired_date": "2026-12-06 15:48:48", "created_at": "...",
+      "venue_id": 3749, "transaction_date": "2026-12-05 16:48:48",
+      "expired_date": "2026-12-06 16:48:48", "created_at": "...",
       "updated_at": "...", "url": "", "random_token": "...",
       "phone": "62812..."
     }
@@ -1128,6 +1135,8 @@ Respons:
 - `url` dan `random_token` **sensitif**; jangan di-log, jangan disimpan di
   browser/log dashboard, dan jangan diteruskan ke pihak ketiga.
 - `phone` hanya muncul bila `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
+- `transaction_date`, `expired_date`, dan `created_at` sudah dalam **WITA**;
+  jangan menambah 1 jam lagi. `updated_at` tetap UTC.
 - Status lokal (`payment_links`) ikut diperbarui bila `payment_link_id` yang
   sama muncul di daftar.
 
@@ -1191,7 +1200,8 @@ Respons sukses:
   "saved": true, "action": "created", "duplicate": false,
   "payment_link_id": 1951499, "reservation_time_id": 1295911,
   "venue_id": 3749, "amount": 150000, "amount_source": "recommended",
-  "expired_in": 24, "expired_date": "2026-12-06 15:48:48",
+  "expired_in": 24, "expired_date": "2026-12-06 16:48:48",
+  "timezone": "Asia/Makassar",
   "is_dp": 0, "payment_link_type": "Hanya jadwal ini", "status": "CREATED",
   "source_ref": "ORDER-123", "booking_date": "2026-12-05",
   "message": "Berhasil membuat link pembayaran"
@@ -1200,6 +1210,8 @@ Respons sukses:
 
 - `status: "CREATED"` = status lokal setelah create; AYO tidak mengembalikan
   status. Nilai AYO (mis. `PENDING`) muncul setelah daftar link disegarkan.
+- `expired_date` sudah dalam **WITA**. Nilai mentah AYO (WIB) disimpan di
+  tabel audit, bukan dikembalikan ke dashboard.
 - `duplicate: true` bila `source_ref` sudah pernah ditulis; AYO tidak dipanggil
   lagi dan hasil tersimpan dikembalikan.
 - `409 payment_link_pending` bila AYO menolak karena slot masih punya link
