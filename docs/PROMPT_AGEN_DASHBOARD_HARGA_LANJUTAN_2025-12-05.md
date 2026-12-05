@@ -248,17 +248,54 @@ Layanan meratakan bentuk ini menjadi kunci form AVM, mis.
 - `check-unique-name` bukan syarat simpan; tidak perlu dipanggil untuk menulis
   harga libur.
 
-## 2a. Harga per hari → kelompokkan jadi beberapa skema
+## 2a. Harga per hari → kelompokkan jadi beberapa skema (KEPUTUSAN)
 
-Bentuk AVM hanya punya **satu** `price`, `strike_price`, dan `duration` per
-objek skema. Wireframe mengumpulkan harga per hari dan durasi per rentang.
-Karena itu, kelompokkan hari/rentang berdasarkan kombinasi
+**Pilih opsi 3.** Bentuk AVM hanya punya **satu** `price`, `strike_price`, dan
+`duration` per objek skema. Wireframe mengumpulkan harga per hari dan durasi
+per rentang. Kelompokkan hari/rentang berdasarkan kombinasi
 `(price, strike_price, duration)` yang sama, lalu keluarkan **satu objek per
 kelompok** dengan `title` sama.
 
-- **Jangan** pakai harga hari pertama untuk semua hari (data hilang).
-- **Jangan** menaruh `price` di dalam `special_price_slots[]`/`time_slots[]`
-  kecuali hasil uji sandbox membuktikan AVM menerimanya.
+- **Opsi 1 ditolak**: contoh request AVM yang terkonfirmasi **tidak** memuat
+  `price` di dalam `special_price_slots[]`/`time_slots[]`; kunci ekstra akan
+  diabaikan.
+- **Opsi 2 ditolak**: memakai harga hari pertama menghilangkan data.
+- **Opsi 3 dipakai**: aman dan seluruh data terkirim.
+
+Contoh `specific_prices`: Senin Rp135.000 (08:00–12:00), Selasa Rp150.000
+(13:00–17:00) → dua objek `title` sama:
+
+```json
+[
+  {
+    "title": "Promo pagi", "price": 135000, "strike_price": 0,
+    "duration_per_session": 60, "type": "day",
+    "days": [ ...7 hari... ],
+    "special_price_slots": [
+      {"day": "Senin", "is_open": true,
+       "hours": [{"start": "08:00", "end": "12:00"}]},
+      {"day": "Selasa", "is_open": false, "hours": []},
+      ...5 hari lain...
+    ]
+  },
+  {
+    "title": "Promo pagi", "price": 150000, "strike_price": 0,
+    "duration_per_session": 60, "type": "day",
+    "days": [ ...7 hari... ],
+    "special_price_slots": [
+      {"day": "Senin", "is_open": false, "hours": []},
+      {"day": "Selasa", "is_open": true,
+       "hours": [{"start": "13:00", "end": "17:00"}]},
+      ...5 hari lain...
+    ]
+  }
+]
+```
+
+Contoh `holiday_prices`: jika Senin Rp150.000 dan Selasa Rp175.000, buat dua
+entri `holiday_price_data` dengan `title` sama; `time_slots[]` masing-masing
+hanya hari terkait. Jika `times[]` punya durasi berbeda per rentang dalam hari
+yang sama, isi beberapa entri `times[]` dalam satu `holiday_price_data`.
 - Contoh `specific_prices`: jika Senin Rp135.000 dan Selasa Rp150.000, buat
   dua objek `Promo pagi`; objek pertama `special_price_slots` hanya Senin,
   objek kedua hanya Selasa.
