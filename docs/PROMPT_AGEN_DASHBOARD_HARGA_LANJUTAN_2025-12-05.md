@@ -80,11 +80,61 @@ Pemetaan dari wireframe:
 | Hari & jam berlaku | `special_price_slots[]` (`day`, `is_open`, `hours[].start/end`) |
 | Hari tersedia | `days[]` (7 hari, `session_type: "unavailable"`, `time_slots: []`) |
 
+**Contoh terkonfirmasi dari AVM (satu skema, satu harga, dua hari):**
+
+```json
+{
+  "id": 0,
+  "field_id": 1669,
+  "venue_id": 1330,
+  "duration_per_session": 60,
+  "is_priority": 0,
+  "title": "special 1",
+  "price": 250000,
+  "strike_price": 300000,
+  "field_specific_price_history_id": 0,
+  "id_update_lapangan_terpengaruh": null,
+  "type": "day",
+  "start_date": null,
+  "end_date": null,
+  "is_deleted_all": false,
+  "days": [
+    {"day": "Senin", "session_type": "unavailable", "time_slots": []},
+    {"day": "Selasa", "session_type": "unavailable", "time_slots": []},
+    {"day": "Rabu", "session_type": "unavailable", "time_slots": []},
+    {"day": "Kamis", "session_type": "unavailable", "time_slots": []},
+    {"day": "Jum'at", "session_type": "unavailable", "time_slots": []},
+    {"day": "Sabtu", "session_type": "unavailable", "time_slots": []},
+    {"day": "Minggu", "session_type": "unavailable", "time_slots": []}
+  ],
+  "special_price_slots": [
+    {"day": "Senin", "is_open": true, "hours": [
+      {"start": "08:00", "end": "14:00"},
+      {"start": "14:00", "end": "22:00"}
+    ]},
+    {"day": "Selasa", "is_open": true, "hours": [
+      {"start": "08:00", "end": "22:00"}
+    ]},
+    {"day": "Rabu", "is_open": false, "hours": []},
+    {"day": "Kamis", "is_open": false, "hours": []},
+    {"day": "Jum'at", "is_open": false, "hours": []},
+    {"day": "Sabtu", "is_open": false, "hours": []},
+    {"day": "Minggu", "is_open": false, "hours": []}
+  ]
+}
+```
+
 Aturan:
 
 - Nama hari Indonesia: `Senin`, `Selasa`, `Rabu`, `Kamis`, `Jum'at`, `Sabtu`,
   `Minggu` (`Jum'at` apostrof).
-- `days[]` dan `special_price_slots[]` harus memuat 7 hari.
+- **Satu objek = satu harga** (`price`/`strike_price`/`duration_per_session`).
+- `days[]` selalu 7 hari, semuanya `session_type: "unavailable"` dan
+  `time_slots: []`; ketersediaan sebenarnya ada di `special_price_slots[]`.
+- `special_price_slots[]` selalu 7 hari; satu hari boleh punya beberapa rentang
+  di `hours[]`.
+- Kalau harga berbeda antar hari, buat beberapa objek dengan `title` sama
+  (lihat §2a).
 - `type` = `"day"`.
 - `id` = `0` untuk skema baru.
 - `field_id`/`venue_id` boleh `0`; layanan mengisinya.
