@@ -330,7 +330,10 @@ class AvmClient:
         try:
             body = response.json()
         except ValueError:
-            raise AvmError("invalid_json") from None
+            content_type = response.headers.get("content-type", "")
+            raise AvmError(
+                f"invalid_json_http_{status}_{content_type}"
+            ) from None
 
         if not isinstance(body, dict):
             raise AvmError("invalid_body")
