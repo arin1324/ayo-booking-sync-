@@ -1113,14 +1113,26 @@ def _payment_create_blocking(
 
 
 def _payment_http_error(exc: Exception) -> HTTPException:
-    """Petakan error payment link; penolakan "belum dilunasi" menjadi 409."""
+    """Petakan error payment link; penolakan slot pending menjadi 409.
+
+    AYO memakai beberapa pesan berbeda untuk penolakan yang sama (slot masih
+    punya link belum lunas). Dua contoh yang sudah terlihat:
+
+    - "Masih terdapat payment link yang belum dilunasi!" (dokumen vendor)
+    - "Terdapat pembayaran jadwal reservasi yang masih pending." (sandbox,
+      6 Des 2026)
+
+    Keduanya dipetakan ke ``409 payment_link_pending``.
+    """
 
     if isinstance(exc, AvmPayloadError):
         message = exc.safe_message or "Permintaan ditolak AYO."
         lowered = message.lower()
-        if "payment link" in lowered and (
-            "belum dilunasi" in lowered or "pending" in lowered
-        ):
+        pending = "belum dilunasi" in lowered or "masih pending" in lowered or (
+            "pending" in lowered
+            and ("pembayaran" in lowered or "payment" in lowered)
+        )
+        if pending:
             return HTTPException(
                 status_code=409,
                 detail={"code": "payment_link_pending", "message": message},

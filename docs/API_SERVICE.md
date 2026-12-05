@@ -1203,7 +1203,10 @@ Respons sukses:
 - `duplicate: true` bila `source_ref` sudah pernah ditulis; AYO tidak dipanggil
   lagi dan hasil tersimpan dikembalikan.
 - `409 payment_link_pending` bila AYO menolak karena slot masih punya link
-  belum lunas (pesan AYO ditampilkan).
+  belum lunas (pesan AYO ditampilkan). Dua bentuk pesan yang pernah terlihat:
+  `"Masih terdapat payment link yang belum dilunasi!"` (dokumen) dan
+  `"Terdapat pembayaran jadwal reservasi yang masih pending."` (sandbox,
+  6 Des 2026).
 - `422 recommended_price_unavailable` bila harga rekomendasi tidak berisi
   nominal valid; isi `amount` eksplisit.
 - Payment link **tidak** membuat/membatalkan reservasi dan tidak mengubah

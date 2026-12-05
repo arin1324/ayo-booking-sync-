@@ -522,6 +522,11 @@ POST /api/v2/venue-owner/reservation-payment/multiple-payment-link?signature=
 
 Artinya: salah satu (atau lebih) jadwal pada `reservations` sudah memiliki payment link berstatus belum lunas (mis. `PENDING`), sehingga link baru ditolak. Pada sampel, slot `1295911` memang sudah punya link PENDING dari pembuatan single sebelumnya (`1951499`).
 
+> **Catatan lapangan (6 Des 2026, sandbox):** pesan bisa berbeda, mis.
+> `"Terdapat pembayaran jadwal reservasi yang masih pending."` dengan
+> `status_code: 403`. Layanan memetakan kedua bentuk pesan ke
+> `409 payment_link_pending`.
+
 **Rekomendasi penanganan oleh Agen:** sebelum membuat link, cek daftar payment link (4.1) untuk jadwal terkait; bila ada link PENDING, tawarkan untuk memakai link tersebut atau menunggu/membatalkannya.
 
 > Respons sukses endpoint ini **tidak tersedia** pada sampel. Asumsikan strukturnya serupa dengan single (`payment_link_id`, `expired_date`) namun belum terverifikasi. `(inferensi)`

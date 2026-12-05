@@ -424,6 +424,33 @@ def test_pending_link_rejection_maps_to_409(make_config, mock, tmp_path):
         assert count == 0
 
 
+def test_sandbox_pending_message_maps_to_409(make_config, mock, tmp_path):
+    """Pesan sandbox nyata 6 Des 2026 berbeda dari contoh dokumen."""
+
+    rejected = _json(
+        {
+            "error": True,
+            "message": (
+                "Terdapat pembayaran jadwal reservasi yang masih pending."
+            ),
+            "data": None,
+            "status_code": 403,
+            "signature": None,
+        }
+    )
+    mock.set_responder(_responder(create=rejected))
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.post("/payment-links", json=CREATE_BODY, headers=HEADERS)
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "payment_link_pending"
+        assert "masih pending" in response.json()["error"]["message"]
+        count = client.app.state.db.conn().execute(
+            "SELECT COUNT(*) AS n FROM payment_links"
+        ).fetchone()["n"]
+        assert count == 0
+
+
 def test_auth_error_maps_to_502(make_config, mock, tmp_path):
     def responder(path: str):
         return 401, b'{"error": true, "message": "Invalid Credential"}', (

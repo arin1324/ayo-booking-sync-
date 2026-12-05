@@ -443,7 +443,8 @@ cakupan; multiple link belum diizinkan.
   tersimpan (`duplicate: true`) tanpa memanggil AYO lagi. Jejak disimpan di
   tabel `payment_links` per `payment_link_id`/`reservation_time_id`. AYO juga
   menolak slot yang masih punya link belum lunas; penolakan itu dipetakan
-  menjadi `409 payment_link_pending`.
+  menjadi `409 payment_link_pending`. Pesan AYO bisa berbentuk berbeda
+  (“…belum dilunasi!” atau “…masih pending.”); keduanya dipetakan sama.
 - Daftar AYO **tidak** memuat `reservation_time_id`, jadi pemeriksaan PENDING
   per slot belum bisa dilakukan sebelum create; andalkan penolakan AYO dan
   segarkan status lokal dari daftar.
@@ -1231,7 +1232,10 @@ Body JSON:
 - Bila `source_ref` sudah pernah ditulis: `"duplicate": true`, hasil tersimpan
   dikembalikan, AYO **tidak** dipanggil lagi.
 - AYO menolak slot yang masih punya link belum lunas →
-  `409 payment_link_pending` (pesan AYO ditampilkan).
+  `409 payment_link_pending` (pesan AYO ditampilkan). Terlihat dua pesan:
+  `"Masih terdapat payment link yang belum dilunasi!"` (dokumen) dan
+  `"Terdapat pembayaran jadwal reservasi yang masih pending."` (sandbox,
+  6 Des 2026).
 - Daftar link memuat `random_token`, `url`, dan (bila diizinkan) `phone`.
   Ketiganya sensitif: tidak masuk log/tabel audit; `phone` hanya bila
   `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
@@ -1412,7 +1416,7 @@ Test memakai `tests/mock_ayo.py` (server lokal yang meniru endpoint kalender, re
 | T41 | Payment link baca: `GET /payment-links` memakai `venue_id`/tanggal/`start_from`; `phone` hanya bila `AYO_EXPOSE_CUSTOMER_CONTACT=true`; status lokal disegarkan dari daftar; rentang tanggal terbalik → 422 | M9 |
 | T42 | Payment link tulis: `AYO_PAYMENT_WRITE_ENABLED=false` → 403 tanpa memanggil AYO; tanpa `confirm` → 400; production tanpa izin/`confirm_production` → 403; `expired_in` tidak valid → 422 | M9 |
 | T43 | Nominal default dari `recommended-price`; `amount` eksplisit tidak memanggil `recommended-price`; body AYO memuat `payment_link_type` persis `"Hanya jadwal ini"`; `source_ref` kedua → `duplicate: true` tanpa panggilan AYO kedua | M9 |
-| T44 | Penolakan AYO "belum dilunasi" → `409 payment_link_pending`; `mobile_token`, `random_token`, URL pembayaran, dan telepon tidak muncul di log maupun kolom `raw` | M9 |
+| T44 | Penolakan AYO slot pending (pesan "belum dilunasi" atau "masih pending") → `409 payment_link_pending`; `mobile_token`, `random_token`, URL pembayaran, dan telepon tidak muncul di log maupun kolom `raw` | M9 |
 
 Kriteria penerimaan per milestone:
 
