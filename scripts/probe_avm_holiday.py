@@ -178,7 +178,9 @@ def main() -> int:
     field = dict(field)
     field["field_id"] = args.field
     venue_id = int(field.get("venue_id") or 1330)
-    specific_json = json.dumps(field.get("specific_prices") or [])
+    # Samakan dengan request aplikasi AVM saat menyimpan harga libur:
+    # specific_prices kosong, fokus pada holiday_prices.
+    specific_json = "[]"
     holiday = holiday_payload(args.field, venue_id)
 
     def run(label: str, extra: list[tuple[str, str]]) -> None:
@@ -206,8 +208,8 @@ def main() -> int:
     print(f"[holiday-datajson] status={status} message={message!r}")
     print(f"    body={json.dumps(body, ensure_ascii=False)[:300]}")
 
-    # Pulihkan holiday ke kosong.
-    restore = common_pairs(field, token, specific_json)
+    # Pulihkan ke kosong (specific + holiday).
+    restore = common_pairs(field, token, "[]")
     restore.append(("holiday_prices", "[]"))
     status, message, body = post(base_url=avm_base, pairs=restore)
     print(f"[restore] status={status} message={message!r}")
