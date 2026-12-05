@@ -484,6 +484,13 @@ def _as_int(value: Any, default: int | None) -> int | None:
         return default
 
 
+def _avm_error_detail(exc: Exception) -> str:
+    """Detail error AVM yang aman untuk log (tanpa URL/token)."""
+
+    safe = getattr(exc, "safe_message", "")
+    return safe or str(exc) or type(exc).__name__
+
+
 def _avm_http_error(exc: Exception) -> HTTPException:
     """Petakan error AVM ke respons API (kode snake_case, pesan Indonesia)."""
     if isinstance(exc, AvmAuthError):
@@ -1855,7 +1862,11 @@ def create_app(
                     extras,
                 )
         except AyoError as exc:
-            logger.warning("AVM error create_field: %s", type(exc).__name__)
+            logger.warning(
+                "AVM error create_field: %s: %s",
+                type(exc).__name__,
+                _avm_error_detail(exc),
+            )
             raise _avm_http_error(exc) from None
         return {
             "saved": True,
@@ -1918,7 +1929,11 @@ def create_app(
                     extras,
                 )
         except AyoError as exc:
-            logger.warning("AVM error update_field: %s", type(exc).__name__)
+            logger.warning(
+                "AVM error update_field: %s: %s",
+                type(exc).__name__,
+                _avm_error_detail(exc),
+            )
             raise _avm_http_error(exc) from None
         return {
             "saved": True,
@@ -1979,7 +1994,11 @@ def create_app(
                     )
                     marked = 0
         except AyoError as exc:
-            logger.warning("AVM error delete_field: %s", type(exc).__name__)
+            logger.warning(
+                "AVM error delete_field: %s: %s",
+                type(exc).__name__,
+                _avm_error_detail(exc),
+            )
             raise _avm_http_error(exc) from None
         return {
             "deleted": True,
@@ -2089,7 +2108,11 @@ def create_app(
                     _save_operation_times_blocking, app_cfg, body
                 )
         except AyoError as exc:
-            logger.warning("AVM error save_operation_times: %s", type(exc).__name__)
+            logger.warning(
+                "AVM error save_operation_times: %s: %s",
+                type(exc).__name__,
+                _avm_error_detail(exc),
+            )
             raise _avm_http_error(exc) from None
 
         regular: list[Any] = []
