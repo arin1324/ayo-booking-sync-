@@ -1,0 +1,224 @@
+# Prompt — Harga Spesial & Harga Hari Libur (Menu Lapangan)
+
+Dokumen ini khusus untuk harga lanjutan di menu lapangan. Tidak perlu
+membangun ulang halaman Tambah/Ubah; cukup menyalakan dan mengirim harga.
+
+## Yang perlu dipahami dulu
+
+**Tidak ada endpoint terpisah untuk harga.** Harga spesial dan harga libur
+dikirim sebagai bagian dari payload lapangan yang sudah ada:
+
+- `POST /fields` — tambah lapangan (JSON atau `multipart/form-data`);
+- `PATCH /fields/{field_id}` — ubah lapangan;
+- `GET /fields/{field_id}` — baca kembali (cache);
+- `GET /fields/{field_id}?refresh=true` — paksa segar dari AVM (opsional);
+- `POST /fields/sync?detail=true` — sinkron daftar + detail.
+
+Kunci API hanya di server Dashboard. Jangan memanggil AVM langsung.
+
+## Alur yang diminta
+
+1. Form Atur Sesi/Harga sudah terstruktur; jangan minta pengguna menempel JSON.
+2. Susun `specific_prices` dan/atau `holiday_prices` di server Dashboard.
+3. Kirim lewat `POST /fields` atau `PATCH /fields/{field_id}`.
+4. Setelah sukses, baca kembali `GET /fields/{field_id}` dan tampilkan hasil.
+
+Nyalakan gerbang `HARGA_LANJUTAN_AKTIF = true` setelah dua bentuk di bawah
+dipakai.
+
+## 1. Bentuk `specific_prices` (harga spesial)
+
+Array objek; satu objek = satu skema (mis. “Promo pagi”).
+
+```json
+[
+  {
+    "id": 0,
+    "field_id": 0,
+    "venue_id": 0,
+    "duration_per_session": 60,
+    "is_priority": 0,
+    "title": "Promo pagi",
+    "price": 135000,
+    "strike_price": 150000,
+    "field_specific_price_history_id": 0,
+    "id_update_lapangan_terpengaruh": null,
+    "type": "day",
+    "days": [
+      {"day": "Senin",  "session_type": "unavailable", "time_slots": []},
+      {"day": "Selasa", "session_type": "unavailable", "time_slots": []},
+      {"day": "Rabu",   "session_type": "unavailable", "time_slots": []},
+      {"day": "Kamis",  "session_type": "unavailable", "time_slots": []},
+      {"day": "Jum'at", "session_type": "unavailable", "time_slots": []},
+      {"day": "Sabtu",  "session_type": "unavailable", "time_slots": []},
+      {"day": "Minggu", "session_type": "unavailable", "time_slots": []}
+    ],
+    "start_date": null,
+    "end_date": null,
+    "is_deleted_all": false,
+    "special_price_slots": [
+      {"day": "Senin",  "is_open": true,  "hours": [{"start": "08:00", "end": "12:00"}]},
+      {"day": "Selasa", "is_open": false, "hours": []},
+      {"day": "Rabu",   "is_open": false, "hours": []},
+      {"day": "Kamis",  "is_open": false, "hours": []},
+      {"day": "Jum'at", "is_open": false, "hours": []},
+      {"day": "Sabtu",  "is_open": false, "hours": []},
+      {"day": "Minggu", "is_open": false, "hours": []}
+    ]
+  }
+]
+```
+
+Pemetaan dari wireframe:
+
+| Wireframe | JSON |
+|---|---|
+| Nama skema (mis. Promo pagi) | `title` |
+| Harga spesial | `price` |
+| Harga coret | `strike_price` |
+| Durasi | `duration_per_session` |
+| Hari & jam berlaku | `special_price_slots[]` (`day`, `is_open`, `hours[].start/end`) |
+| Hari tersedia | `days[]` (7 hari, `session_type: "unavailable"`, `time_slots: []`) |
+
+Aturan:
+
+- Nama hari Indonesia: `Senin`, `Selasa`, `Rabu`, `Kamis`, `Jum'at`, `Sabtu`,
+  `Minggu` (`Jum'at` apostrof).
+- `days[]` dan `special_price_slots[]` harus memuat 7 hari.
+- `type` = `"day"`.
+- `id` = `0` untuk skema baru.
+- `field_id`/`venue_id` boleh `0`; layanan mengisinya.
+- `price`/`strike_price` angka rupiah (tanpa titik).
+
+## 2. Bentuk `holiday_prices` (harga hari libur)
+
+Array objek; satu objek = satu **tema** libur, isinya satu atau beberapa
+skema di `holiday_price_data`.
+
+```json
+[
+  {
+    "field_id": 0,
+    "venue_id": 0,
+    "is_deleted_all": false,
+    "holiday_price_data": [
+      {
+        "title": "Harga Libur",
+        "duration": 60,
+        "price": "150.000",
+        "strike_price": "250.000",
+        "holiday_price_history_id": 0,
+        "times": [
+          {
+            "duration": 60,
+            "price": 150000,
+            "strike_price": 250000,
+            "start_time": "00:00",
+            "end_time": "00:00"
+          }
+        ],
+        "time_slots": [
+          {"day": "Senin",  "is_open": true,  "hours": [{"start": "08:00", "end": "21:00"}]},
+          {"day": "Selasa", "is_open": false},
+          {"day": "Rabu",   "is_open": false},
+          {"day": "Kamis",  "is_open": false},
+          {"day": "Jum'at", "is_open": false},
+          {"day": "Sabtu",  "is_open": false},
+          {"day": "Minggu", "is_open": false}
+        ]
+      }
+    ]
+  }
+]
+```
+
+Pemetaan dari wireframe “Harga hari libur nasional”:
+
+| Wireframe | JSON |
+|---|---|
+| Nama skema (mis. Tahun Baru Imlek) | `holiday_price_data[].title` |
+| Durasi | `holiday_price_data[].duration` |
+| Harga per sesi | `holiday_price_data[].price` (string, mis. `"150.000"`) |
+| Tampilkan harga coret | `holiday_price_data[].strike_price` (string) |
+| Jam & durasi per hari | `holiday_price_data[].times[]` dan `time_slots[]` |
+| Hari buka/tutup | `time_slots[].is_open`, `time_slots[].hours[]` |
+
+Aturan:
+
+- `price`/`strike_price` di tingkat skema: **string apa adanya** (boleh
+  `"150.000"`). Di `times[]`: **angka** (`150000`).
+- `time_slots[]` harus 7 hari; hari tutup cukup `{"day": ..., "is_open": false}`.
+- `is_deleted_all`: `false` untuk normal.
+- Bila tidak ada harga libur, layanan mengirim entri aman; jangan kirim
+  `holiday_prices: []` saat PATCH kecuali memang mengosongkan.
+
+Layanan meratakan bentuk ini menjadi kunci form AVM, mis.
+`holiday_prices[0][holiday_price_data][0][title]` dan
+`holiday_prices[0][holiday_price_data][0][time_slots][0][hours][0][start]`.
+
+## 3. Contoh request
+
+### JSON
+
+```bash
+curl -s -X POST "https://api.fitcitypadel.com/fields" \
+  -H "X-API-Key: <kunci server>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Lapangan Uji",
+    "base_price": 150000,
+    "strike_price": 200000,
+    "image_ids": [2440],
+    "specific_prices": [ ...bentuk di atas... ],
+    "holiday_prices": [ ...bentuk di atas... ]
+  }'
+```
+
+### Multipart (ada file foto)
+
+`specific_prices` dan `holiday_prices` dikirim sebagai **string JSON** pada
+satu field:
+
+```bash
+-F "specific_prices=[{\"title\":\"Promo pagi\",\"price\":135000,...}]"
+-F "holiday_prices=[{\"field_id\":0,\"venue_id\":0,\"is_deleted_all\":false,...}]"
+-F "images[0]=@foto-1.png"
+```
+
+### PATCH harga saja (tanpa mengubah nama)
+
+```bash
+curl -s -X PATCH "https://api.fitcitypadel.com/fields/1686" \
+  -H "X-API-Key: <kunci server>" \
+  -H "Content-Type: application/json" \
+  -d '{"specific_prices":[ ... ], "holiday_prices":[ ... ]}'
+```
+
+Field lain yang tidak dikirim dipertahankan dari baris lokal.
+
+## 4. Membaca hasil
+
+```bash
+curl -s -H "X-API-Key: <kunci server>" \
+  "https://api.fitcitypadel.com/fields/1686"
+```
+
+- `specific_prices` dan `holiday_prices` kembali dalam bentuk yang dikirim.
+- `GET /fields?detail=true` juga memuat keduanya.
+- Bila cache belum memuat, panggil `POST /fields/sync?detail=true` atau
+  `GET /fields/1686?refresh=true`.
+
+## 5. Bukti yang diminta
+
+1. Create lapangan dengan 1 harga spesial dan 1 harga libur.
+2. Lampirkan JSON `specific_prices` dan `holiday_prices` yang dikirim.
+3. Baca balik `GET /fields/{field_id}`; lampirkan JSON pendek hasilnya.
+4. Edit nama saja; buktikan kedua harga tidak berubah.
+5. Test unit yang membuktikan payload terbentuk sesuai bentuk di atas.
+
+## 6. Yang dilarang
+
+- Jangan memanggil AVM langsung.
+- Jangan mengarang endpoint harga baru.
+- Jangan menaruh kunci/token di browser, log, atau test.
+- Jangan mengubah layanan di VPS-API.
