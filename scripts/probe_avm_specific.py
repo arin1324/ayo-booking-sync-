@@ -176,7 +176,9 @@ def main() -> int:
     with httpx.Client(
         base_url=args.base_url, headers={"X-API-Key": service_key}, timeout=60.0
     ) as client:
-        detail = client.get(f"/fields/{args.field}").json()["field"]
+        detail = client.get(
+            f"/fields/{args.field}", params={"refresh": "true"}
+        ).json()["field"]
     field = dict(detail)
     field["field_id"] = args.field
     field.setdefault("venue_id", 1330)
@@ -201,15 +203,22 @@ def main() -> int:
     full = common_pairs(field, token)
     minimal = common_pairs(field, token, minimal=True)
 
-    # Lengkap vs minimal (tanpa field_mat_type/special_notes kosong).
+    # Paling mirip aplikasi AVM: field_type diisi, tanpa field opsional kosong.
+    app_like_field = dict(field)
+    if not app_like_field.get("field_type"):
+        app_like_field["field_type"] = "indoor"
+    app_like = common_pairs(app_like_field, token, minimal=True)
+
+    # Lengkap vs minimal vs paling mirip aplikasi AVM.
     run("full-json", full + [("specific_prices", json.dumps(specific))])
     run("minimal-json", minimal + [("specific_prices", json.dumps(specific))])
-    nested = minimal + []
+    run("applike-json", app_like + [("specific_prices", json.dumps(specific))])
+    nested = app_like + []
     _add_nested(nested, "specific_prices", specific)
-    run("minimal-nested", nested)
+    run("applike-nested", nested)
 
     # Pulihkan ke kosong.
-    run("restore-json", minimal + [("specific_prices", "[]")])
+    run("restore-json", app_like + [("specific_prices", "[]")])
     print("SELESAI. Kirim keluaran ini.")
     return 0
 
