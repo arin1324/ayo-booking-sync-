@@ -171,6 +171,10 @@ GET https://beta-1.ayodev.xyz/api/v2/venue-owner/payment-links?mobile_token={tok
 | `random_token` | string | Token unik link, format `{transaction_number}-{random}`; bersifat sensitif |
 | `url` | string | URL pembayaran (kosong pada sampel) |
 
+> **Catatan lapangan (sandbox 6 Des 2026):** setelah `expired_date`
+> terlewati, `status` dapat berubah dari `PENDING` menjadi `FAILED`.
+> Reservasi tidak otomatis dibatalkan; slot tetap aktif.
+
 *Nominal & pajak*
 
 | Field | Tipe | Keterangan |

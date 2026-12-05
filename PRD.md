@@ -1,6 +1,6 @@
 # PRD: AYO Booking Sync
 
-Versi: 1.5 (6 Desember 2026) — payment link: mock + sandbox terbatas; timestamp AYO dikonversi ke WITA; 409 terverifikasi.
+Versi: 1.6 (6 Desember 2026) — payment link: sandbox; timestamp WITA; 409 terverifikasi; expiry link `FAILED`, reservasi tetap aktif.
 Pemilik produk: pemilik venue (pengguna proyek ini)
 Dokumen terkait: `AGENTS.md` (aturan kerja agen), `SPECS.md` (spesifikasi teknis)
 
@@ -107,7 +107,7 @@ Prioritas: **P0** wajib, **P1** penting, **P2** opsional.
 | M6 | Sinkronisasi daftar pelanggan dari AYO (`customer-lists`) dan pengayaan `GET /customer` (telepon dan email hanya bila diizinkan) | Test T23 sampai T31 lulus (selesai); sinkronisasi penuh terhadap AYO asli menunggu kunci tanda tangan dan persetujuan pemilik |
 | M7 (opsional) | **Migrasi sumber internal → Open API resmi AYO untuk production.** Sandbox Open API sudah teruji untuk booking (2026-11-28); Open API production belum (secret dan key belum diminta ke AYO). Customer belum tersedia di sandbox. Ditambah: penerima notifikasi (Notify Booking), ekspor Excel, migrasi ke PostgreSQL bila perlu. **Create/cancel/replace booking lewat API layanan ini sudah dikerjakan** (FR-23), sandbox lebih dulu | Ditentukan setelah M5 |
 | M8 | **Kelola data lapangan dari dashboard** lewat layanan ini (endpoint internal AYO `venue-owner/venue-field` + `field-list`), tabel `fields` lokal, gate tulis `AVM_*`. Diteruskan dari CRM/dashboard pemilik (lihat `docs/API_CRM.md`) | Test endpoint lulus (mock); uji terkontrol di sandbox AYO; production menunggu OD-12 |
-| M9 | **Single payment link dari dashboard** lewat layanan ini (endpoint internal AYO `venue-owner/payment-*`), hanya single link, tabel audit `payment_links`, gate `AYO_PAYMENT_WRITE_ENABLED=false`. **Dashboard tidak terhubung langsung ke AYO.** Multiple link dan pembatalan saat link kedaluwarsa menunggu keputusan pemilik (OD-13) | Mock lulus; **sandbox terbatas teruji** (1 reservasi `1295913` + 1 link `1951500`, `PENDING`, `reservation_time_id` + `409 payment_link_pending` terverifikasi); production menunggu OD-13 |
+| M9 | **Single payment link dari dashboard** lewat layanan ini (endpoint internal AYO `venue-owner/payment-*`), hanya single link, tabel audit `payment_links`, gate `AYO_PAYMENT_WRITE_ENABLED=false`. **Dashboard tidak terhubung langsung ke AYO.** Multiple link dan pembatalan saat link kedaluwarsa menunggu keputusan pemilik (OD-13) | Mock lulus; **sandbox terbatas teruji** (1 reservasi `1295913` + 1 link `1951500`, `PENDING` → `FAILED` setelah kedaluwarsa; reservasi tetap aktif; `reservation_time_id` + `409 payment_link_pending` terverifikasi); production menunggu OD-13 |
 
 Setiap milestone berakhir dengan laporan ke pemilik dan persetujuan sebelum lanjut.
 
@@ -125,7 +125,7 @@ Ketergantungan:
 - `mobile_token` pemilik. Token ini dipakai bersama oleh kalender dan daftar pelanggan.
 - (Opsional, M6) Endpoint daftar pelanggan di `gateway.ayo.co.id`. `signature` memakai pola Open API resmi; endpoint ini **tidak punya sandbox**.
 - Open API resmi: **sandbox sudah teruji untuk booking (2026-11-28)**; production belum (secret dan key belum diminta ke AYO). Customer belum tersedia di sandbox.
-- Payment link memakai host/token AVM internal; sandbox memakai venue `1330`, production memakai venue `3749`. Production belum diuji dan alur pembatalan saat link kedaluwarsa belum diputuskan (OD-13).
+- Payment link memakai host/token AVM internal; sandbox memakai venue `1330`, production memakai venue `3749`. Production belum diuji; sandbox menunjukkan link `FAILED` setelah kedaluwarsa tetapi reservasi tetap aktif, keputusan bisnis menunggu (OD-13).
 - Domain `api.fitcitypadel.com` untuk HTTPS. A record harus mengarah ke IP VPS sebelum Caddy dijalankan.
 
 Risiko:
@@ -157,7 +157,7 @@ Risiko:
 | OD-10 | Cara menghitung `signature` pada request `customer-lists`, hubungan `token`-nya dengan `mobile_token`, dan masa berlakunya | **Dijawab pemilik (2026-11-28): pola sama Open API resmi (HMAC-SHA512, dihitung ulang per halaman), token = `mobile_token` kalender, `limit` selalu 10.** Uji sandbox 2026-12-01: token valid, kunci dikonfirmasi sama dengan private key Open API sandbox, tetapi semua variasi urutan dan subset parameter ditolak `401`. Uji dihentikan; formula internal belum terkonfirmasi | M6 (validasi) |
 | OD-11 | Batas maksimum `limit`, dan arti `venue_id` | `venue_id` = **ID venue nyata (`3749`)**; `limit` **selalu 10** (observasi 2026-11-28) | M6 |
 | OD-12 | Bolehkah layanan ini **menulis data lapangan** ke AYO production (bukan sekadar sandbox), dan sejak kapan? | Sandbox diizinkan untuk uji terkontrol; production **belum** diaktifkan (`AVM_ALLOW_PRODUCTION=false`) sampai pemilik menyetujui | M8 production |
-| OD-13 | Alur bisnis payment link saat kedaluwarsa: apakah reservasi dibatalkan otomatis oleh AYO, siapa yang membatalkan, dan apakah link bisa dibatalkan/diperbarui? | **Menunggu penjelasan pemilik.** Single link (baca + buat) sudah diimplementasikan dengan mock; multiple link belum. Dashboard wajib lewat API layanan, bukan AYO langsung | M9 production |
+| OD-13 | Alur bisnis payment link saat kedaluwarsa: apakah reservasi dibatalkan otomatis oleh AYO, siapa yang membatalkan, dan apakah link bisa dibatalkan/diperbarui? | **Sebagian terjawab (sandbox 6 Des 2026):** link berubah `PENDING` → `FAILED` setelah `expired_date`, tetapi reservasi **tetap aktif** (`removed_at` NULL, status `MANUAL`). Jadi AYO tidak otomatis membatalkan reservasi. Keputusan bisnis (batalkan manual, buat link baru, atau biarkan) masih menunggu pemilik. Single link (baca + buat) sudah diimplementasikan; multiple link belum. Dashboard wajib lewat API layanan, bukan AYO langsung | M9 production |
 
 Catatan observasi (2026-11-23, sinkronisasi nyata pertama):
 
@@ -175,7 +175,7 @@ Catatan keputusan (6 Des 2026, payment link):
 
 - **Wajib:** dashboard/aplikasi pemilik tidak boleh terhubung langsung ke AYO; semua akses payment link lewat REST API layanan ini. Token AYO tidak boleh ada di dashboard/browser.
 - Tahap awal hanya **single payment link** untuk reservasi yang sudah ada. Multiple link ditunda.
-- Reservasi sudah menempati slot sejak dibuat; payment link tidak mengubah okupansi. Pembatalan saat link kedaluwarsa menunggu penjelasan pemilik (OD-13).
+- Reservasi sudah menempati slot sejak dibuat; payment link tidak mengubah okupansi. Sandbox 6 Des 2026: link `FAILED` setelah kedaluwarsa, reservasi tetap aktif; keputusan bisnis menunggu penjelasan pemilik (OD-13).
 
 ## 10. Kriteria keberhasilan
 

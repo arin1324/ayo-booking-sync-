@@ -467,8 +467,14 @@ cakupan; multiple link belum diizinkan.
 - `mobile_token`, `random_token`, dan URL pembayaran tidak boleh masuk log
   atau tabel audit. Nomor telepon hanya diteruskan bila
   `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
-- **Pembatalan reservasi saat link kedaluwarsa belum diputuskan** (OD-13).
-  Jangan mengotomatiskan pembatalan.
+- Status link dapat berubah menjadi `FAILED` setelah `expired_date`
+  terlewati (sandbox 6 Des 2026). Jangan menganggap `PENDING` satu-satunya
+  status.
+- **Pembatalan reservasi saat link kedaluwarsa:** sandbox 6 Des 2026
+  menunjukkan reservasi **tetap aktif** (`removed_at` NULL, status `MANUAL`)
+  setelah link `FAILED`. Jadi jangan mengasumsikan AYO membatalkan reservasi
+  otomatis. Alur bisnis (batalkan manual, buat link baru, atau biarkan) tetap
+  menunggu keputusan pemilik (OD-13). Jangan mengotomatiskan pembatalan.
 
 Dokumen rujukan: `docs/ayo-venue-owner-payment-link-api.md`; kontrak API
 layanan: `docs/API_SERVICE.md` §5.5.
@@ -1234,7 +1240,9 @@ Body JSON:
 
 - `status: "CREATED"` adalah status lokal (AYO tidak mengembalikan status pada
   create). Status berubah menjadi nilai AYO (mis. `PENDING`) setelah
-  `GET /payment-links` menyebutkan `payment_link_id` yang sama.
+  `GET /payment-links` menyebutkan `payment_link_id` yang sama. Setelah
+  `expired_date` terlewati, AYO dapat melaporkan `FAILED` (sandbox 6 Des 2026);
+  reservasi tidak ikut batal (`removed_at` NULL, status `MANUAL`).
 - `transaction_date`, `expired_date`, dan `created_at` dikembalikan dalam
   **WITA**; `updated_at` tetap UTC. Audit menyimpan nilai mentah AYO (WIB).
 - Bila `source_ref` sudah pernah ditulis: `"duplicate": true`, hasil tersimpan

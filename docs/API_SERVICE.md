@@ -5,8 +5,8 @@ dan agen/aplikasi lain. Semua endpoint, parameter, dan bentuk respons di sini
 diambil dari kode `app/api.py` dan sudah diuji dengan mock (`pytest`).
 
 - Versi layanan: `1.0.0` (lihat `GET /health` → `version`)
-- Versi dokumen: 1.6 — 6 Desember 2026 (payment link: timestamp AYO WIB
-  dikonversi ke WITA pada respons API; field `timezone` ditambahkan)
+- Versi dokumen: 1.7 — 6 Desember 2026 (payment link: timestamp WITA; status
+  `FAILED` setelah kedaluwarsa, reservasi tetap aktif)
 - Dokumen terkait: `SPECS.md` (spesifikasi), `docs/RUNBOOK.md` (operasional),
   `docs/API_CRM.md` (kebutuhan dashboard), `docs/AYO_API_DOC.md` (dokumen
   vendor AYO — **rahasia**, tidak di-commit).
@@ -1210,6 +1210,8 @@ Respons sukses:
 
 - `status: "CREATED"` = status lokal setelah create; AYO tidak mengembalikan
   status. Nilai AYO (mis. `PENDING`) muncul setelah daftar link disegarkan.
+  Setelah `expired_date` terlewati, status dapat menjadi `FAILED` (sandbox
+  6 Des 2026).
 - `expired_date` sudah dalam **WITA**. Nilai mentah AYO (WIB) disimpan di
   tabel audit, bukan dikembalikan ke dashboard.
 - `duplicate: true` bila `source_ref` sudah pernah ditulis; AYO tidak dipanggil
@@ -1222,7 +1224,9 @@ Respons sukses:
 - `422 recommended_price_unavailable` bila harga rekomendasi tidak berisi
   nominal valid; isi `amount` eksplisit.
 - Payment link **tidak** membuat/membatalkan reservasi dan tidak mengubah
-  okupansi. Pembatalan saat link kedaluwarsa belum diotomatiskan (PRD OD-13).
+  okupansi. Sandbox 6 Des 2026: setelah link `FAILED` (kedaluwarsa), reservasi
+  tetap aktif (`removed_at` NULL, status `MANUAL`). Pembatalan saat link
+  kedaluwarsa belum diotomatiskan (PRD OD-13).
 
 ---
 
