@@ -202,6 +202,20 @@ def test_body_403_is_auth_error(mock: MockAyo):
         _client(mock.root_url).save_field(UPDATE_FIELD)
 
 
+def test_html_image_decode_error_is_payload_error(mock: MockAyo):
+    mock.set_raw(
+        'Failed to decode data from file "x.png" as image format "image/png"',
+        status=200,
+        content_type="text/html; charset=UTF-8",
+    )
+    with pytest.raises(AvmPayloadError) as excinfo:
+        _client(mock.root_url).save_field(
+            CREATE_FIELD,
+            images=[("x.png", b"\x89PNG\r\n\x1a\nX", "image/png")],
+        )
+    assert "gambar" in excinfo.value.safe_message.lower()
+
+
 def test_body_403_business_message_is_payload_error(mock: MockAyo):
     mock.set_json(
         {

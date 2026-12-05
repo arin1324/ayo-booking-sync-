@@ -21,8 +21,10 @@ import httpx
 
 DEFAULT_ENV = "/etc/ayo-sync/env"
 AVM_FIELD_PATH = "/api/v2/venue-owner/venue-field"
+# PNG 16x16 RGB valid. AVM menolak PNG minimal/rusak dengan HTML
+# "Failed to decode data from file ...".
 PNG_1X1 = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII="
 )
 
 

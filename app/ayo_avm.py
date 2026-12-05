@@ -331,6 +331,14 @@ class AvmClient:
             body = response.json()
         except ValueError:
             content_type = response.headers.get("content-type", "")
+            text = response.text[:1000]
+            lowered = text.lower()
+            if "failed to decode data from file" in lowered:
+                raise AvmPayloadError(
+                    "File gambar tidak valid atau tidak dapat dibaca AVM."
+                ) from None
+            if "wajib upload gambar" in lowered:
+                raise AvmPayloadError("Wajib upload gambar.") from None
             raise AvmError(
                 f"invalid_json_http_{status}_{content_type}"
             ) from None

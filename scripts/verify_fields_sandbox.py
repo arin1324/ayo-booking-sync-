@@ -36,9 +36,9 @@ import httpx
 
 DEFAULT_ENV = "/etc/ayo-sync/env"
 DEFAULT_BASE = "http://127.0.0.1:8000"
-# PNG 1x1 transparan yang valid (dipakai untuk uji create multi-gambar).
+# PNG 16x16 RGB valid. AVM menolak PNG minimal/rusak.
 PNG_1X1 = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII="
 )
 
 
