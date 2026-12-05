@@ -158,6 +158,9 @@ class Config:
     avm_schedule_write_enabled: bool = False
     # Pengaman ganda: tulis AVM di production wajib disetujui eksplisit.
     avm_allow_production: bool = False
+    # Timeout khusus tulis AVM (create/update/hapus lapangan, jadwal). Create
+    # dengan gambar + harga bisa lebih lambat dari sekadar baca.
+    avm_write_timeout: float = 30.0
     # --- Kesiapan multi-tenant (SaaS) ---
     # Venue pemilik = tenant 1. Nilai ini hanya dipakai untuk menandai baris
     # data milik venue ini; menambah venue lain nanti tidak mengubah kode.
@@ -630,6 +633,7 @@ def load_config(
         api_key=api_key,
         window_days=window_days,
         http_timeout=_as_float(e, "AYO_HTTP_TIMEOUT", 15.0),
+        avm_write_timeout=_as_float(e, "AYO_AVM_WRITE_TIMEOUT", 30.0),
         free_statuses=free_statuses,
         poll_yesterday=_as_int(e, "AYO_POLL_YESTERDAY", 3600),
         poll_near=_as_int(e, "AYO_POLL_NEAR", 120),

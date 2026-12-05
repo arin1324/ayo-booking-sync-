@@ -44,6 +44,7 @@ from .crm import register_crm_routes
 from .field_payload import build_field_payload
 from .fields_sync import (
     mark_field_deleted,
+    normalize_specific_prices,
     remember_field_extras,
     save_and_sync,
     sync_field_detail,
@@ -194,7 +195,9 @@ def _row_to_base(row: Any) -> dict[str, Any]:
         "duration_per_session": row["session_duration"],
         "base_price": row["base_price"],
         "strike_price": row["strike_price"],
-        "specific_prices": _json_column(row["specific_prices"]),
+        "specific_prices": normalize_specific_prices(
+            _json_column(row["specific_prices"])
+        ),
         "holiday_prices": _json_column(row["holiday_prices"]),
         "special_notes": row["special_notes"],
         "is_duplicate": row["is_duplicate"],
@@ -240,7 +243,9 @@ def _field_detail_item(row: Any) -> dict[str, Any]:
         "description": row["description"],
         "base_price": row["base_price"],
         "strike_price": row["strike_price"],
-        "specific_prices": _json_column(row["specific_prices"]),
+        "specific_prices": normalize_specific_prices(
+            _json_column(row["specific_prices"])
+        ),
         "holiday_prices": _json_column(row["holiday_prices"]),
         "special_notes": row["special_notes"],
         "is_active": row["is_active"],
@@ -269,7 +274,7 @@ def _save_field_blocking(
     client = AvmClient(
         base_url=cfg.avm_base_url,
         token_provider=TokenFile(cfg.avm_token_file).read,
-        timeout=cfg.http_timeout,
+        timeout=cfg.avm_write_timeout,
         user_id=cfg.user_id,
     )
     ts = clock.utc_iso()
@@ -366,7 +371,7 @@ def _save_operation_times_blocking(
     client = AvmClient(
         base_url=cfg.avm_base_url,
         token_provider=TokenFile(cfg.avm_token_file).read,
-        timeout=cfg.http_timeout,
+        timeout=cfg.avm_write_timeout,
         user_id=cfg.user_id,
     )
     try:
@@ -1850,6 +1855,7 @@ def create_app(
                     extras,
                 )
         except AyoError as exc:
+            logger.warning("AVM error create_field: %s", type(exc).__name__)
             raise _avm_http_error(exc) from None
         return {
             "saved": True,
@@ -1912,6 +1918,7 @@ def create_app(
                     extras,
                 )
         except AyoError as exc:
+            logger.warning("AVM error update_field: %s", type(exc).__name__)
             raise _avm_http_error(exc) from None
         return {
             "saved": True,
@@ -1972,6 +1979,7 @@ def create_app(
                     )
                     marked = 0
         except AyoError as exc:
+            logger.warning("AVM error delete_field: %s", type(exc).__name__)
             raise _avm_http_error(exc) from None
         return {
             "deleted": True,
@@ -2081,6 +2089,7 @@ def create_app(
                     _save_operation_times_blocking, app_cfg, body
                 )
         except AyoError as exc:
+            logger.warning("AVM error save_operation_times: %s", type(exc).__name__)
             raise _avm_http_error(exc) from None
 
         regular: list[Any] = []
