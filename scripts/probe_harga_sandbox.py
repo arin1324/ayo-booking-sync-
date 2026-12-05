@@ -54,9 +54,10 @@ def _slots(open_days: dict[str, list[dict[str, str]]]) -> list[dict[str, Any]]:
     result = []
     for day in DAYS:
         hours = open_days.get(day, [])
-        result.append(
-            {"day": day, "is_open": bool(hours), "hours": hours}
-        )
+        entry: dict[str, Any] = {"day": day, "is_open": bool(hours)}
+        if hours:
+            entry["hours"] = hours
+        result.append(entry)
     return result
 
 
@@ -122,35 +123,38 @@ def specific_option3(venue_id: int, field_id: int) -> list[dict[str, Any]]:
     ]
 
 
-def holiday_two_schemes(venue_id: int, field_id: int) -> list[dict[str, Any]]:
-    def data(title: str, price: str, day: str, start: str, end: str):
-        return {
-            "title": title,
-            "duration": 60,
-            "price": price,
-            "strike_price": "0",
-            "holiday_price_history_id": 0,
-            "times": [
-                {
-                    "duration": 60,
-                    "price": int(price.replace(".", "")),
-                    "strike_price": 0,
-                    "start_time": "00:00",
-                    "end_time": "00:00",
-                }
-            ],
-            "time_slots": _slots({day: [{"start": start, "end": end}]}),
-        }
-
+def holiday_one_scheme(venue_id: int, field_id: int) -> list[dict[str, Any]]:
+    data = {
+        "title": "PROBE libur",
+        "duration": 60,
+        "price": "300.000",
+        "strike_price": "350.000",
+        "holiday_price_history_id": 0,
+        "times": [
+            {
+                "duration": 60,
+                "price": 300000,
+                "strike_price": 350000,
+                "start_time": "00:00",
+                "end_time": "00:00",
+            }
+        ],
+        "time_slots": _slots(
+            {
+                "Senin": [
+                    {"start": "08:00", "end": "13:00"},
+                    {"start": "13:00", "end": "22:00"},
+                ],
+                "Selasa": [{"start": "09:00", "end": "16:00"}],
+            }
+        ),
+    }
     return [
         {
             "field_id": field_id,
             "venue_id": venue_id,
             "is_deleted_all": False,
-            "holiday_price_data": [
-                data("PROBE libur", "150.000", "Senin", "08:00", "12:00"),
-                data("PROBE libur", "175.000", "Selasa", "13:00", "17:00"),
-            ],
+            "holiday_price_data": [data],
         }
     ]
 
@@ -212,7 +216,10 @@ def main() -> int:
 
     response = client.patch(
         f"/fields/{field}",
-        json={"holiday_prices": holiday_two_schemes(1330, field)},
+        json={
+            "specific_prices": [],
+            "holiday_prices": holiday_one_scheme(1330, field),
+        },
     )
     if response.status_code != 200:
         print(f"[holiday] GAGAL status={response.status_code}: {response.text[:300]}")
@@ -228,12 +235,9 @@ def main() -> int:
     if not args.no_restore:
         restore = client.patch(
             f"/fields/{field}",
-            json={
-                "specific_prices": before_specific,
-                "holiday_prices": before_holiday,
-            },
+            json={"specific_prices": [], "holiday_prices": []},
         )
-        print(f"[restore] status={restore.status_code}")
+        print(f"[restore] status={restore.status_code} {restore.text[:200]}")
 
     print("SELESAI. Kirim seluruh keluaran ini.")
     return 0
