@@ -5,8 +5,8 @@ dan agen/aplikasi lain. Semua endpoint, parameter, dan bentuk respons di sini
 diambil dari kode `app/api.py` dan sudah diuji dengan mock (`pytest`).
 
 - Versi layanan: `1.0.0` (lihat `GET /health` → `version`)
-- Versi dokumen: 1.4 — 6 Desember 2026 (menambah kontrak payment link
-  single: baca dan buat; gate tulis terpisah)
+- Versi dokumen: 1.5 — 6 Desember 2026 (payment link single: tambah bukti uji
+  sandbox, catatan pemetaan `reservation_time_id`, dan filter tanggal daftar)
 - Dokumen terkait: `SPECS.md` (spesifikasi), `docs/RUNBOOK.md` (operasional),
   `docs/API_CRM.md` (kebutuhan dashboard), `docs/AYO_API_DOC.md` (dokumen
   vendor AYO — **rahasia**, tidak di-commit).
@@ -1079,8 +1079,11 @@ panggilan langsung dashboard ke AYO.
 > `mobile_token` AYO tidak boleh diberikan, disimpan, atau dipakai di
 > dashboard/browser. Cakupan hanya **single link**; multiple belum termasuk.
 
-Semua endpoint di bawah memakai `X-API-Key` dan host/token AVM internal. Uji
-saat ini memakai mock; **belum** ada uji ke AYO asli.
+Semua endpoint di bawah memakai `X-API-Key` dan host/token AVM internal.
+**Status uji:** mock **lulus**; **sandbox terbatas teruji** (6 Des 2026, venue
+`1330`): satu reservasi uji `1295913` berhasil dibuatkan satu link `1951500`
+dengan nominal dari `recommended-price`, status terbaca `PENDING`.
+**Production belum diuji.**
 
 #### `GET /payment-links` — daftar link
 
@@ -1094,6 +1097,11 @@ Query:
 | `start_from` | tidak | `0` | Offset paginasi |
 | `limit` | tidak | `10` | 1–50 |
 | `is_recurring_schedule` | tidak | `0` | `0`/`1` |
+
+> **Penting:** `start_date`/`end_date` memfilter berdasarkan **tanggal link
+> dibuat/transaksi**, bukan tanggal main reservasi. Untuk menampilkan link
+> milik sebuah booking, pakai rentang tanggal pembuatan link (umumnya hari
+> ini), bukan tanggal booking.
 
 Respons:
 
@@ -1158,7 +1166,7 @@ Body:
 
 | Nama | Wajib | Keterangan |
 |---|---|---|
-| `reservation_time_id` | ya | ID slot reservasi (bukan `booking_id`; petakan dengan bukti) |
+| `reservation_time_id` | ya | ID slot reservasi = `order_detail_id`/`id` reservasi. **Terverifikasi sandbox** (reservasi uji `1295913`); jangan menebak untuk production |
 | `expired_in` | ya | Jam, 1–8760 |
 | `amount` | tidak | Bila kosong, diambil dari harga rekomendasi AYO |
 | `is_dp` | tidak | `0`/`1` |

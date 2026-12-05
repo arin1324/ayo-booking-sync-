@@ -413,9 +413,11 @@ langsung. Semua akses payment link lewat REST API layanan ini; token AYO tidak
 boleh diberikan ke dashboard/browser.
 
 **Status:** endpoint baca dan pembuatan **single link** sudah diimplementasikan
-dan diuji dengan mock (`tests/test_payment_links.py`). **Belum** diuji ke AYO
-asli; production menunggu OD-13 dan persetujuan pemilik. Multiple link belum
-termasuk.
+dan diuji mock (`tests/test_payment_links.py`). **Teruji sandbox terbatas**
+(6 Des 2026, venue `1330`): satu reservasi uji `1295913` + satu single link
+`1951500`; harga rekomendasi `135000` dipakai sebagai nominal, status terbaca
+`PENDING` dari daftar. Production menunggu OD-13 dan persetujuan pemilik.
+Multiple link belum termasuk.
 
 **Endpoint AYO** (host/token AVM, `signature` kosong; klien
 `app/ayo_payment.py`):
@@ -445,9 +447,13 @@ cakupan; multiple link belum diizinkan.
 - Daftar AYO **tidak** memuat `reservation_time_id`, jadi pemeriksaan PENDING
   per slot belum bisa dilakukan sebelum create; andalkan penolakan AYO dan
   segarkan status lokal dari daftar.
-- `reservation_time_id` harus diverifikasi di sandbox; jangan menebak dari
-  `booking_id`. Layanan hanya memakai `booking_id` lokal sebagai petunjuk
-  tanggal audit, bukan sebagai bukti.
+- `GET /payment-links` memfilter `start_date`/`end_date` berdasarkan **tanggal
+  link dibuat/transaksi**, bukan tanggal main. Untuk menemukan link sebuah
+  reservasi, query rentang tanggal pembuatan link (mis. hari ini), bukan
+  tanggal booking.
+- `reservation_time_id` = `order_detail_id`/`id` reservasi. **Terverifikasi
+  sandbox** 6 Des 2026: reservasi uji `1295913` (dibuat lewat Open API sandbox)
+  berhasil dibuatkan link. Tetap jangan menebak untuk production.
 - Gate `AYO_PAYMENT_WRITE_ENABLED=false` (bawaan); production juga menuntut
   `AYO_PAYMENT_ALLOW_PRODUCTION=true` dan `"confirm_production": true`.
 - Endpoint baca tetap tersedia selama token AVM terisi.
@@ -1176,7 +1182,7 @@ memakai AVM internal; tidak ada `mobile_token` yang diberikan ke dashboard.
 
 | Method | Path | Keterangan |
 |---|---|---|
-| GET | `/payment-links?start_date=&end_date=&status=&start_from=&limit=` | Daftar link; tanggal bawaan hari ini (zona venue), `limit` 1–50 |
+| GET | `/payment-links?start_date=&end_date=&status=&start_from=&limit=` | Daftar link; filter `start_date`/`end_date` = **tanggal link dibuat/transaksi** (bukan tanggal main); tanggal bawaan hari ini (zona venue), `limit` 1–50 |
 | GET | `/payment-links/recommended-price?reservation_time_id=` | Harga rekomendasi AYO (nominal default) |
 | GET | `/payment-links/expiry-options` | Opsi `expired_in` (jam), diurutkan menaik |
 | GET | `/payment-links/tnc` | `{data: 1|0, approved: bool}` |
@@ -1203,6 +1209,9 @@ Body JSON:
 - `reservation_time_id` dan `expired_in` wajib; `amount` opsional (bila kosong
   diambil dari `get-recommended-price`); `is_dp` 0/1; `date` opsional hanya
   untuk audit; `source_ref` opsional untuk anti-dobel.
+- `reservation_time_id` = `order_detail_id`/`id` reservasi. **Terverifikasi
+  sandbox** 6 Des 2026: reservasi uji `1295913` berhasil dibuatkan link. Tetap
+  jangan menebak untuk data production; verifikasi ulang bila perlu.
 - `payment_link_type` diisi layanan persis `"Hanya jadwal ini"`.
 - Sukses 200:
 
@@ -1413,7 +1422,7 @@ Kriteria penerimaan per milestone:
 - **M5**: layanan hidup otomatis setelah `reboot`; `https://api.fitcitypadel.com/health` merespons; backup pertama terbentuk; uji 20 pemanggil bersamaan `/schedule/availability` memenuhi NFR-3; RAM total ≤ ~200 MB; token uji tidak ada di `journalctl`; T40 lulus.
 - **M6** (hanya setelah OD-9 dan OD-10 terjawab): T23 sampai T31 lulus; satu sinkronisasi penuh terhadap AYO asli atas persetujuan pemilik, dengan jumlah pelanggan tersimpan mendekati `total` dari AYO; batas `limit` yang diterima AYO dicatat (OD-11); `/health.customers` sehat; tidak ada data pribadi di `journalctl`.
 - **M8**: T34 sampai T39 lulus; uji terkontrol di **sandbox AYO** (satu update no-op dan satu create lapangan uji, atas persetujuan pemilik) berhasil; production hanya setelah OD-12 disetujui; token AVM tidak ada di `journalctl`.
-- **M9**: T41 sampai T44 lulus; uji sandbox terkontrol (satu reservasi uji + satu single link) atas persetujuan pemilik; `reservation_time_id` terverifikasi dengan bukti; production hanya setelah OD-13 dijelaskan dan disetujui; token/URL/random_token tidak ada di `journalctl`.
+- **M9**: T41 sampai T44 lulus; **uji sandbox terbatas selesai** 6 Des 2026 (satu reservasi uji `1295913` + satu single link `1951500`, status `PENDING`); `reservation_time_id` terverifikasi dengan bukti; production hanya setelah OD-13 dijelaskan dan disetujui; token/URL/random_token tidak ada di `journalctl`.
 
 ---
 

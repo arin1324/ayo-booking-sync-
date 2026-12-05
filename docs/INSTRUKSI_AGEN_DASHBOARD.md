@@ -82,7 +82,7 @@ dipakai untuk menulis data operasional.
 | `GET /schedule/availability?date=YYYY-MM-DD&time=HH:MM[&duration][&field_id]` | `fields[].status`: `available`/`booked`/`past`/`unknown` |
 | `GET /schedule/availability/day?date=YYYY-MM-DD[&duration][&field_id]` | slot per jam |
 | `GET /schedule?from=&to=` | daftar booking (`field_name` sudah terisi) |
-| `GET /payment-links?start_date=&end_date=` | daftar payment link (single/multiple yang sudah ada); `phone` hanya bila diizinkan |
+| `GET /payment-links?start_date=&end_date=` | daftar payment link (single/multiple yang sudah ada); filter = **tanggal link dibuat**, bukan tanggal main; `phone` hanya bila diizinkan |
 | `GET /payment-links/recommended-price?reservation_time_id=` | nominal default |
 | `GET /payment-links/expiry-options` | pilihan masa berlaku (jam) |
 | `GET /payment-links/tnc` | status TnC venue |

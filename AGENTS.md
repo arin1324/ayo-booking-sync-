@@ -6,7 +6,7 @@ Urutan baca: `AGENTS.md` (file ini) → `PRD.md` (apa dan kenapa) → `SPECS.md`
 Jika isi tiga file bertentangan, yang berlaku: AGENTS.md (aturan keselamatan) > SPECS.md > PRD.md.
 Jika ragu, tanya pemilik. Jangan menebak, terutama untuk hal yang menyangkut data pelanggan, rahasia, atau server.
 
-Versi: 1.3 (6 Desember 2026) — payment link single (baca + buat) diimplementasikan; uji mock, belum uji AYO asli.
+Versi: 1.4 (6 Desember 2026) — payment link single: mock lulus + teruji sandbox terbatas (satu reservasi + satu link); `reservation_time_id` terverifikasi.
 
 ---
 
@@ -126,9 +126,10 @@ Lokasi di server (lihat SPECS §9): kode `/opt/ayo-sync`, data `/var/lib/ayo-syn
 - Payment link **bukan booking**: tidak membuat atau membatalkan reservasi dan tidak mengubah okupansi. Reservasi sudah menempati slot sejak dibuat, terlepas dari status pembayaran.
 - Nominal default **wajib** dari `get-recommended-price` AYO, bukan `total_price` lokal yang sering berisi placeholder.
 - Tulis payment link **dimatikan secara bawaan** (`AYO_PAYMENT_WRITE_ENABLED=false`). Di `AYO_ENV=production` juga menuntut `AYO_PAYMENT_ALLOW_PRODUCTION=true` dan `"confirm_production": true` per request; jangan aktifkan production sebelum sandbox terbukti.
-- Status implementasi (6 Des 2026): klien `app/ayo_payment.py`, endpoint baca + `POST /payment-links`, dan tabel `payment_links` sudah ada; **teruji mock** (`tests/test_payment_links.py`), **belum** diuji ke AYO asli. `reservation_time_id` tetap belum diverifikasi.
+- Status implementasi (6 Des 2026): klien `app/ayo_payment.py`, endpoint baca + `POST /payment-links`, dan tabel `payment_links` sudah ada; **teruji mock** (`tests/test_payment_links.py`) dan **teruji sandbox terbatas** (satu reservasi `1295913` + satu single link `1951500`, status `PENDING`). Production belum; menunggu OD-13.
+- **Pemetaan terverifikasi (sandbox 6 Des 2026):** `reservation_time_id` = `order_detail_id`/`id` reservasi. Reservasi uji `1295913` (dibuat lewat Open API sandbox) berhasil dibuatkan payment link. Untuk production tetap jangan menebak; verifikasi ulang bila perlu.
 - **Anti-dobel** wajib: satu reservasi tidak boleh punya dua link aktif. Simpan jejak `payment_link_id` per `reservation_time_id`/`source_ref`; daftar AYO tidak memuat `reservation_time_id`, jadi pra-cek PENDING per slot belum bisa dan penolakan AYO saat create dipetakan ke `409 payment_link_pending`.
-- `reservation_time_id` harus dipetakan dengan bukti. Jangan menebak dari `booking_id`; verifikasi di sandbox sebelum menulis.
+- `GET /payment-links` memfilter `start_date`/`end_date` berdasarkan **tanggal link dibuat/transaksi**, bukan tanggal main. Cari link sebuah reservasi dengan rentang tanggal pembuatan link (mis. hari ini), bukan tanggal booking.
 - Jangan mencetak/menyimpan `mobile_token`, `random_token`, atau URL pembayaran di log. Respons yang disimpan ke tabel audit harus dibersihkan dari rahasia; data `phone` pelanggan mengikuti §4.3.
 - **Pembatalan reservasi saat link kedaluwarsa belum diputuskan.** Jangan mengotomatiskan pembatalan atau menganggap AYO membatalkan sendiri. Tunggu alur bisnis dari pemilik (PRD OD-13).
 - Uji dengan `tests/mock_ayo.py`. Uji ke AYO asli hanya bila pemilik meminta, mulai dari sandbox, jumlah request minimal, dan hasilnya dilaporkan.
@@ -167,7 +168,7 @@ Aturan keselamatan tambahan:
 ## 5. Cara kerja
 
 1. Baca ketiga dokumen. Catat pertanyaan terbuka (PRD §9) yang menghalangi pekerjaanmu.
-2. Kerjakan berurutan per milestone (lihat PRD §7). M6 (pelanggan) hanya setelah OD-9 dan OD-10 terjawab; M7 (Open API) dan M8 (kelola lapangan) sesuai kesepakatan pemilik; M9 tahap baca + single payment link sudah diimplementasikan dan teruji mock; uji sandbox dan production menunggu OD-13 serta persetujuan pemilik. Jangan melompat.
+2. Kerjakan berurutan per milestone (lihat PRD §7). M6 (pelanggan) hanya setelah OD-9 dan OD-10 terjawab; M7 (Open API) dan M8 (kelola lapangan) sesuai kesepakatan pemilik; M9 tahap baca + single payment link teruji mock dan sandbox terbatas (satu reservasi + satu link); production menunggu OD-13 serta persetujuan pemilik. Jangan melompat.
 3. Untuk tiap milestone: tulis rencana singkat → implementasi dalam langkah kecil → jalankan test → tulis laporan → tunggu persetujuan pemilik sebelum lanjut atau sebelum deploy ke produksi.
 4. Commit kecil dengan pesan jelas. Satu commit, satu tujuan.
 5. Setelah deploy, verifikasi dengan `systemctl status`, `journalctl`, dan `GET /health`, lalu laporkan hasilnya.
@@ -209,7 +210,7 @@ Aturan keselamatan tambahan:
 - Lapangan AVM (`venue-owner/venue-field`, teruji **sandbox** 2026-11-30): autentikasi cukup `mobile_token` (param `signature=` dikirim kosong). Update = `application/x-www-form-urlencoded` dengan `field_id`; create = `multipart/form-data` dengan file gambar pada part `images[0]` (tanpa file → `"Wajib Upload Gambar"`). `sport_ids`/`specific_prices` dikirim sebagai **string JSON**, bukan array berindeks.
 - Respons AVM memakai `error:false` + `status_code:201` untuk penolakan (mis. `"Wajib Upload Gambar"`), jadi sukses **hanya** bila `error` bukan `true` dan status 200. Token kosong/salah → `403 "Invalid Credential"`; token sah tanpa akses venue → `201 "Anda Tidak Memiliki Hak Akses..."`.
 - Respons create AVM **tidak** mengembalikan `field_id` baru; layanan menebak ID baru dengan membandingkan `field-list` sebelum dan sesudah simpan.
-- Payment link AYO (`docs/ayo-venue-owner-payment-link-api.md`): create **single** tidak mengembalikan URL/`random_token`; daftar link harus dibaca ulang. `expired_in` dalam jam (kirim `value`, bukan `id`). `payment_link_type` single `"Hanya jadwal ini"` dan multiple `"Hanya Jadwal Ini"` — jangan dinormalisasi. Slot dengan link `PENDING` ditolak `403`. `reservation_time_id` kemungkinan sama dengan `order_detail_id`/`id` kalender, tetapi **belum diverifikasi**; jangan menebak. Daftar link **tidak** memuat `reservation_time_id`, jadi anti-dobel per slot mengandalkan penolakan AYO saat create + jejak lokal `payment_links`.
+- Payment link AYO (`docs/ayo-venue-owner-payment-link-api.md`): create **single** tidak mengembalikan URL/`random_token`; daftar link harus dibaca ulang. `expired_in` dalam jam (kirim `value`, bukan `id`). `payment_link_type` single `"Hanya jadwal ini"` dan multiple `"Hanya Jadwal Ini"` — jangan dinormalisasi. Slot dengan link `PENDING` ditolak `403`. `reservation_time_id` = `order_detail_id`/`id` reservasi (**terverifikasi sandbox 6 Des 2026**, reservasi uji `1295913`); untuk production tetap verifikasi ulang. Daftar link **tidak** memuat `reservation_time_id`, jadi anti-dobel per slot mengandalkan penolakan AYO saat create + jejak lokal `payment_links`. Daftar memfilter `start_date`/`end_date` per **tanggal link dibuat**, bukan tanggal main.
 - Nominal payment link reservasi manual **jangan** diambil dari `total_price` kalender (sering placeholder `1`); pakai `get-recommended-price` AYO.
 
 ## 10. Format laporan ke pemilik

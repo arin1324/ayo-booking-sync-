@@ -1,6 +1,6 @@
 # PRD: AYO Booking Sync
 
-Versi: 1.3 (6 Desember 2026) — payment link single: baca + buat (mock), gate terpisah.
+Versi: 1.4 (6 Desember 2026) — payment link single: mock + sandbox terbatas; `reservation_time_id` terverifikasi.
 Pemilik produk: pemilik venue (pengguna proyek ini)
 Dokumen terkait: `AGENTS.md` (aturan kerja agen), `SPECS.md` (spesifikasi teknis)
 
@@ -107,7 +107,7 @@ Prioritas: **P0** wajib, **P1** penting, **P2** opsional.
 | M6 | Sinkronisasi daftar pelanggan dari AYO (`customer-lists`) dan pengayaan `GET /customer` (telepon dan email hanya bila diizinkan) | Test T23 sampai T31 lulus (selesai); sinkronisasi penuh terhadap AYO asli menunggu kunci tanda tangan dan persetujuan pemilik |
 | M7 (opsional) | **Migrasi sumber internal → Open API resmi AYO untuk production.** Sandbox Open API sudah teruji untuk booking (2026-11-28); Open API production belum (secret dan key belum diminta ke AYO). Customer belum tersedia di sandbox. Ditambah: penerima notifikasi (Notify Booking), ekspor Excel, migrasi ke PostgreSQL bila perlu. **Create/cancel/replace booking lewat API layanan ini sudah dikerjakan** (FR-23), sandbox lebih dulu | Ditentukan setelah M5 |
 | M8 | **Kelola data lapangan dari dashboard** lewat layanan ini (endpoint internal AYO `venue-owner/venue-field` + `field-list`), tabel `fields` lokal, gate tulis `AVM_*`. Diteruskan dari CRM/dashboard pemilik (lihat `docs/API_CRM.md`) | Test endpoint lulus (mock); uji terkontrol di sandbox AYO; production menunggu OD-12 |
-| M9 | **Single payment link dari dashboard** lewat layanan ini (endpoint internal AYO `venue-owner/payment-*`), hanya single link, tabel audit `payment_links`, gate `AYO_PAYMENT_WRITE_ENABLED=false`. **Dashboard tidak terhubung langsung ke AYO.** Multiple link dan pembatalan saat link kedaluwarsa menunggu keputusan pemilik (OD-13) | Mock lulus (baca + single link: 16 test endpoint + 4 test konfigurasi); uji sandbox belum; production menunggu persetujuan |
+| M9 | **Single payment link dari dashboard** lewat layanan ini (endpoint internal AYO `venue-owner/payment-*`), hanya single link, tabel audit `payment_links`, gate `AYO_PAYMENT_WRITE_ENABLED=false`. **Dashboard tidak terhubung langsung ke AYO.** Multiple link dan pembatalan saat link kedaluwarsa menunggu keputusan pemilik (OD-13) | Mock lulus; **sandbox terbatas teruji** (1 reservasi `1295913` + 1 link `1951500`, `PENDING`, `reservation_time_id` terverifikasi); production menunggu OD-13 |
 
 Setiap milestone berakhir dengan laporan ke pemilik dan persetujuan sebelum lanjut.
 
