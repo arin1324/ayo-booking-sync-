@@ -226,6 +226,29 @@ CREATE TABLE IF NOT EXISTS booking_writes (
 );
 """
 
+# Jejak payment link single (M9). ``payment_link_id`` unik per tenant; baris
+# menyimpan ringkasan aman (tanpa token/URL/telepon). ``source_ref`` dipakai
+# untuk idempotensi bila dashboard mengirim id pesanan. Status diperbarui bila
+# daftar link dari AYO menyebutkan ID yang sama.
+PAYMENT_LINKS_TABLE = """
+CREATE TABLE IF NOT EXISTS payment_links (
+  tenant_id           INTEGER NOT NULL DEFAULT 1,
+  payment_link_id     INTEGER NOT NULL,
+  reservation_time_id INTEGER,
+  order_detail_id     INTEGER,
+  source_ref          TEXT,
+  amount              INTEGER,
+  expired_in          INTEGER,
+  status              TEXT    NOT NULL DEFAULT 'PENDING',
+  expired_date        TEXT,
+  booking_date        TEXT,
+  created_at          TEXT    NOT NULL,
+  updated_at          TEXT    NOT NULL,
+  raw                 TEXT    NOT NULL,
+  PRIMARY KEY (tenant_id, payment_link_id)
+);
+"""
+
 CUSTOMERS_TABLE = """
 CREATE TABLE IF NOT EXISTS customers (
   tenant_id               INTEGER NOT NULL DEFAULT 1,
@@ -276,6 +299,10 @@ CREATE INDEX IF NOT EXISTS idx_crm_targets_tenant_campaign
   ON crm_campaign_targets (tenant_id, campaign_id);
 CREATE INDEX IF NOT EXISTS idx_crm_alias_tenant_canonical
   ON crm_customer_alias (tenant_id, canonical_key);
+CREATE INDEX IF NOT EXISTS idx_payment_links_tenant_reservation
+  ON payment_links (tenant_id, reservation_time_id);
+CREATE INDEX IF NOT EXISTS idx_payment_links_tenant_source
+  ON payment_links (tenant_id, source_ref);
 """
 
 
@@ -348,6 +375,7 @@ SCHEMA = (
     + STATE_TABLE
     + CUSTOMERS_TABLE
     + BOOKING_WRITES_TABLE
+    + PAYMENT_LINKS_TABLE
     + CRM_CAMPAIGNS_TABLE
     + CRM_CAMPAIGN_TARGETS_TABLE
     + CRM_INTERACTIONS_TABLE

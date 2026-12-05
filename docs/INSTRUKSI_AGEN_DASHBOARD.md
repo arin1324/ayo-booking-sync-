@@ -58,8 +58,8 @@ dipakai untuk menulis data operasional.
    endpoint internal AYO (termasuk payment link) dari browser/server dashboard;
    semua lewat REST API `ayo-sync`. Jangan menyimpan atau menerima
    `mobile_token`, `api_token`, atau `private_key` AYO di dashboard. Payment
-   link single hanya boleh dibuat lewat API layanan setelah endpoint-nya
-   tersedia.
+   link single hanya boleh dibuat lewat `POST /payment-links` (lihat
+   `docs/API_SERVICE.md` §5.5); jangan menebak atau memanggil endpoint AYO.
 8. **Verifikasi env saat sync lapangan.** Bandingkan `env` dari `GET /fields`
    (atau header `X-AYO-Env`) dengan `env` dari `GET /meta`. Jika berbeda,
    batalkan sync dan tampilkan error; jangan menulis mirror `ayo_fields`.
@@ -82,6 +82,11 @@ dipakai untuk menulis data operasional.
 | `GET /schedule/availability?date=YYYY-MM-DD&time=HH:MM[&duration][&field_id]` | `fields[].status`: `available`/`booked`/`past`/`unknown` |
 | `GET /schedule/availability/day?date=YYYY-MM-DD[&duration][&field_id]` | slot per jam |
 | `GET /schedule?from=&to=` | daftar booking (`field_name` sudah terisi) |
+| `GET /payment-links?start_date=&end_date=` | daftar payment link (single/multiple yang sudah ada); `phone` hanya bila diizinkan |
+| `GET /payment-links/recommended-price?reservation_time_id=` | nominal default |
+| `GET /payment-links/expiry-options` | pilihan masa berlaku (jam) |
+| `GET /payment-links/tnc` | status TnC venue |
+| `POST /payment-links` | buat single link; wajib `"confirm": true` dan saklar tulis layanan aktif |
 
 Semua butuh header `X-API-Key`.
 

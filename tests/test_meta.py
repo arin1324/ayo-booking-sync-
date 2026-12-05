@@ -57,6 +57,7 @@ def test_meta_reports_sandbox_mode(make_config, tmp_path):
     assert body["fields_count"] == 1
     assert body["booking_write_enabled"] is False
     assert body["field_write_enabled"] is False
+    assert body["payment_write_enabled"] is False
 
 
 def test_meta_reports_production_mode(make_config, tmp_path):

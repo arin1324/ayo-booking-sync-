@@ -161,6 +161,12 @@ class Config:
     # Timeout khusus tulis AVM (create/update/hapus lapangan, jadwal). Create
     # dengan gambar + harga bisa lebih lambat dari sekadar baca.
     avm_write_timeout: float = 30.0
+    # --- Payment link single via endpoint internal AYO (M9) ---
+    # Penulisan payment link terpisah dari tulis lapangan/booking dan bawaan
+    # mati. Endpoint baca tetap tersedia selama token AVM terisi.
+    payment_write_enabled: bool = False
+    # Pengaman ganda production: tulis payment link wajib disetujui eksplisit.
+    payment_allow_production: bool = False
     # --- Kesiapan multi-tenant (SaaS) ---
     # Venue pemilik = tenant 1. Nilai ini hanya dipakai untuk menandai baris
     # data milik venue ini; menambah venue lain nanti tidak mengubah kode.
@@ -366,6 +372,16 @@ def avm_banner(cfg: Config) -> str:
     )
 
 
+def payment_banner(cfg: Config) -> str:
+    """Baris log penanda payment link (token TIDAK pernah ditampilkan)."""
+    if not cfg.payment_write_enabled:
+        return f"[PAYMENT] tulis payment link: MATI (env={cfg.env})"
+    return (
+        f"[PAYMENT] tulis payment link: AKTIF env={cfg.env.upper()} "
+        f"host={cfg.avm_base_url} venue={cfg.avm_venue_id}"
+    )
+
+
 def load_config(
     env: Mapping[str, str] | None = None,
     *,
@@ -445,6 +461,23 @@ def load_config(
     if (avm_write_enabled or avm_schedule_write_enabled) and not avm_token_file:
         raise ConfigError(
             "AYO_AVM_TOKEN_FILE wajib bila tulis AVM diaktifkan."
+        )
+    payment_write_enabled = _as_bool(e, "AYO_PAYMENT_WRITE_ENABLED", False)
+    payment_allow_production = _as_bool(
+        e, "AYO_PAYMENT_ALLOW_PRODUCTION", False
+    )
+    if (
+        payment_write_enabled
+        and env_name == "production"
+        and not payment_allow_production
+    ):
+        raise ConfigError(
+            "AYO_PAYMENT_WRITE_ENABLED=true di AYO_ENV=production ditolak "
+            "tanpa AYO_PAYMENT_ALLOW_PRODUCTION=true (pengaman tulis ganda)."
+        )
+    if payment_write_enabled and not avm_token_file:
+        raise ConfigError(
+            "AYO_AVM_TOKEN_FILE wajib bila tulis payment link diaktifkan."
         )
 
     api_key = (e.get("AYO_API_KEY") or "").strip()
@@ -672,6 +705,8 @@ def load_config(
         avm_write_enabled=avm_write_enabled,
         avm_schedule_write_enabled=avm_schedule_write_enabled,
         avm_allow_production=avm_allow_production,
+        payment_write_enabled=payment_write_enabled,
+        payment_allow_production=payment_allow_production,
         tenant_id=tenant_id,
         api_threads=api_threads,
         master_key_file=master_key_file,

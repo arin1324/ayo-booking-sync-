@@ -34,7 +34,7 @@ Seluruh logika memakai `clock.now()` (waktu UTC, dapat diganti saat test) dan `c
 
 Sumber data kedua (opsional, milestone M6): daftar pelanggan dari `gateway.ayo.co.id` (§3.6, §5.7). Fitur ini **dimatikan** secara bawaan; pola `signature` dan izin dikonfirmasi pemilik 2026-11-28, dan aktivasi production menunggu validasi terkontrol (PRD OD-9 dan OD-10).
 
-Sumber data ketiga (milestone M8): **kelola data lapangan** lewat aplikasi internal AVM (`venue-owner/venue-field` dan `field-list`, §3.8). Penulisan **booking** dilakukan lewat **AYO Open API resmi** (`create-reservation`/`cancel-reservation`, §3.7) dan diteruskan dari dashboard lewat API layanan ini (§7.10). Sumber keempat (rencana M9): **single payment link** untuk reservasi yang sudah ada, lewat endpoint internal AYO (§3.9); dashboard **wajib** memanggil API layanan ini dan tidak boleh terhubung langsung ke AYO. Ketiganya **dimatikan secara bawaan**: lapangan lewat `AVM_WRITE_ENABLED` (+ `AVM_ALLOW_PRODUCTION` di production), booking lewat `AYO_WRITE_ENABLED` (+ `confirm`/`confirm_production`), payment link lewat `AYO_PAYMENT_WRITE_ENABLED`. Selain jalur tersebut, layanan hanya membaca.
+Sumber data ketiga (milestone M8): **kelola data lapangan** lewat aplikasi internal AVM (`venue-owner/venue-field` dan `field-list`, §3.8). Penulisan **booking** dilakukan lewat **AYO Open API resmi** (`create-reservation`/`cancel-reservation`, §3.7) dan diteruskan dari dashboard lewat API layanan ini (§7.10). Sumber keempat (M9): **single payment link** untuk reservasi yang sudah ada, lewat endpoint internal AYO (§3.9, §7.11); dashboard **wajib** memanggil API layanan ini dan tidak boleh terhubung langsung ke AYO. Ketiganya **dimatikan secara bawaan**: lapangan lewat `AVM_WRITE_ENABLED` (+ `AVM_ALLOW_PRODUCTION` di production), booking lewat `AYO_WRITE_ENABLED` (+ `confirm`/`confirm_production`), payment link lewat `AYO_PAYMENT_WRITE_ENABLED` (+ `AYO_PAYMENT_ALLOW_PRODUCTION` di production). Selain jalur tersebut, layanan hanya membaca.
 
 ## 2. Konfigurasi
 
@@ -60,6 +60,8 @@ secara manual (lihat `deploy/README.md` §1c); skrip deploy tidak menambahkannya
 | `AYO_WRITE_ENABLED` | `false` | Pengaman tulis booking (`create-reservation`, `cancel-reservation`). Lewat API layanan: harus `true`, body memuat `"confirm": true` (production juga `"confirm_production": true`). Lewat CLI: `true` + `--confirm-write` (production juga `--confirm-production`) |
 | `AVM_WRITE_ENABLED` | `false` | Mengaktifkan **kelola lapangan** (tulis `venue-owner/venue-field`, §3.8, §7.9). Saat `AYO_ENV=production` juga wajib `AVM_ALLOW_PRODUCTION=true`, jika tidak aplikasi menolak start |
 | `AVM_ALLOW_PRODUCTION` | `false` | Pengaman ganda: menyetujui tulis AVM di `AYO_ENV=production` |
+| `AYO_PAYMENT_WRITE_ENABLED` | `false` | Mengaktifkan **pembuatan single payment link** (§3.9, §7.11). Saat `AYO_ENV=production` juga wajib `AYO_PAYMENT_ALLOW_PRODUCTION=true`, jika tidak aplikasi menolak start. Endpoint baca payment link tetap tersedia tanpa saklar ini |
+| `AYO_PAYMENT_ALLOW_PRODUCTION` | `false` | Pengaman ganda: menyetujui tulis payment link di `AYO_ENV=production` (masih ditambah `"confirm_production": true` per request) |
 | `AYO_AVM_BASE_URL` | host **API** AVM sesuai `AYO_ENV` | Akar host API AVM internal (tanpa path). Sandbox `https://beta-1.ayodev.xyz`, production `https://api-new.ayo.co.id`. Ini **bukan** UI AVM: UI sandbox ada di `https://avm-sandbox.ayodev.xyz/` (dikonfirmasi pemilik 2026-12-04) |
 | `AYO_AVM_TOKEN_FILE` | `/etc/ayo-sync/avm_mobile_token.sandbox` (sandbox), `/etc/ayo-sync/mobile_token` (production) | Berkas token sesi AVM (satu baris). Sandbox terpisah agar token uji tidak terpakai di production; **production memakai token kalender yang sama** (dikonfirmasi pemilik 2026-12-01). Izin 600, milik `ayo`. Tidak pernah di-log |
 | `AYO_AVM_VENUE_ID` | venue AVM sesuai `AYO_ENV` (`1330` sandbox, `3749` production) | ID venue numerik untuk AVM, **terpisah dari** `AYO_VENUE_ID` (kalender). Artinya memilih `AYO_ENV` otomatis memilih venue AVM yang benar, tanpa mengubah venue kalender |
@@ -404,13 +406,19 @@ membuat aplikasi **menolak start**.
 Aturan §3.1 berlaku sama: URL, body, dan `mobile_token` tidak boleh dicetak atau
 di-log (logger httpx/httpcore/urllib3 diset WARNING+).
 
-### 3.9 Payment link single (rencana, M9)
+### 3.9 Payment link single (M9)
 
 **Aturan wajib:** dashboard/aplikasi pemilik **tidak boleh** memanggil AYO
 langsung. Semua akses payment link lewat REST API layanan ini; token AYO tidak
 boleh diberikan ke dashboard/browser.
 
-**Endpoint AYO** (host/token AVM, `signature` kosong):
+**Status:** endpoint baca dan pembuatan **single link** sudah diimplementasikan
+dan diuji dengan mock (`tests/test_payment_links.py`). **Belum** diuji ke AYO
+asli; production menunggu OD-13 dan persetujuan pemilik. Multiple link belum
+termasuk.
+
+**Endpoint AYO** (host/token AVM, `signature` kosong; klien
+`app/ayo_payment.py`):
 
 | Metode | Path | Fungsi |
 |---|---|---|
@@ -426,20 +434,31 @@ cakupan; multiple link belum diizinkan.
 **Ketentuan:**
 
 - Nominal default dari `get-recommended-price`, bukan `total_price` lokal yang
-  sering placeholder.
+  sering placeholder. `amount` eksplisit dari dashboard tetap diizinkan (DP).
 - `expired_in` dikirim dalam jam (`value`, bukan `id`).
 - `payment_link_type` single `"Hanya jadwal ini"` — jangan dinormalisasi.
-- Cek link `PENDING` sebelum membuat; satu reservasi tidak boleh punya dua link
-  aktif. Simpan `payment_link_id` per `reservation_time_id`/`source_ref`.
+- **Anti-dobel:** `source_ref` yang sudah pernah ditulis mengembalikan hasil
+  tersimpan (`duplicate: true`) tanpa memanggil AYO lagi. Jejak disimpan di
+  tabel `payment_links` per `payment_link_id`/`reservation_time_id`. AYO juga
+  menolak slot yang masih punya link belum lunas; penolakan itu dipetakan
+  menjadi `409 payment_link_pending`.
+- Daftar AYO **tidak** memuat `reservation_time_id`, jadi pemeriksaan PENDING
+  per slot belum bisa dilakukan sebelum create; andalkan penolakan AYO dan
+  segarkan status lokal dari daftar.
 - `reservation_time_id` harus diverifikasi di sandbox; jangan menebak dari
-  `booking_id`.
-- Gate `AYO_PAYMENT_WRITE_ENABLED=false` (bawaan, saat diimplementasikan);
-  production menuntut persetujuan pemilik.
-- `mobile_token`, `random_token`, dan URL pembayaran tidak boleh masuk log.
+  `booking_id`. Layanan hanya memakai `booking_id` lokal sebagai petunjuk
+  tanggal audit, bukan sebagai bukti.
+- Gate `AYO_PAYMENT_WRITE_ENABLED=false` (bawaan); production juga menuntut
+  `AYO_PAYMENT_ALLOW_PRODUCTION=true` dan `"confirm_production": true`.
+- Endpoint baca tetap tersedia selama token AVM terisi.
+- `mobile_token`, `random_token`, dan URL pembayaran tidak boleh masuk log
+  atau tabel audit. Nomor telepon hanya diteruskan bila
+  `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
 - **Pembatalan reservasi saat link kedaluwarsa belum diputuskan** (OD-13).
   Jangan mengotomatiskan pembatalan.
 
-Dokumen rujukan: `docs/ayo-venue-owner-payment-link-api.md`.
+Dokumen rujukan: `docs/ayo-venue-owner-payment-link-api.md`; kontrak API
+layanan: `docs/API_SERVICE.md` §5.5.
 
 ## 4. Model data (SQLite)
 
@@ -569,6 +588,34 @@ Aturan data:
 - Waktu sistem (`*_at`) UTC format `YYYY-MM-DDTHH:MM:SSZ`.
 - Dilarang menghapus baris `bookings`. Hanya `removed_at` yang diisi atau dikosongkan.
 - `booking_events` dihapus setelah `EVENT_RETENTION_DAYS` (pembersihan satu kali per hari).
+
+### 4.1 Tabel audit payment link (M9)
+
+```sql
+CREATE TABLE IF NOT EXISTS payment_links (
+  tenant_id           INTEGER NOT NULL DEFAULT 1,
+  payment_link_id     INTEGER NOT NULL,          -- id dari AYO
+  reservation_time_id INTEGER,
+  order_detail_id     INTEGER,                   -- NULL bila belum terbukti
+  source_ref          TEXT,                      -- id pesanan dashboard (anti-dobel)
+  amount              INTEGER,
+  expired_in          INTEGER,                   -- jam
+  status              TEXT NOT NULL DEFAULT 'PENDING',  -- 'CREATED' lalu disegarkan dari AYO
+  expired_date        TEXT,
+  booking_date        TEXT,
+  created_at          TEXT NOT NULL,
+  updated_at          TEXT NOT NULL,
+  raw                 TEXT NOT NULL,              -- ringkasan aman, tanpa token/URL/telepon
+  PRIMARY KEY (tenant_id, payment_link_id)
+);
+```
+
+- Baris tidak pernah dihapus. Status diperbarui bila daftar payment link AYO
+  menyebutkan `payment_link_id` yang sama.
+- `raw` **tidak** memuat `mobile_token`, `random_token`, URL pembayaran, atau
+  nomor telepon pelanggan.
+- `source_ref` tidak unik di skema (satu pesanan bisa punya beberapa link
+  setelah link lama kedaluwarsa); pencarian duplikat memakai baris terbaru.
 
 ## 5. Sinkronisasi
 
@@ -731,6 +778,11 @@ Dasar: JSON, UTF-8. Seluruh endpoint kecuali `/health` dan webhook (§7.8) memer
 | POST | `/bookings` | Buat booking manual (reservasi) lewat AYO Open API; gate `AYO_WRITE_ENABLED` + `confirm` | 7.10 |
 | POST | `/bookings/{order_detail_id}/cancel` | Batalkan reservasi lewat AYO Open API; gate `AYO_WRITE_ENABLED` + `confirm` | 7.10 |
 | POST | `/bookings/{order_detail_id}/replace` | Ubah booking = batal lalu buat ulang; gate `AYO_WRITE_ENABLED` + `confirm` | 7.10 |
+| GET | `/payment-links` | Daftar payment link venue (baca) | 7.11 |
+| GET | `/payment-links/recommended-price` | Harga rekomendasi satu slot (baca) | 7.11 |
+| GET | `/payment-links/expiry-options` | Opsi masa berlaku link (baca) | 7.11 |
+| GET | `/payment-links/tnc` | Status TnC payment link venue (baca) | 7.11 |
+| POST | `/payment-links` | Buat **single** payment link; gate `AYO_PAYMENT_WRITE_ENABLED` + `confirm` | 7.11 |
 
 Path dengan dan tanpa garis miring akhir (`/schedule` dan `/schedule/`) wajib dilayani langsung **tanpa redirect**, karena redirect dapat menghilangkan header `X-API-Key` pada sebagian klien HTTP. Rute `/schedule/availability` dan `/schedule/availability/day` tidak boleh bentrok dengan `/schedule`.
 
@@ -745,11 +797,13 @@ Format error:
 | 401 | `unauthorized` | Kunci tidak ada atau salah |
 | 400 | `confirm_required` | Endpoint tulis booking tanpa `"confirm": true` |
 | 403 | `feature_disabled` | `GET /customer` dipanggil saat `AYO_EXPOSE_CUSTOMER=false` |
-| 403 | `write_disabled` | Endpoint tulis saat saklar mati: `POST /fields`/`PATCH /fields/{id}` (`AVM_WRITE_ENABLED=false`) atau booking (`AYO_WRITE_ENABLED=false`) |
-| 403 | `confirm_production_required` | Endpoint tulis booking saat `AYO_ENV=production` tanpa `"confirm_production": true` |
+| 403 | `write_disabled` | Endpoint tulis saat saklar mati: `POST /fields`/`PATCH /fields/{id}` (`AVM_WRITE_ENABLED=false`), booking (`AYO_WRITE_ENABLED=false`), atau payment link (`AYO_PAYMENT_WRITE_ENABLED=false`) |
+| 403 | `confirm_production_required` | Endpoint tulis booking/payment link saat `AYO_ENV=production` tanpa `"confirm_production": true` |
+| 403 | `payment_production_disabled` | `POST /payment-links` di production tanpa `AYO_PAYMENT_ALLOW_PRODUCTION=true` |
 | 403 | `ayo_no_access` | Token AYO sah tetapi tidak punya hak akses ke venue |
 | 404 | `not_found` | `PATCH /fields/{id}` atau `POST /bookings` untuk lapangan yang tidak ada di tabel lokal |
 | 409 | `slot_taken` | `POST /bookings`/`replace`: slot sudah terisi booking aktif lain |
+| 409 | `payment_link_pending` | `POST /payment-links`: AYO menolak karena slot masih punya link belum lunas |
 | 422 | `invalid_parameter` | Parameter tidak valid |
 | 422 | `date_out_of_window` | Tanggal melebihi jendela (hanya untuk `/schedule/availability*`) |
 | 422 | `image_required` | Create/update lapangan tanpa gambar (`image` atau `image_id`) |
@@ -779,7 +833,8 @@ menebak dari `field_id`.
 ```json
 { "env": "sandbox", "venue_id": 1330, "timezone": "Asia/Makassar",
   "window_days": 30, "booking_write_enabled": true,
-  "field_write_enabled": false, "fields_count": 9 }
+  "field_write_enabled": false, "payment_write_enabled": false,
+  "fields_count": 9 }
 ```
 
 `env` = `sandbox` atau `production`; `venue_id` = venue AVM lingkungan aktif;
@@ -1114,6 +1169,66 @@ ref internal dari aksi + `order_detail_id`/`booking_id`. Kolom `raw` menyimpan
 respons AYO **tanpa** `token`/`signature` (dibuang sebelum disimpan); nama dan
 kontak pemesan tidak pernah masuk log.
 
+### 7.11 Payment link single (`/payment-links`)
+
+Dashboard **wajib** memanggil endpoint ini, bukan AYO langsung. Host/token
+memakai AVM internal; tidak ada `mobile_token` yang diberikan ke dashboard.
+
+| Method | Path | Keterangan |
+|---|---|---|
+| GET | `/payment-links?start_date=&end_date=&status=&start_from=&limit=` | Daftar link; tanggal bawaan hari ini (zona venue), `limit` 1–50 |
+| GET | `/payment-links/recommended-price?reservation_time_id=` | Harga rekomendasi AYO (nominal default) |
+| GET | `/payment-links/expiry-options` | Opsi `expired_in` (jam), diurutkan menaik |
+| GET | `/payment-links/tnc` | `{data: 1|0, approved: bool}` |
+| POST | `/payment-links` | Buat single link |
+
+**Gate `POST /payment-links`** (semua wajib):
+
+| Kondisi | Hasil |
+|---|---|
+| `AYO_PAYMENT_WRITE_ENABLED=false` | `403 write_disabled` (AYO tidak dipanggil) |
+| `"confirm"` bukan `true` | `400 confirm_required` |
+| `AYO_ENV=production` tanpa `AYO_PAYMENT_ALLOW_PRODUCTION=true` | `403 payment_production_disabled` |
+| `AYO_ENV=production` dan `"confirm_production"` bukan `true` | `403 confirm_production_required` |
+| token AVM tidak ada | `503 ayo_token_missing` |
+
+Body JSON:
+
+```json
+{ "reservation_time_id": 1295911, "expired_in": 24, "amount": 150000,
+  "is_dp": 0, "note": "opsional", "source_ref": "ORDER-123",
+  "date": "2026-12-05", "confirm": true }
+```
+
+- `reservation_time_id` dan `expired_in` wajib; `amount` opsional (bila kosong
+  diambil dari `get-recommended-price`); `is_dp` 0/1; `date` opsional hanya
+  untuk audit; `source_ref` opsional untuk anti-dobel.
+- `payment_link_type` diisi layanan persis `"Hanya jadwal ini"`.
+- Sukses 200:
+
+```json
+{ "saved": true, "action": "created", "duplicate": false,
+  "payment_link_id": 1951499, "reservation_time_id": 1295911,
+  "venue_id": 3749, "amount": 150000, "amount_source": "recommended",
+  "expired_in": 24, "expired_date": "2026-12-06 15:48:48",
+  "is_dp": 0, "payment_link_type": "Hanya jadwal ini", "status": "CREATED",
+  "source_ref": "ORDER-123", "booking_date": "2026-12-05",
+  "message": "Berhasil membuat link pembayaran" }
+```
+
+- `status: "CREATED"` adalah status lokal (AYO tidak mengembalikan status pada
+  create). Status berubah menjadi nilai AYO (mis. `PENDING`) setelah
+  `GET /payment-links` menyebutkan `payment_link_id` yang sama.
+- Bila `source_ref` sudah pernah ditulis: `"duplicate": true`, hasil tersimpan
+  dikembalikan, AYO **tidak** dipanggil lagi.
+- AYO menolak slot yang masih punya link belum lunas →
+  `409 payment_link_pending` (pesan AYO ditampilkan).
+- Daftar link memuat `random_token`, `url`, dan (bila diizinkan) `phone`.
+  Ketiganya sensitif: tidak masuk log/tabel audit; `phone` hanya bila
+  `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
+- Payment link **tidak** membuat/membatalkan reservasi dan tidak mengubah
+  okupansi. Pembatalan saat link kedaluwarsa belum diotomatiskan (OD-13).
+
 ## 8. Keamanan
 
 - Aplikasi bind ke `127.0.0.1`; hanya Caddy (443) yang terbuka ke internet. Firewall: 22, 80, 443.
@@ -1130,6 +1245,7 @@ kontak pemesan tidak pernah masuk log.
 - Token AVM (kelola lapangan) memakai berkas per lingkungan. Sandbox memakai berkas **terpisah** (`/etc/ayo-sync/avm_mobile_token.sandbox`) agar token uji tidak pernah terpakai di production; **production memakai token kalender yang sama** (`/etc/ayo-sync/mobile_token`, dikonfirmasi pemilik 2026-12-01). Token ini tidak pernah diteruskan ke klien API dan tidak muncul di log atau respons.
 - Penulisan lapangan gagal-tertutup: `AVM_WRITE_ENABLED=false` secara bawaan, dan production menuntut `AVM_ALLOW_PRODUCTION=true` (aplikasi menolak start bila tidak).
 - Penulisan booking (Open API resmi) gagal-tertutup: `AYO_WRITE_ENABLED=false` secara bawaan, wajib `"confirm": true`, dan production menuntut `"confirm_production": true`. `token`/`signature` dari respons AYO dibuang sebelum disimpan ke tabel audit `booking_writes`.
+- Penulisan payment link gagal-tertutup: `AYO_PAYMENT_WRITE_ENABLED=false` secara bawaan, wajib `"confirm": true`, dan production menuntut `AYO_PAYMENT_ALLOW_PRODUCTION=true` + `"confirm_production": true`. `mobile_token`, `random_token`, URL pembayaran, dan nomor telepon pelanggan tidak masuk log atau tabel audit `payment_links`.
 - Database dan berkas backup berisi data pribadi bila fitur pelanggan aktif: direktori backup berizin 700 milik `ayo`, dan backup tidak boleh disalin ke layanan pihak ketiga tanpa persetujuan pemilik.
 
 ### 8.1 Konkurensi dan skala (prinsip)
@@ -1284,6 +1400,10 @@ Test memakai `tests/mock_ayo.py` (server lokal yang meniru endpoint kalender, re
 | T38 | Pemetaan error AYO: `ayo_rejected` (422, pesan AYO), `ayo_auth_failed` (502), `ayo_no_access` (403); token AVM uji tidak muncul di log | M8 |
 | T39 | `GET /meta`: butuh kunci; `env`, `venue_id`, `fields_count`, dan saklar tulis sesuai mode/DB serve; tanpa kunci → 401 | M3/M8 |
 | T40 | Respons API mengirim `Cache-Control: no-store`, `X-Response-Time-Ms`, dan `X-AYO-Env`; `GET /fields` memuat `env` yang sama dengan `/meta` | M3/M5 |
+| T41 | Payment link baca: `GET /payment-links` memakai `venue_id`/tanggal/`start_from`; `phone` hanya bila `AYO_EXPOSE_CUSTOMER_CONTACT=true`; status lokal disegarkan dari daftar; rentang tanggal terbalik → 422 | M9 |
+| T42 | Payment link tulis: `AYO_PAYMENT_WRITE_ENABLED=false` → 403 tanpa memanggil AYO; tanpa `confirm` → 400; production tanpa izin/`confirm_production` → 403; `expired_in` tidak valid → 422 | M9 |
+| T43 | Nominal default dari `recommended-price`; `amount` eksplisit tidak memanggil `recommended-price`; body AYO memuat `payment_link_type` persis `"Hanya jadwal ini"`; `source_ref` kedua → `duplicate: true` tanpa panggilan AYO kedua | M9 |
+| T44 | Penolakan AYO "belum dilunasi" → `409 payment_link_pending`; `mobile_token`, `random_token`, URL pembayaran, dan telepon tidak muncul di log maupun kolom `raw` | M9 |
 
 Kriteria penerimaan per milestone:
 
@@ -1293,6 +1413,7 @@ Kriteria penerimaan per milestone:
 - **M5**: layanan hidup otomatis setelah `reboot`; `https://api.fitcitypadel.com/health` merespons; backup pertama terbentuk; uji 20 pemanggil bersamaan `/schedule/availability` memenuhi NFR-3; RAM total ≤ ~200 MB; token uji tidak ada di `journalctl`; T40 lulus.
 - **M6** (hanya setelah OD-9 dan OD-10 terjawab): T23 sampai T31 lulus; satu sinkronisasi penuh terhadap AYO asli atas persetujuan pemilik, dengan jumlah pelanggan tersimpan mendekati `total` dari AYO; batas `limit` yang diterima AYO dicatat (OD-11); `/health.customers` sehat; tidak ada data pribadi di `journalctl`.
 - **M8**: T34 sampai T39 lulus; uji terkontrol di **sandbox AYO** (satu update no-op dan satu create lapangan uji, atas persetujuan pemilik) berhasil; production hanya setelah OD-12 disetujui; token AVM tidak ada di `journalctl`.
+- **M9**: T41 sampai T44 lulus; uji sandbox terkontrol (satu reservasi uji + satu single link) atas persetujuan pemilik; `reservation_time_id` terverifikasi dengan bukti; production hanya setelah OD-13 dijelaskan dan disetujui; token/URL/random_token tidak ada di `journalctl`.
 
 ---
 

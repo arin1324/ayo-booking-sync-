@@ -1,6 +1,6 @@
 # PRD: AYO Booking Sync
 
-Versi: 1.2 (6 Desember 2026)
+Versi: 1.3 (6 Desember 2026) — payment link single: baca + buat (mock), gate terpisah.
 Pemilik produk: pemilik venue (pengguna proyek ini)
 Dokumen terkait: `AGENTS.md` (aturan kerja agen), `SPECS.md` (spesifikasi teknis)
 
@@ -78,7 +78,7 @@ Prioritas: **P0** wajib, **P1** penting, **P2** opsional.
 | FR-21 | `POST /fields/sync` menyegarkan salinan lokal tabel `fields` dari AYO (`field-list`). `GET /fields?detail=true` menampilkan kolom manajemen. Sesudah create/update, baris lokal disegarkan; bila penyegaran gagal, penulisan tetap dilaporkan berhasil (`synced:false`). | P1 |
 | FR-22 | Data lapangan yang tidak lagi muncul di AYO **tidak dihapus** dan tidak dinonaktifkan otomatis; hanya tidak diperbarui. | P0 |
 | FR-23 | Dashboard pemilik dapat **membuat** (`POST /bookings`), **membatalkan** (`POST /bookings/{order_detail_id}/cancel`), dan **mengubah/replace** (`POST /bookings/{order_detail_id}/replace`) booking lewat layanan ini, diteruskan ke **AYO Open API resmi**. Dimatikan secara bawaan (`AYO_WRITE_ENABLED=false`); production juga menuntut `confirm_production`. Slot bentrok ditolak dan `source_ref` mencegah dobel kirim (SPECS §3.7, §7.10). | P1 |
-| FR-24 | Dashboard pemilik dapat membuat **single payment link** untuk satu reservasi yang sudah ada lewat layanan ini. Nominal default dari `get-recommended-price` AYO, bukan `total_price` lokal. Akan dimatikan secara bawaan (`AYO_PAYMENT_WRITE_ENABLED=false`); multiple link belum termasuk. **Dashboard wajib memanggil API layanan ini dan tidak boleh terhubung langsung ke AYO.** | P1 |
+| FR-24 | Dashboard pemilik dapat membuat **single payment link** untuk satu reservasi yang sudah ada lewat layanan ini. Nominal default dari `get-recommended-price` AYO, bukan `total_price` lokal. Dimatikan secara bawaan (`AYO_PAYMENT_WRITE_ENABLED=false`); production juga menuntut `AYO_PAYMENT_ALLOW_PRODUCTION=true` + `confirm_production`. Multiple link belum termasuk. **Dashboard wajib memanggil API layanan ini dan tidak boleh terhubung langsung ke AYO.** | P1 |
 | FR-25 | Dashboard dapat membaca daftar payment link dan statusnya lewat layanan ini. `mobile_token`, `random_token`, URL pembayaran, dan `phone` pelanggan diperlakukan sebagai data sensitif (tidak masuk log; `phone` hanya bila diizinkan). | P1 |
 
 ## 6. Kebutuhan non-fungsional
@@ -107,7 +107,7 @@ Prioritas: **P0** wajib, **P1** penting, **P2** opsional.
 | M6 | Sinkronisasi daftar pelanggan dari AYO (`customer-lists`) dan pengayaan `GET /customer` (telepon dan email hanya bila diizinkan) | Test T23 sampai T31 lulus (selesai); sinkronisasi penuh terhadap AYO asli menunggu kunci tanda tangan dan persetujuan pemilik |
 | M7 (opsional) | **Migrasi sumber internal → Open API resmi AYO untuk production.** Sandbox Open API sudah teruji untuk booking (2026-11-28); Open API production belum (secret dan key belum diminta ke AYO). Customer belum tersedia di sandbox. Ditambah: penerima notifikasi (Notify Booking), ekspor Excel, migrasi ke PostgreSQL bila perlu. **Create/cancel/replace booking lewat API layanan ini sudah dikerjakan** (FR-23), sandbox lebih dulu | Ditentukan setelah M5 |
 | M8 | **Kelola data lapangan dari dashboard** lewat layanan ini (endpoint internal AYO `venue-owner/venue-field` + `field-list`), tabel `fields` lokal, gate tulis `AVM_*`. Diteruskan dari CRM/dashboard pemilik (lihat `docs/API_CRM.md`) | Test endpoint lulus (mock); uji terkontrol di sandbox AYO; production menunggu OD-12 |
-| M9 | **Single payment link dari dashboard** lewat layanan ini (endpoint internal AYO `venue-owner/payment-*`), hanya single link, tabel audit, gate `AYO_PAYMENT_WRITE_ENABLED=false`. **Dashboard tidak terhubung langsung ke AYO.** Multiple link dan pembatalan saat link kedaluwarsa menunggu keputusan pemilik (OD-13) | Test mock lulus; uji sandbox; production menunggu persetujuan |
+| M9 | **Single payment link dari dashboard** lewat layanan ini (endpoint internal AYO `venue-owner/payment-*`), hanya single link, tabel audit `payment_links`, gate `AYO_PAYMENT_WRITE_ENABLED=false`. **Dashboard tidak terhubung langsung ke AYO.** Multiple link dan pembatalan saat link kedaluwarsa menunggu keputusan pemilik (OD-13) | Mock lulus (baca + single link: 16 test endpoint + 4 test konfigurasi); uji sandbox belum; production menunggu persetujuan |
 
 Setiap milestone berakhir dengan laporan ke pemilik dan persetujuan sebelum lanjut.
 
@@ -157,7 +157,7 @@ Risiko:
 | OD-10 | Cara menghitung `signature` pada request `customer-lists`, hubungan `token`-nya dengan `mobile_token`, dan masa berlakunya | **Dijawab pemilik (2026-11-28): pola sama Open API resmi (HMAC-SHA512, dihitung ulang per halaman), token = `mobile_token` kalender, `limit` selalu 10.** Uji sandbox 2026-12-01: token valid, kunci dikonfirmasi sama dengan private key Open API sandbox, tetapi semua variasi urutan dan subset parameter ditolak `401`. Uji dihentikan; formula internal belum terkonfirmasi | M6 (validasi) |
 | OD-11 | Batas maksimum `limit`, dan arti `venue_id` | `venue_id` = **ID venue nyata (`3749`)**; `limit` **selalu 10** (observasi 2026-11-28) | M6 |
 | OD-12 | Bolehkah layanan ini **menulis data lapangan** ke AYO production (bukan sekadar sandbox), dan sejak kapan? | Sandbox diizinkan untuk uji terkontrol; production **belum** diaktifkan (`AVM_ALLOW_PRODUCTION=false`) sampai pemilik menyetujui | M8 production |
-| OD-13 | Alur bisnis payment link saat kedaluwarsa: apakah reservasi dibatalkan otomatis oleh AYO, siapa yang membatalkan, dan apakah link bisa dibatalkan/diperbarui? | **Menunggu penjelasan pemilik.** Single link disetujui; multiple link belum. Dashboard wajib lewat API layanan, bukan AYO langsung | M9 dan production |
+| OD-13 | Alur bisnis payment link saat kedaluwarsa: apakah reservasi dibatalkan otomatis oleh AYO, siapa yang membatalkan, dan apakah link bisa dibatalkan/diperbarui? | **Menunggu penjelasan pemilik.** Single link (baca + buat) sudah diimplementasikan dengan mock; multiple link belum. Dashboard wajib lewat API layanan, bukan AYO langsung | M9 production |
 
 Catatan observasi (2026-11-23, sinkronisasi nyata pertama):
 

@@ -5,17 +5,17 @@ dan agen/aplikasi lain. Semua endpoint, parameter, dan bentuk respons di sini
 diambil dari kode `app/api.py` dan sudah diuji dengan mock (`pytest`).
 
 - Versi layanan: `1.0.0` (lihat `GET /health` → `version`)
-- Versi dokumen: 1.3 — 6 Desember 2026 (menambah catatan rencana payment link
-  single; dashboard wajib lewat API layanan)
+- Versi dokumen: 1.4 — 6 Desember 2026 (menambah kontrak payment link
+  single: baca dan buat; gate tulis terpisah)
 - Dokumen terkait: `SPECS.md` (spesifikasi), `docs/RUNBOOK.md` (operasional),
   `docs/API_CRM.md` (kebutuhan dashboard), `docs/AYO_API_DOC.md` (dokumen
   vendor AYO — **rahasia**, tidak di-commit).
 
 > Dokumen ini **bukan** dokumentasi AYO. Layanan ini hanya perantara: membaca
 > kalender AYO, mengelola data lapangan lewat AVM, menulis booking lewat AYO
-> Open API resmi, dan (rencana) membuat single payment link lewat endpoint
-> internal AYO. **Dashboard tidak boleh memanggil AYO langsung**; semua akses
-> lewat API layanan ini.
+> Open API resmi, dan membuat single payment link lewat endpoint internal AYO.
+> **Dashboard tidak boleh memanggil AYO langsung**; semua akses lewat API
+> layanan ini.
 
 ---
 
@@ -229,6 +229,7 @@ curl -s -H "X-API-Key: $KUNCI" https://api.fitcitypadel.com/meta
   "window_days": 30,
   "booking_write_enabled": true,
   "field_write_enabled": false,
+  "payment_write_enabled": false,
   "fields_count": 9
 }
 ```
@@ -239,6 +240,7 @@ curl -s -H "X-API-Key: $KUNCI" https://api.fitcitypadel.com/meta
 | `venue_id` | Venue lingkungan aktif (sandbox `1330`, production `3749`) |
 | `booking_write_enabled` | `AYO_WRITE_ENABLED`; `false` → tombol tulis booking harus nonaktif |
 | `field_write_enabled` | `AVM_WRITE_ENABLED`; `false` → tombol kelola lapangan nonaktif |
+| `payment_write_enabled` | `AYO_PAYMENT_WRITE_ENABLED`; `false` → tombol buat payment link nonaktif |
 | `fields_count` | Jumlah lapangan di DB lingkungan aktif |
 
 Bila `/meta` tidak dapat dihubungi, dashboard **tidak boleh menebak mode**:
@@ -1068,23 +1070,136 @@ Peringatan penting untuk dashboard:
   pembatalan, untuk mengurangi risiko itu.
 - Slot booking yang sedang diganti dikecualikan dari cek bentrok.
 
-### 5.5 Payment link single (rencana, belum tersedia)
+### 5.5 Payment link single (`/payment-links`)
 
-Pembuatan **single payment link** akan tersedia lewat layanan ini, bukan lewat
+Pembuatan **single payment link** tersedia lewat layanan ini, bukan lewat
 panggilan langsung dashboard ke AYO.
 
-- **Belum diimplementasikan.** Jangan memakai endpoint payment link sebelum
-  kontraknya ditambahkan ke dokumen ini.
-- **Wajib:** dashboard/aplikasi pemilik tidak boleh terhubung langsung ke AYO.
-  `mobile_token` AYO tidak boleh diberikan, disimpan, atau dipakai di
-  dashboard/browser.
-- Cakupan awal hanya **single link**; multiple link belum termasuk.
-- Nominal default harus diambil dari harga rekomendasi AYO, bukan `total_price`
-  lokal yang sering placeholder.
-- Tulis payment link akan dimatikan secara bawaan
-  (`AYO_PAYMENT_WRITE_ENABLED=false`).
-- Alur pembatalan reservasi saat link kedaluwarsa masih menunggu keputusan
-  pemilik (PRD OD-13).
+> **Wajib:** dashboard/aplikasi pemilik tidak boleh terhubung langsung ke AYO.
+> `mobile_token` AYO tidak boleh diberikan, disimpan, atau dipakai di
+> dashboard/browser. Cakupan hanya **single link**; multiple belum termasuk.
+
+Semua endpoint di bawah memakai `X-API-Key` dan host/token AVM internal. Uji
+saat ini memakai mock; **belum** ada uji ke AYO asli.
+
+#### `GET /payment-links` — daftar link
+
+Query:
+
+| Nama | Wajib | Bawaan | Keterangan |
+|---|---|---|---|
+| `start_date` | tidak | hari ini (zona venue) | `YYYY-MM-DD` |
+| `end_date` | tidak | hari ini | `YYYY-MM-DD`, tidak boleh sebelum `start_date` |
+| `status` | tidak | `all` | Huruf/garis bawah, mis. `all` atau `PENDING` |
+| `start_from` | tidak | `0` | Offset paginasi |
+| `limit` | tidak | `10` | 1–50 |
+| `is_recurring_schedule` | tidak | `0` | `0`/`1` |
+
+Respons:
+
+```json
+{
+  "env": "sandbox",
+  "start_date": "2026-12-05", "end_date": "2026-12-05",
+  "status": "all", "start_from": 0, "limit": 10, "count": 1,
+  "links": [
+    {
+      "payment_link_id": 1951499, "transaction_number": "AVMDEV...",
+      "amount": 150000, "status": "PENDING", "transaction_status": "",
+      "is_dp": 0, "is_multiple": 0, "payment_name": "Latihan",
+      "note": "ERERE", "total_fields": 1, "total_slots": 1,
+      "venue_id": 3749, "transaction_date": "2026-12-05 15:48:48",
+      "expired_date": "2026-12-06 15:48:48", "created_at": "...",
+      "updated_at": "...", "url": "", "random_token": "...",
+      "phone": "62812..."
+    }
+  ]
+}
+```
+
+- `url` dan `random_token` **sensitif**; jangan di-log, jangan disimpan di
+  browser/log dashboard, dan jangan diteruskan ke pihak ketiga.
+- `phone` hanya muncul bila `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
+- Status lokal (`payment_links`) ikut diperbarui bila `payment_link_id` yang
+  sama muncul di daftar.
+
+#### `GET /payment-links/recommended-price` — nominal default
+
+Query: `reservation_time_id` (wajib), `is_recurring_schedule` (bawaan `0`).
+Respons memuat `field_price` (termasuk `price`, `field_id`, `date`,
+`start_time`, `end_time`) dan `add_on_prices`.
+
+#### `GET /payment-links/expiry-options` — masa berlaku
+
+Respons `{"env": "...", "options": [{"id": 6, "name": "1 Jam", "value": 1}, ...]}`,
+diurutkan menaik berdasarkan `value` (jam). Kirim `value`, bukan `id`.
+
+#### `GET /payment-links/tnc` — persetujuan TnC
+
+Respons `{"env": "...", "data": 1, "approved": true}`. `data = 0` berarti TnC
+venue belum disetujui.
+
+#### `POST /payment-links` — buat single link
+
+Body:
+
+```json
+{
+  "reservation_time_id": 1295911,
+  "expired_in": 24,
+  "amount": 150000,
+  "is_dp": 0,
+  "note": "opsional",
+  "source_ref": "ORDER-123",
+  "date": "2026-12-05",
+  "confirm": true
+}
+```
+
+| Nama | Wajib | Keterangan |
+|---|---|---|
+| `reservation_time_id` | ya | ID slot reservasi (bukan `booking_id`; petakan dengan bukti) |
+| `expired_in` | ya | Jam, 1–8760 |
+| `amount` | tidak | Bila kosong, diambil dari harga rekomendasi AYO |
+| `is_dp` | tidak | `0`/`1` |
+| `note` | tidak | Maks. 255 karakter |
+| `source_ref` | tidak | ID pesanan dashboard; mencegah dobel kirim |
+| `date` | tidak | `YYYY-MM-DD`, hanya untuk audit |
+| `confirm` | ya | Harus `true` |
+| `confirm_production` | production | Harus `true` bila `AYO_ENV=production` |
+
+Gate: `AYO_PAYMENT_WRITE_ENABLED=true` (bawaan `false`); production juga
+`AYO_PAYMENT_ALLOW_PRODUCTION=true`. Tanpa itu:
+
+- `403 write_disabled` — saklar tulis mati (AYO tidak dipanggil)
+- `400 confirm_required` — tanpa `"confirm": true`
+- `403 payment_production_disabled` — production belum disetujui
+- `403 confirm_production_required` — production tanpa `"confirm_production": true`
+
+Respons sukses:
+
+```json
+{
+  "saved": true, "action": "created", "duplicate": false,
+  "payment_link_id": 1951499, "reservation_time_id": 1295911,
+  "venue_id": 3749, "amount": 150000, "amount_source": "recommended",
+  "expired_in": 24, "expired_date": "2026-12-06 15:48:48",
+  "is_dp": 0, "payment_link_type": "Hanya jadwal ini", "status": "CREATED",
+  "source_ref": "ORDER-123", "booking_date": "2026-12-05",
+  "message": "Berhasil membuat link pembayaran"
+}
+```
+
+- `status: "CREATED"` = status lokal setelah create; AYO tidak mengembalikan
+  status. Nilai AYO (mis. `PENDING`) muncul setelah daftar link disegarkan.
+- `duplicate: true` bila `source_ref` sudah pernah ditulis; AYO tidak dipanggil
+  lagi dan hasil tersimpan dikembalikan.
+- `409 payment_link_pending` bila AYO menolak karena slot masih punya link
+  belum lunas (pesan AYO ditampilkan).
+- `422 recommended_price_unavailable` bila harga rekomendasi tidak berisi
+  nominal valid; isi `amount` eksplisit.
+- Payment link **tidak** membuat/membatalkan reservasi dan tidak mengubah
+  okupansi. Pembatalan saat link kedaluwarsa belum diotomatiskan (PRD OD-13).
 
 ---
 

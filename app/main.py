@@ -18,6 +18,7 @@ from .config import (
     load_config,
     mode_banner,
     openapi_banner,
+    payment_banner,
 )
 
 # Layanan systemd memakai environment nyata (/etc/ayo-sync/env), bukan .env.
@@ -33,5 +34,6 @@ _log.info("%s", mode_banner(_config))
 _log.info("%s", calendar_banner(_config))
 _log.info("%s", openapi_banner(_config))
 _log.info("%s", avm_banner(_config))
+_log.info("%s", payment_banner(_config))
 
 app = create_app(_config)

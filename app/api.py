@@ -38,6 +38,7 @@ from .ayo_avm import (
 )
 from .ayo_client import AuthError, AyoClient, AyoError, FetchError, TokenFile
 from .ayo_openapi import OpenApiClient
+from .ayo_payment import PaymentLinkClient, SINGLE_LINK_TYPE
 from .ayo_customer import CustomerClient
 from .config import AVM_VENUE_IDS, Config, USER_IDS
 from .crm import register_crm_routes
@@ -988,6 +989,402 @@ def _record_booking_write(
             )
 
 
+# --------------------------------------------------------------------------
+# Payment link single lewat endpoint internal AYO (M9)
+# --------------------------------------------------------------------------
+
+# Field daftar link yang diteruskan ke dashboard. ``random_token`` dan ``url``
+# sensitif, tetapi dashboard perlu keduanya untuk mengirim tautan. Keduanya
+# TIDAK pernah di-log dan TIDAK disimpan ke tabel audit.
+_PAYMENT_LIST_FIELDS = (
+    "transaction_number",
+    "amount",
+    "status",
+    "transaction_status",
+    "is_dp",
+    "is_multiple",
+    "payment_name",
+    "note",
+    "total_fields",
+    "total_slots",
+    "venue_id",
+    "transaction_date",
+    "expired_date",
+    "created_at",
+    "updated_at",
+    "url",
+    "random_token",
+)
+
+
+def _payment_link_item(
+    item: dict[str, Any], *, expose_contact: bool
+) -> dict[str, Any]:
+    """Ringkas satu item daftar; nomor telepon hanya bila diizinkan (§4.3)."""
+
+    result: dict[str, Any] = {"payment_link_id": item.get("id")}
+    for key in _PAYMENT_LIST_FIELDS:
+        result[key] = item.get(key)
+    if expose_contact:
+        result["phone"] = item.get("phone")
+    return result
+
+
+def _new_payment_client(cfg: Config) -> PaymentLinkClient:
+    return PaymentLinkClient(
+        base_url=cfg.avm_base_url,
+        token_provider=TokenFile(cfg.avm_token_file).read,
+        venue_id=cfg.avm_venue_id,
+        timeout=cfg.avm_write_timeout,
+    )
+
+
+def _payment_list_blocking(
+    cfg: Config,
+    start_date: str,
+    end_date: str,
+    status: str,
+    start_from: int,
+    limit: int,
+    is_recurring_schedule: int,
+) -> list[dict[str, Any]]:
+    client = _new_payment_client(cfg)
+    try:
+        return client.list_links(
+            start_date=start_date,
+            end_date=end_date,
+            status=status,
+            start_from=start_from,
+            limit=limit,
+            is_recurring_schedule=is_recurring_schedule,
+        )
+    finally:
+        client.close()
+
+
+def _payment_recommended_blocking(
+    cfg: Config, reservation_time_id: int, is_recurring_schedule: int
+) -> dict[str, Any]:
+    client = _new_payment_client(cfg)
+    try:
+        return client.recommended_price(
+            reservation_time_id,
+            is_recurring_schedule=is_recurring_schedule,
+        )
+    finally:
+        client.close()
+
+
+def _payment_expiry_blocking(cfg: Config) -> list[dict[str, Any]]:
+    client = _new_payment_client(cfg)
+    try:
+        return client.expiry_options()
+    finally:
+        client.close()
+
+
+def _payment_tnc_blocking(cfg: Config) -> int:
+    client = _new_payment_client(cfg)
+    try:
+        return client.check_tnc()
+    finally:
+        client.close()
+
+
+def _payment_create_blocking(
+    cfg: Config,
+    reservation_time_id: int,
+    amount: int,
+    expired_in: int,
+    is_dp: int,
+    note: str,
+) -> dict[str, Any]:
+    client = _new_payment_client(cfg)
+    try:
+        return client.create_single(
+            reservation_time_id=reservation_time_id,
+            amount=amount,
+            expired_in=expired_in,
+            is_dp=is_dp,
+            note=note,
+        )
+    finally:
+        client.close()
+
+
+def _payment_http_error(exc: Exception) -> HTTPException:
+    """Petakan error payment link; penolakan "belum dilunasi" menjadi 409."""
+
+    if isinstance(exc, AvmPayloadError):
+        message = exc.safe_message or "Permintaan ditolak AYO."
+        lowered = message.lower()
+        if "payment link" in lowered and (
+            "belum dilunasi" in lowered or "pending" in lowered
+        ):
+            return HTTPException(
+                status_code=409,
+                detail={"code": "payment_link_pending", "message": message},
+            )
+        return HTTPException(
+            status_code=422,
+            detail={"code": "ayo_rejected", "message": message},
+        )
+    if isinstance(exc, AvmError) and not isinstance(
+        exc, (AvmAuthError, AvmAccessError, AvmPayloadError)
+    ):
+        code = str(exc)
+        if code.startswith("http_4"):
+            return HTTPException(
+                status_code=422,
+                detail={
+                    "code": "ayo_rejected",
+                    "message": "Permintaan payment link ditolak AYO (validasi).",
+                },
+            )
+    return _avm_http_error(exc)
+
+
+def _require_payment_read(cfg: Config) -> None:
+    if not cfg.avm_base_url or not cfg.avm_token_file:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "ayo_not_configured",
+                "message": "Host/token AYO belum dikonfigurasi.",
+            },
+        )
+
+
+def _require_payment_write(cfg: Config, payload: dict[str, Any]) -> None:
+    """Pengaman berlapis untuk membuat single payment link."""
+    if not cfg.payment_write_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "write_disabled",
+                "message": (
+                    "Tulis payment link dimatikan "
+                    "(AYO_PAYMENT_WRITE_ENABLED=false)."
+                ),
+            },
+        )
+    if payload.get("confirm") is not True:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "confirm_required",
+                "message": 'Sertakan "confirm": true untuk membuat payment link.',
+            },
+        )
+    if cfg.env == "production" and not cfg.payment_allow_production:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "payment_production_disabled",
+                "message": (
+                    "Tulis payment link production belum disetujui pemilik "
+                    "(AYO_PAYMENT_ALLOW_PRODUCTION=false)."
+                ),
+            },
+        )
+    if cfg.env == "production" and payload.get("confirm_production") is not True:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "confirm_production_required",
+                "message": 'Mode production: sertakan "confirm_production": true.',
+            },
+        )
+    _require_payment_read(cfg)
+
+
+def _payment_int(
+    payload: dict[str, Any],
+    name: str,
+    *,
+    minimum: int,
+    maximum: int | None = None,
+    default: int | None = None,
+) -> int | None:
+    value = payload.get(name, default)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise _invalid_parameter(
+            f"Parameter '{name}' harus bilangan bulat."
+        )
+    if value < minimum or (maximum is not None and value > maximum):
+        bounds = f"minimal {minimum}"
+        if maximum is not None:
+            bounds += f" dan maksimal {maximum}"
+        raise _invalid_parameter(f"Parameter '{name}' {bounds}.")
+    return value
+
+
+def _validate_payment_create(payload: dict[str, Any]) -> dict[str, Any]:
+    """Validasi body create payment link; kembalikan nilai ternormalisasi."""
+
+    reservation_time_id = _payment_int(
+        payload, "reservation_time_id", minimum=1
+    )
+    if reservation_time_id is None:
+        raise _invalid_parameter("Parameter 'reservation_time_id' wajib diisi.")
+    expired_in = _payment_int(
+        payload, "expired_in", minimum=1, maximum=8760
+    )
+    if expired_in is None:
+        raise _invalid_parameter("Parameter 'expired_in' wajib diisi (jam).")
+    amount = _payment_int(payload, "amount", minimum=1)
+    is_dp_raw = payload.get("is_dp", 0)
+    if isinstance(is_dp_raw, bool):
+        is_dp = 1 if is_dp_raw else 0
+    elif isinstance(is_dp_raw, int) and is_dp_raw in (0, 1):
+        is_dp = is_dp_raw
+    else:
+        raise _invalid_parameter("Parameter 'is_dp' harus 0 atau 1.")
+    note_raw = payload.get("note")
+    if note_raw is None:
+        note_raw = ""
+    if not isinstance(note_raw, str) or len(note_raw) > 255:
+        raise _invalid_parameter("Parameter 'note' maksimal 255 karakter.")
+    source_ref_raw = payload.get("source_ref")
+    source_ref: str | None = None
+    if source_ref_raw is not None:
+        if not isinstance(source_ref_raw, str) or not source_ref_raw.strip():
+            raise _invalid_parameter("Parameter 'source_ref' harus teks.")
+        source_ref = source_ref_raw.strip()
+        if len(source_ref) > 120:
+            raise _invalid_parameter("Parameter 'source_ref' maksimal 120 karakter.")
+    booking_date: str | None = None
+    date_raw = payload.get("date")
+    if date_raw is not None:
+        if not isinstance(date_raw, str) or not date_raw.strip():
+            raise _invalid_parameter("Parameter 'date' harus berformat YYYY-MM-DD.")
+        booking_date = _parse_date(date_raw.strip(), "date").isoformat()
+    return {
+        "reservation_time_id": reservation_time_id,
+        "expired_in": expired_in,
+        "amount": amount,
+        "is_dp": is_dp,
+        "note": note_raw,
+        "source_ref": source_ref,
+        "booking_date": booking_date,
+    }
+
+
+def _payment_link_by_source(
+    provider: db.Database, tenant_id: int, source_ref: str | None
+) -> Any:
+    if not source_ref:
+        return None
+    return provider.conn().execute(
+        "SELECT * FROM payment_links WHERE tenant_id = ? AND source_ref = ? "
+        "ORDER BY created_at DESC LIMIT 1",
+        (tenant_id, source_ref),
+    ).fetchone()
+
+
+def _payment_booking_hint(
+    provider: db.Database, tenant_id: int, reservation_time_id: int
+) -> Any:
+    """Cari baris booking lokal dengan ``booking_id`` yang sama (petunjuk saja).
+
+    Pemetaan ``reservation_time_id`` = ``booking_id`` **belum diverifikasi**;
+    hasil hanya dipakai untuk mengisi tanggal audit, bukan untuk menolak.
+    """
+
+    return provider.conn().execute(
+        "SELECT booking_date FROM bookings WHERE tenant_id = ? "
+        "AND source = 'reservation' AND booking_id = ? LIMIT 1",
+        (tenant_id, reservation_time_id),
+    ).fetchone()
+
+
+def _record_payment_link(
+    provider: db.Database,
+    lock: threading.Lock,
+    *,
+    tenant_id: int,
+    payment_link_id: int,
+    reservation_time_id: int,
+    source_ref: str | None,
+    amount: int,
+    expired_in: int,
+    status: str,
+    expired_date: str | None,
+    booking_date: str | None,
+    raw: str,
+) -> None:
+    """Simpan jejak payment link (idempoten per ``payment_link_id``)."""
+
+    ts = clock.utc_iso()
+    with lock:
+        conn = provider.conn()
+        with conn:
+            conn.execute(
+                "INSERT INTO payment_links (tenant_id, payment_link_id, "
+                "reservation_time_id, order_detail_id, source_ref, amount, "
+                "expired_in, status, expired_date, booking_date, created_at, "
+                "updated_at, raw) "
+                "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(tenant_id, payment_link_id) DO UPDATE SET "
+                "reservation_time_id = excluded.reservation_time_id, "
+                "source_ref = excluded.source_ref, "
+                "amount = excluded.amount, "
+                "expired_in = excluded.expired_in, "
+                "status = excluded.status, "
+                "expired_date = excluded.expired_date, "
+                "booking_date = excluded.booking_date, "
+                "updated_at = excluded.updated_at, "
+                "raw = excluded.raw",
+                (
+                    tenant_id,
+                    payment_link_id,
+                    reservation_time_id,
+                    source_ref,
+                    amount,
+                    expired_in,
+                    status,
+                    expired_date,
+                    booking_date,
+                    ts,
+                    ts,
+                    raw,
+                ),
+            )
+
+
+def _sync_payment_link_statuses(
+    provider: db.Database,
+    lock: threading.Lock,
+    tenant_id: int,
+    items: list[dict[str, Any]],
+) -> None:
+    """Perbarui status lokal dari daftar AYO (hanya ID yang sudah tercatat)."""
+
+    rows = [
+        (
+            str(item.get("status") or "UNKNOWN"),
+            clock.utc_iso(),
+            tenant_id,
+            item.get("id"),
+        )
+        for item in items
+        if isinstance(item.get("id"), int)
+        and not isinstance(item.get("id"), bool)
+    ]
+    if not rows:
+        return
+    with lock:
+        conn = provider.conn()
+        with conn:
+            conn.executemany(
+                "UPDATE payment_links SET status = ?, updated_at = ? "
+                "WHERE tenant_id = ? AND payment_link_id = ?",
+                rows,
+            )
+
+
 async def _call_cancel(
     cfg: Config, order_detail_id: int, *, sem: asyncio.Semaphore | None = None
 ) -> dict[str, Any]:
@@ -1627,6 +2024,7 @@ def create_app(
             "window_days": app_cfg.window_days,
             "booking_write_enabled": app_cfg.write_enabled,
             "field_write_enabled": app_cfg.avm_write_enabled,
+            "payment_write_enabled": app_cfg.payment_write_enabled,
             "fields_count": fields_count,
         }
 
@@ -2283,6 +2681,290 @@ def create_app(
             "created": created,
             "duplicate": False,
             "refreshed": refreshed,
+        }
+
+    # --- /payment-links (baca + single link, M9) --------------------------
+    @app.get("/payment-links", dependencies=[Depends(require_api_key)])
+    async def payment_links(
+        request: Request,
+        start_date: str | None = Query(default=None),
+        end_date: str | None = Query(default=None),
+        status: str = Query(default="all"),
+        start_from: int = Query(default=0, ge=0),
+        limit: int = Query(default=10, ge=1, le=50),
+        is_recurring_schedule: int = Query(default=0, ge=0, le=1),
+    ) -> Any:
+        """Daftar payment link venue (baca saja, endpoint internal AYO)."""
+
+        app_cfg: Config = request.app.state.cfg
+        _require_payment_read(app_cfg)
+        today = clock.venue_today().isoformat()
+        start = _parse_date((start_date or today).strip(), "start_date").isoformat()
+        end = _parse_date((end_date or today).strip(), "end_date").isoformat()
+        if start > end:
+            raise _invalid_parameter(
+                "Parameter 'start_date' tidak boleh setelah 'end_date'."
+            )
+        status_value = status.strip() or "all"
+        if not re.fullmatch(r"[A-Za-z_]{1,32}", status_value):
+            raise _invalid_parameter("Parameter 'status' tidak valid.")
+        try:
+            async with request.app.state.ayo_sem:
+                items = await db.run_blocking(
+                    _payment_list_blocking,
+                    app_cfg,
+                    start,
+                    end,
+                    status_value,
+                    start_from,
+                    limit,
+                    is_recurring_schedule,
+                )
+        except AyoError as exc:
+            raise _payment_http_error(exc) from None
+        await db.run_blocking(
+            _sync_payment_link_statuses,
+            request.app.state.db,
+            request.app.state.write_lock,
+            app_cfg.tenant_id,
+            items,
+        )
+        return {
+            "env": app_cfg.env,
+            "start_date": start,
+            "end_date": end,
+            "status": status_value,
+            "start_from": start_from,
+            "limit": limit,
+            "count": len(items),
+            "links": [
+                _payment_link_item(
+                    item, expose_contact=app_cfg.expose_customer_contact
+                )
+                for item in items
+            ],
+        }
+
+    @app.get(
+        "/payment-links/recommended-price",
+        dependencies=[Depends(require_api_key)],
+    )
+    async def payment_recommended_price(
+        request: Request,
+        reservation_time_id: int = Query(ge=1),
+        is_recurring_schedule: int = Query(default=0, ge=0, le=1),
+    ) -> Any:
+        """Harga rekomendasi AYO untuk satu slot (nominal default link)."""
+
+        app_cfg: Config = request.app.state.cfg
+        _require_payment_read(app_cfg)
+        try:
+            async with request.app.state.ayo_sem:
+                data = await db.run_blocking(
+                    _payment_recommended_blocking,
+                    app_cfg,
+                    reservation_time_id,
+                    is_recurring_schedule,
+                )
+        except AyoError as exc:
+            raise _payment_http_error(exc) from None
+        return {
+            "env": app_cfg.env,
+            "reservation_time_id": reservation_time_id,
+            **data,
+        }
+
+    @app.get(
+        "/payment-links/expiry-options",
+        dependencies=[Depends(require_api_key)],
+    )
+    async def payment_expiry_options(request: Request) -> Any:
+        """Opsi masa berlaku link (jam), diurutkan dari yang terpendek."""
+
+        app_cfg: Config = request.app.state.cfg
+        _require_payment_read(app_cfg)
+        try:
+            async with request.app.state.ayo_sem:
+                options = await db.run_blocking(_payment_expiry_blocking, app_cfg)
+        except AyoError as exc:
+            raise _payment_http_error(exc) from None
+        options.sort(
+            key=lambda item: item.get("value")
+            if isinstance(item.get("value"), int)
+            and not isinstance(item.get("value"), bool)
+            else 0
+        )
+        return {"env": app_cfg.env, "options": options}
+
+    @app.get("/payment-links/tnc", dependencies=[Depends(require_api_key)])
+    async def payment_tnc(request: Request) -> Any:
+        """Status persetujuan TnC payment link venue."""
+
+        app_cfg: Config = request.app.state.cfg
+        _require_payment_read(app_cfg)
+        try:
+            async with request.app.state.ayo_sem:
+                value = await db.run_blocking(_payment_tnc_blocking, app_cfg)
+        except AyoError as exc:
+            raise _payment_http_error(exc) from None
+        return {"env": app_cfg.env, "data": value, "approved": value == 1}
+
+    @app.post("/payment-links", dependencies=[Depends(require_api_key)])
+    async def create_payment_link(request: Request) -> Any:
+        """Buat **single** payment link untuk reservasi yang sudah ada.
+
+        Nominal default diambil dari harga rekomendasi AYO, bukan
+        ``total_price`` lokal. Tidak membuat/membatalkan reservasi.
+        """
+
+        app_cfg: Config = request.app.state.cfg
+        payload = await _read_json_object(request)
+        _require_payment_write(app_cfg, payload)
+        values = _validate_payment_create(payload)
+        source_ref = values["source_ref"]
+
+        existing = await db.run_blocking(
+            _payment_link_by_source,
+            request.app.state.db,
+            app_cfg.tenant_id,
+            source_ref,
+        )
+        if existing is not None:
+            return {
+                "saved": True,
+                "action": "created",
+                "duplicate": True,
+                "payment_link_id": existing["payment_link_id"],
+                "reservation_time_id": existing["reservation_time_id"],
+                "amount": existing["amount"],
+                "expired_in": existing["expired_in"],
+                "expired_date": existing["expired_date"],
+                "status": existing["status"],
+                "source_ref": existing["source_ref"],
+                "booking_date": existing["booking_date"],
+            }
+
+        amount = values["amount"]
+        amount_source = "explicit"
+        if amount is None:
+            try:
+                async with request.app.state.ayo_sem:
+                    recommended = await db.run_blocking(
+                        _payment_recommended_blocking,
+                        app_cfg,
+                        values["reservation_time_id"],
+                        0,
+                    )
+            except AyoError as exc:
+                raise _payment_http_error(exc) from None
+            field_price = recommended.get("field_price")
+            price = (
+                field_price.get("price")
+                if isinstance(field_price, dict)
+                else None
+            )
+            if (
+                isinstance(price, bool)
+                or not isinstance(price, int)
+                or price <= 0
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "recommended_price_unavailable",
+                        "message": (
+                            "Harga rekomendasi AYO tidak tersedia; "
+                            "isi 'amount' secara eksplisit."
+                        ),
+                    },
+                )
+            amount = price
+            amount_source = "recommended"
+
+        try:
+            async with request.app.state.ayo_sem:
+                result = await db.run_blocking(
+                    _payment_create_blocking,
+                    app_cfg,
+                    values["reservation_time_id"],
+                    amount,
+                    values["expired_in"],
+                    values["is_dp"],
+                    values["note"],
+                )
+        except AyoError as exc:
+            raise _payment_http_error(exc) from None
+
+        data = result["data"]
+        payment_link_id = data.get("payment_link_id")
+        if isinstance(payment_link_id, bool) or not isinstance(
+            payment_link_id, int
+        ):
+            raise HTTPException(
+                status_code=502,
+                detail={
+                    "code": "ayo_invalid_response",
+                    "message": "AYO tidak mengembalikan payment_link_id.",
+                },
+            )
+
+        booking_hint = await db.run_blocking(
+            _payment_booking_hint,
+            request.app.state.db,
+            app_cfg.tenant_id,
+            values["reservation_time_id"],
+        )
+        booking_date = values["booking_date"] or (
+            booking_hint["booking_date"] if booking_hint is not None else None
+        )
+        expired_date = data.get("expired_date")
+        audit_raw = json.dumps(
+            {
+                "reservation_time_id": values["reservation_time_id"],
+                "amount": amount,
+                "amount_source": amount_source,
+                "expired_in": values["expired_in"],
+                "is_dp": values["is_dp"],
+                "note": values["note"],
+                "source_ref": source_ref,
+                "payment_link_type": SINGLE_LINK_TYPE,
+                "payment_link_id": payment_link_id,
+                "expired_date": expired_date,
+            },
+            ensure_ascii=False,
+        )
+        await db.run_blocking(
+            _record_payment_link,
+            request.app.state.db,
+            request.app.state.write_lock,
+            tenant_id=app_cfg.tenant_id,
+            payment_link_id=payment_link_id,
+            reservation_time_id=values["reservation_time_id"],
+            source_ref=source_ref,
+            amount=amount,
+            expired_in=values["expired_in"],
+            status="CREATED",
+            expired_date=expired_date if isinstance(expired_date, str) else None,
+            booking_date=booking_date,
+            raw=audit_raw,
+        )
+        return {
+            "saved": True,
+            "action": "created",
+            "duplicate": False,
+            "payment_link_id": payment_link_id,
+            "reservation_time_id": values["reservation_time_id"],
+            "venue_id": data.get("venue_id"),
+            "amount": amount,
+            "amount_source": amount_source,
+            "expired_in": values["expired_in"],
+            "expired_date": expired_date,
+            "is_dp": values["is_dp"],
+            "payment_link_type": SINGLE_LINK_TYPE,
+            "status": "CREATED",
+            "source_ref": source_ref,
+            "booking_date": booking_date,
+            "message": result["body"].get("message"),
         }
 
     # --- /schedule -------------------------------------------------------

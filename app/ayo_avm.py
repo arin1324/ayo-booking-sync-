@@ -323,54 +323,64 @@ class AvmClient:
 
     @staticmethod
     def _parse(response: httpx.Response) -> dict[str, Any]:
-        status = response.status_code
-        if status in (401, 403):
-            raise AvmAuthError(f"http_{status}")
+        return parse_avm_response(response)
 
-        try:
-            body = response.json()
-        except ValueError:
-            content_type = response.headers.get("content-type", "")
-            text = response.text[:1000]
-            lowered = text.lower()
-            if "failed to decode data from file" in lowered:
-                raise AvmPayloadError(
-                    "File gambar tidak valid atau tidak dapat dibaca AVM."
-                ) from None
-            if "wajib upload gambar" in lowered:
-                raise AvmPayloadError("Wajib upload gambar.") from None
-            raise AvmError(
-                f"invalid_json_http_{status}_{content_type}"
+
+def parse_avm_response(response: httpx.Response) -> dict[str, Any]:
+    """Validasi respons AVM/AYO internal dan petakan error dengan aman.
+
+    Dipakai bersama oleh klien lapangan (AVM) dan klien payment link karena
+    keduanya memakai host, token, dan pola status yang sama.
+    """
+
+    status = response.status_code
+    if status in (401, 403):
+        raise AvmAuthError(f"http_{status}")
+
+    try:
+        body = response.json()
+    except ValueError:
+        content_type = response.headers.get("content-type", "")
+        text = response.text[:1000]
+        lowered = text.lower()
+        if "failed to decode data from file" in lowered:
+            raise AvmPayloadError(
+                "File gambar tidak valid atau tidak dapat dibaca AVM."
             ) from None
+        if "wajib upload gambar" in lowered:
+            raise AvmPayloadError("Wajib upload gambar.") from None
+        raise AvmError(
+            f"invalid_json_http_{status}_{content_type}"
+        ) from None
 
-        if not isinstance(body, dict):
-            raise AvmError("invalid_body")
+    if not isinstance(body, dict):
+        raise AvmError("invalid_body")
 
-        if status != 200:
-            raise AvmError(f"http_{status}")
+    if status != 200:
+        raise AvmError(f"http_{status}")
 
-        code = body_status_code(body)
-        message = str(body.get("message") or "")
-        lowered = message.lower()
-        if "hak akses" in lowered:
-            # Token sah, tetapi tidak punya akses ke venue tsb (status 201).
-            raise AvmAccessError("no_venue_access")
-        if "credential" in lowered or "token" in lowered:
-            raise AvmAuthError("token_rejected")
-        if code in (401, 403):
-            # Body 401/403 dengan pesan bisnis (mis. "Tidak dapat menghapus
-            # lapangan karena masih memiliki jadwal aktif") bukan auth error.
-            if message and lowered not in (
-                "forbidden",
-                "unauthorized",
-                "unauthenticated",
-            ):
-                raise AvmPayloadError(message)
-            raise AvmAuthError(f"body_{code}")
-        # AVM memakai ``error:false`` + ``status_code:201`` untuk penolakan
-        # (mis. "Wajib Upload Gambar", "Terjadi kesalahan dengan sistem"),
-        # jadi sukses HANYA bila ``error`` bukan true dan status 200.
-        if body.get("error") is True or (code is not None and code != 200):
-            raise AvmPayloadError(message or "rejected")
+    code = body_status_code(body)
+    message = str(body.get("message") or "")
+    lowered = message.lower()
+    if "hak akses" in lowered:
+        # Token sah, tetapi tidak punya akses ke venue tsb (status 201).
+        raise AvmAccessError("no_venue_access")
+    if "credential" in lowered or "token" in lowered:
+        raise AvmAuthError("token_rejected")
+    if code in (401, 403):
+        # Body 401/403 dengan pesan bisnis (mis. "Tidak dapat menghapus
+        # lapangan karena masih memiliki jadwal aktif") bukan auth error.
+        if message and lowered not in (
+            "forbidden",
+            "unauthorized",
+            "unauthenticated",
+        ):
+            raise AvmPayloadError(message)
+        raise AvmAuthError(f"body_{code}")
+    # AVM memakai ``error:false`` + ``status_code:201`` untuk penolakan
+    # (mis. "Wajib Upload Gambar", "Terjadi kesalahan dengan sistem"),
+    # jadi sukses HANYA bila ``error`` bukan true dan status 200.
+    if body.get("error") is True or (code is not None and code != 200):
+        raise AvmPayloadError(message or "rejected")
 
-        return body
+    return body
