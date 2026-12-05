@@ -90,7 +90,9 @@ def build_specific(field_id: int, venue_id: int) -> list[dict[str, Any]]:
     ]
 
 
-def common_pairs(field: dict[str, Any], token: str) -> list[tuple[str, str]]:
+def common_pairs(
+    field: dict[str, Any], token: str, *, minimal: bool = False
+) -> list[tuple[str, str]]:
     pairs: list[tuple[str, str]] = []
     pairs.append(("field_id", str(field["field_id"])))
     pairs.append(("venue_id", str(field.get("venue_id") or 1330)))
@@ -98,7 +100,8 @@ def common_pairs(field: dict[str, Any], token: str) -> list[tuple[str, str]]:
     pairs.append(("description", str(field.get("description") or "")))
     pairs.append(("sport_ids", json.dumps(field.get("sport_ids") or [12])))
     pairs.append(("field_type", str(field.get("field_type") or "")))
-    pairs.append(("field_mat_type", str(field.get("field_mat_type") or "")))
+    if field.get("field_mat_type") or not minimal:
+        pairs.append(("field_mat_type", str(field.get("field_mat_type") or "")))
     pairs.append(("duration_per_session", str(field.get("session_duration") or 60)))
     pairs.append(("base_price", str(field.get("base_price") or 0)))
     pairs.append(("strike_price", str(field.get("strike_price") or 0)))
@@ -112,13 +115,14 @@ def common_pairs(field: dict[str, Any], token: str) -> list[tuple[str, str]]:
         pairs.append((f"ordered_network_images[{index}][order]", str(index + 1)))
         pairs.append((f"ordered_network_images[{index}][id]", str(image_id)))
     pairs.append(("mobile_token", token))
-    pairs.append(("special_notes", str(field.get("special_notes") or "")))
+    if field.get("special_notes") or not minimal:
+        pairs.append(("special_notes", str(field.get("special_notes") or "")))
     return pairs
 
 
 def post(
     *, base_url: str, token: str, pairs: list[tuple[str, str]]
-) -> tuple[int, str]:
+) -> tuple[int, str, Any]:
     url = f"{base_url.rstrip('/')}{AVM_FIELD_PATH}?signature="
     headers = {
         "Accept": "application/json",
@@ -132,8 +136,18 @@ def post(
         body = response.json()
         message = str(body.get("message") or "")
     except ValueError:
-        message = response.text[:200]
-    return response.status_code, message
+        body = response.text[:300]
+        message = str(body)
+    return response.status_code, message, body
+
+
+def _redacted(pairs: list[tuple[str, str]]) -> str:
+    lines = []
+    for key, value in pairs:
+        if key == "mobile_token":
+            value = "***"
+        lines.append(f"    {key} = {value[:120]}")
+    return "\n".join(lines)
 
 
 def main() -> int:
@@ -166,34 +180,36 @@ def main() -> int:
     field = dict(detail)
     field["field_id"] = args.field
     field.setdefault("venue_id", 1330)
+    print(
+        "[field] description={!r} field_type={!r} field_mat_type={!r} "
+        "special_notes={!r} image_ids={}".format(
+            field.get("description"),
+            field.get("field_type"),
+            field.get("field_mat_type"),
+            field.get("special_notes"),
+            field.get("image_ids"),
+        )
+    )
 
     specific = build_specific(args.field, int(field.get("venue_id") or 1330))
-    base_pairs = common_pairs(field, token)
 
-    # Variant A: specific_prices sebagai satu string JSON.
-    pairs_json = base_pairs + [("specific_prices", json.dumps(specific))]
-    status, message = post(
-        base_url=avm_base, token=token, pairs=pairs_json
-    )
-    print(f"[json]    status={status} message={message!r}")
+    def run(label: str, pairs: list[tuple[str, str]]) -> None:
+        status, message, body = post(base_url=avm_base, token=token, pairs=pairs)
+        print(f"[{label}] status={status} message={message!r}")
+        print(f"    body={json.dumps(body, ensure_ascii=False)[:400]}")
 
-    # Variant B: specific_prices berindeks.
-    pairs_nested = base_pairs + []
-    _add_nested(pairs_nested, "specific_prices", specific)
-    status, message = post(
-        base_url=avm_base, token=token, pairs=pairs_nested
-    )
-    print(f"[nested]  status={status} message={message!r}")
+    full = common_pairs(field, token)
+    minimal = common_pairs(field, token, minimal=True)
 
-    # Pulihkan ke kosong memakai encoding yang berhasil (coba nested lalu json).
-    for label, pairs in (
-        ("nested", base_pairs + [("specific_prices", "[]")]),
-        ("json", base_pairs + [("specific_prices", "[]")]),
-    ):
-        status, message = post(base_url=avm_base, token=token, pairs=pairs)
-        print(f"[restore-{label}] status={status} message={message!r}")
-        if status == 200:
-            break
+    # Lengkap vs minimal (tanpa field_mat_type/special_notes kosong).
+    run("full-json", full + [("specific_prices", json.dumps(specific))])
+    run("minimal-json", minimal + [("specific_prices", json.dumps(specific))])
+    nested = minimal + []
+    _add_nested(nested, "specific_prices", specific)
+    run("minimal-nested", nested)
+
+    # Pulihkan ke kosong.
+    run("restore-json", minimal + [("specific_prices", "[]")])
     print("SELESAI. Kirim keluaran ini.")
     return 0
 
