@@ -660,6 +660,49 @@ file pada part `images[0]`, `images[1]`, ...; update dengan file baru memakai
 `multipart/form-data` (upload gambar baru saat update **belum diuji** ke AVM
 asli).
 
+Bentuk `holiday_prices` (contoh dari AVM):
+
+```json
+[
+  {
+    "field_id": 1669,
+    "venue_id": 1330,
+    "is_deleted_all": false,
+    "holiday_price_data": [
+      {
+        "title": "Harga Libur",
+        "duration": 60,
+        "price": "150.000",
+        "strike_price": "250.000",
+        "holiday_price_history_id": 0,
+        "times": [
+          {
+            "duration": 60,
+            "price": 150000,
+            "strike_price": 250000,
+            "start_time": "00:00",
+            "end_time": "00:00"
+          }
+        ],
+        "time_slots": [
+          {
+            "day": "Senin",
+            "is_open": true,
+            "hours": [{"start": "08:00", "end": "21:00"}]
+          },
+          {"day": "Selasa", "is_open": false}
+        ]
+      }
+    ]
+  }
+]
+```
+
+Layanan mengubah struktur itu menjadi kunci form berindeks, mis.
+`holiday_prices[0][holiday_price_data][0][title]` dan
+`holiday_prices[0][holiday_price_data][0][time_slots][0][hours][0][start]`.
+`specific_prices` tetap dikirim sebagai **satu string JSON**.
+
 Harga dikirim sebagai **bilangan bulat rupiah** (contoh `150000`, bukan
 `"Rp150.000"`). Pada `multipart/form-data`, `specific_prices`/`holiday_prices`
 dikirim sebagai **string JSON**, bukan `specific_prices[0][...]`. Bentuk tiap

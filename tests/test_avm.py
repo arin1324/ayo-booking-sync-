@@ -99,6 +99,67 @@ def test_build_field_form_writes_holiday_boolean_lowercase():
     assert form["holiday_prices[0][is_deleted_all]"] == "false"
 
 
+def test_build_field_form_flattens_holiday_price_data():
+    field = {
+        **UPDATE_FIELD,
+        "holiday_prices": [
+            {
+                "field_id": 1669,
+                "venue_id": 1330,
+                "is_deleted_all": False,
+                "holiday_price_data": [
+                    {
+                        "title": "Harga Libur",
+                        "duration": 60,
+                        "price": "150.000",
+                        "strike_price": "250.000",
+                        "holiday_price_history_id": 0,
+                        "times": [
+                            {
+                                "duration": 60,
+                                "price": 150000,
+                                "strike_price": 250000,
+                                "start_time": "00:00",
+                                "end_time": "00:00",
+                            }
+                        ],
+                        "time_slots": [
+                            {
+                                "day": "Senin",
+                                "is_open": True,
+                                "hours": [{"start": "08:00", "end": "21:00"}],
+                            },
+                            {"day": "Selasa", "is_open": False},
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    form = dict(build_field_form(field, mobile_token=TOKEN))
+    assert form["holiday_prices[0][is_deleted_all]"] == "false"
+    assert form["holiday_prices[0][holiday_price_data][0][title]"] == "Harga Libur"
+    assert form["holiday_prices[0][holiday_price_data][0][times][0][price]"] == (
+        "150000"
+    )
+    assert (
+        form["holiday_prices[0][holiday_price_data][0][times][0][start_time]"]
+        == "00:00"
+    )
+    assert (
+        form["holiday_prices[0][holiday_price_data][0][time_slots][0][day]"]
+        == "Senin"
+    )
+    assert (
+        form["holiday_prices[0][holiday_price_data][0][time_slots][0][hours][0][start]"]
+        == "08:00"
+    )
+    assert (
+        form["holiday_prices[0][holiday_price_data][0][time_slots][1][is_open]"]
+        == "false"
+    )
+
+
 def test_build_field_form_includes_delete_field():
     form = dict(
         build_field_form({**UPDATE_FIELD, "delete_field": True}, mobile_token=TOKEN)

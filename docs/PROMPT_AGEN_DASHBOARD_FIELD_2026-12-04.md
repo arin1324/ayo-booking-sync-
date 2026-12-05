@@ -318,24 +318,58 @@ Kirim array objek. Bentuk tiap objek mengikuti AVM:
 
 ### 6.2 Bentuk `holiday_prices`
 
-Array objek dengan kunci yang dikirim sebagai `holiday_prices[i][key]` ke AVM.
-Minimal:
+Form harga libur di wireframe (“Harga hari libur nasional”) memetakan ke
+struktur berikut. Dashboard menyusun form terstruktur, lalu mengirim array ini
+(JSON atau string JSON pada multipart); layanan mengubahnya menjadi kunci form
+berindeks untuk AVM.
 
 ```json
 [
   {
-    "field_id": 1688,
+    "field_id": 1669,
     "venue_id": 1330,
-    "is_deleted_all": false
+    "is_deleted_all": false,
+    "holiday_price_data": [
+      {
+        "title": "Harga Libur",
+        "duration": 60,
+        "price": "150.000",
+        "strike_price": "250.000",
+        "holiday_price_history_id": 0,
+        "times": [
+          {
+            "duration": 60,
+            "price": 150000,
+            "strike_price": 250000,
+            "start_time": "00:00",
+            "end_time": "00:00"
+          }
+        ],
+        "time_slots": [
+          {"day": "Senin",  "is_open": true,  "hours": [{"start": "08:00", "end": "21:00"}]},
+          {"day": "Selasa", "is_open": false},
+          {"day": "Rabu",   "is_open": false},
+          {"day": "Kamis",  "is_open": false},
+          {"day": "Jum'at", "is_open": false},
+          {"day": "Sabtu",  "is_open": false},
+          {"day": "Minggu", "is_open": false}
+        ]
+      }
+    ]
   }
 ]
 ```
 
+- Layanan mengirimnya sebagai `holiday_prices[0][holiday_price_data][0][title]`,
+  `... [times][0][price]`, `... [time_slots][0][hours][0][start]`, dst.
 - Boolean harus `true`/`false`.
+- `price`/`strike_price` di tingkat skema dikirim sebagai string apa adanya
+  (contoh `"150.000"`); di `times` berupa angka.
 - Bila Dashboard tidak mengisi, layanan mengirim satu entri aman
   (`is_deleted_all=false`) agar tidak menghapus harga libur.
 - Jangan mengirim `holiday_prices: []` saat PATCH kecuali pengguna memang
   bermaksud mengosongkan.
+- Nama hari memakai bahasa Indonesia (`Jum'at` dengan apostrof).
 
 ### 6.3 Gambar
 
@@ -345,7 +379,10 @@ Minimal:
 - Untuk menambah foto, kirim file `images[0]`, `images[1]`, … bersama
   `image_ids` foto lama. Request menjadi `multipart/form-data`.
 - Create: minimal satu file; gunakan `images[0]`, `images[1]`, ….
-- Maksimal 10 gambar. Lebih dari itu → `422 too_many_images`.
+- Maksimal 10 gambar di layanan; wireframe menampilkan 4 (utama + 3).
+- Ukuran: wireframe menulis **maks. 2 MB** per gambar, format JPG/PNG. Batas
+  Dashboard saat ini 5 MB; tunggu keputusan pemilik (2 MB atau 5 MB).
+- Lebih dari 10 gambar → `422 too_many_images`.
 - `image_id` hanya gambar utama; jangan mengandalkannya untuk galeri.
 - Fitur **hapus satu gambar** belum tersedia di layanan; jangan tampilkan
   tombol hapus gambar sampai layanan menyediakannya.

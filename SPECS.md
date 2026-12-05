@@ -353,10 +353,12 @@ Pasangan form (urutan penting) dibangun oleh `build_field_form`: `field_id`
 (hanya update), `venue_id`, `name`, `description`, `sport_ids` (**string JSON**
 mis. `[12]`), `field_type`, `field_mat_type`, `duration_per_session`,
 `base_price`, `strike_price`, `specific_prices` (string JSON), `is_active`
-(0/1), `is_duplicate`, `is_web` (`true`/`false`), `holiday_prices[i][...]`
-(boolean ditulis `true`/`false`), `ordered_network_images[n][order]`,
-`ordered_network_images[n][id]` untuk **semua** gambar, `mobile_token`,
-`special_notes`.
+(0/1), `is_duplicate`, `is_web` (`true`/`false`), `holiday_prices[...]`
+(boolean ditulis `true`/`false`; dict/list bertingkat diratakan menjadi
+`holiday_prices[0][holiday_price_data][0][title]`,
+`...[times][0][price]`, `...[time_slots][0][hours][0][start]`, dst.),
+`ordered_network_images[n][order]`, `ordered_network_images[n][id]` untuk
+**semua** gambar, `mobile_token`, `special_notes`.
 
 - Create: file gambar pada part `images[0]`, `images[1]`, ... (maksimal 10).
 - Update: `image_ids` menentukan urutan gambar yang sudah ada; file baru pada

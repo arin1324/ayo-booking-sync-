@@ -68,6 +68,26 @@ def _form_value(value: Any) -> str:
     return str(value)
 
 
+def _add_nested(
+    pairs: list[tuple[str, str]], prefix: str, value: Any
+) -> None:
+    """Flatten dict/list menjadi kunci form berindeks (gaya Laravel).
+
+    Dipakai untuk ``holiday_prices`` yang memuat ``holiday_price_data``,
+    ``times``, dan ``time_slots`` bertingkat. ``specific_prices`` tetap
+    dikirim sebagai satu string JSON.
+    """
+
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _add_nested(pairs, f"{prefix}[{key}]", item)
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            _add_nested(pairs, f"{prefix}[{index}]", item)
+    else:
+        pairs.append((prefix, _form_value(value)))
+
+
 def build_field_form(
     field: Mapping[str, Any], *, mobile_token: str
 ) -> list[tuple[str, str]]:
@@ -101,8 +121,7 @@ def build_field_form(
     if field.get("delete_field"):
         add("delete_field", "true")
     for index, item in enumerate(field.get("holiday_prices") or []):
-        for key, value in item.items():
-            add(f"holiday_prices[{index}][{key}]", value)
+        _add_nested(pairs, f"holiday_prices[{index}]", item)
     image_ids = field.get("image_ids")
     if not isinstance(image_ids, list):
         image_ids = []
