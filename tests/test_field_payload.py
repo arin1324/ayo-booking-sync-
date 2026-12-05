@@ -98,6 +98,34 @@ def test_holiday_prices_default_is_deleted_all_false():
     ]
 
 
+def test_holiday_closed_day_drops_empty_hours():
+    payload = build_field_payload(
+        {
+            "name": "Lapangan X",
+            "holiday_prices": [
+                {
+                    "is_deleted_all": False,
+                    "holiday_price_data": [
+                        {
+                            "title": "Libur",
+                            "time_slots": [
+                                {"day": "Senin", "is_open": True,
+                                 "hours": [{"start": "08:00", "end": "10:00"}]},
+                                {"day": "Selasa", "is_open": False, "hours": []},
+                            ],
+                        }
+                    ],
+                }
+            ],
+        },
+        venue_id=1330,
+        field_id=1686,
+    )
+    slots = payload["holiday_prices"][0]["holiday_price_data"][0]["time_slots"]
+    assert slots[0]["hours"] == [{"start": "08:00", "end": "10:00"}]
+    assert "hours" not in slots[1]
+
+
 def test_empty_string_falls_back_to_base():
     payload = build_field_payload(
         {"name": "  ", "description": ""},

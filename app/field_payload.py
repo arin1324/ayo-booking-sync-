@@ -138,6 +138,21 @@ def _normalize_holiday_prices(
     for item in result:
         if item.get("is_deleted_all") is None:
             item["is_deleted_all"] = False
+        data = item.get("holiday_price_data")
+        if not isinstance(data, list):
+            continue
+        for entry in data:
+            if not isinstance(entry, dict):
+                continue
+            slots = entry.get("time_slots")
+            if not isinstance(slots, list):
+                continue
+            for slot in slots:
+                if not isinstance(slot, dict):
+                    continue
+                # AVM menolak ``hours: []`` untuk hari tutup; hilangkan.
+                if not slot.get("hours"):
+                    slot.pop("hours", None)
     return result
 
 

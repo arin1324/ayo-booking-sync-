@@ -26,6 +26,23 @@ Kunci API hanya di server Dashboard. Jangan memanggil AVM langsung.
 Nyalakan gerbang `HARGA_LANJUTAN_AKTIF = true` setelah dua bentuk di bawah
 dipakai.
 
+## Hasil uji sandbox (final)
+
+- `specific_prices` harus dikirim sebagai **satu string JSON** (bukan kunci
+  berindeks). Contoh `applike-nested` gagal; `applike-json` berhasil.
+- `holiday_prices` harus dikirim sebagai **kunci berindeks**
+  (`holiday_prices[0][holiday_price_data][0][title]`). JSON string gagal.
+- **Hari tutup jangan kirim `hours`** (kosongkan saja). Layanan kini
+  menghapus `hours` kosong otomatis.
+- Saat dibaca balik, AVM mengembalikan `specific_prices[].day_slot` (string
+  JSON) + `field_specific_price_history_id`/`is_priority`/`is_half_duration`.
+  **Layanan menormalkannya** menjadi `special_price_slots[]` + `days[]`, jadi
+  Dashboard selalu menerima bentuk tulis.
+- Lapangan seed AVM `1664–1669` **tidak bisa diubah**; gunakan lapangan baru
+  (mis. hasil create lewat Dashboard).
+
+Kontrak ini sudah beku. `HARGA_LANJUTAN_AKTIF` boleh dinyalakan.
+
 ## 1. Bentuk `specific_prices` (harga spesial)
 
 Array objek; satu objek = satu skema (mis. “Promo pagi”).

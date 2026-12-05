@@ -10,7 +10,12 @@ from fastapi.testclient import TestClient
 
 from app import api
 from app.ayo_avm import AvmClient
-from app.fields_sync import sync_field_detail, sync_fields, upsert_fields
+from app.fields_sync import (
+    normalize_specific_prices,
+    sync_field_detail,
+    sync_fields,
+    upsert_fields,
+)
 from tests.mock_ayo import MockAyo
 
 API_KEY = "k" * 32
@@ -125,6 +130,32 @@ def test_upsert_stores_price_details(conn):
     assert row["special_notes"] == "catatan harga"
     assert row["is_duplicate"] == 1
     assert row["is_web"] == 0
+
+
+def test_normalize_specific_prices_read_shape():
+    day_slot = json.dumps(
+        [
+            {"day": "Senin", "is_open": True, "hours": [{"start": "08:00", "end": "10:00"}]},
+            {"day": "Selasa", "is_open": False},
+        ]
+    )
+    items = [
+        {
+            "id": 128,
+            "title": "special probe",
+            "price": 250000,
+            "day_slot": day_slot,
+            "day_slot_before": None,
+        }
+    ]
+    normalized = normalize_specific_prices(items)
+    assert normalized[0]["special_price_slots"][0]["day"] == "Senin"
+    assert normalized[0]["special_price_slots"][0]["hours"] == [
+        {"start": "08:00", "end": "10:00"}
+    ]
+    assert "day_slot" not in normalized[0]
+    assert "day_slot_before" not in normalized[0]
+    assert len(normalized[0]["days"]) == 7
 
 
 def test_upsert_stores_all_images_in_priority_order(conn):

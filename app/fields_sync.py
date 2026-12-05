@@ -121,6 +121,63 @@ def _json_text(value: Any) -> str | None:
     return None
 
 
+_SPECIFIC_DAYS = (
+    "Senin",
+    "Selasa",
+    "Rabu",
+    "Kamis",
+    "Jum'at",
+    "Sabtu",
+    "Minggu",
+)
+
+
+def normalize_specific_prices(value: Any) -> list[dict[str, Any]]:
+    """Ubah bentuk baca AVM (``day_slot``) menjadi bentuk tulis Dashboard.
+
+    Detail AVM mengembalikan ``day_slot`` sebagai string JSON, bukan
+    ``special_price_slots``. Bentuk tulis yang dipakai ``venue-field`` adalah
+    ``days[]``/``special_price_slots[]``. Fungsi ini menormalkan agar cache
+    lokal selalu berisi bentuk tulis.
+    """
+
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return []
+    if not isinstance(value, list):
+        return []
+    result: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        copy = dict(item)
+        day_slot = copy.pop("day_slot", None)
+        copy.pop("day_slot_before", None)
+        if day_slot is None:
+            # Sudah bentuk tulis; biarkan apa adanya.
+            result.append(copy)
+            continue
+        slots = None
+        if isinstance(day_slot, str):
+            try:
+                slots = json.loads(day_slot)
+            except ValueError:
+                slots = None
+        if isinstance(slots, list):
+            copy["special_price_slots"] = slots
+        copy.setdefault(
+            "days",
+            [
+                {"day": day, "session_type": "unavailable", "time_slots": []}
+                for day in _SPECIFIC_DAYS
+            ],
+        )
+        result.append(copy)
+    return result
+
+
 def _image_ids(field: dict[str, Any]) -> list[int]:
     """ID gambar berurutan; utamakan ``image_ids``, lalu ``images[].priority``."""
 
@@ -254,7 +311,12 @@ def upsert_fields(
                 field, "Jenis Alas"
             )
             sport_ids_json = _sport_ids_json(field)
-            specific_prices_json = _json_text(field.get("specific_prices"))
+            raw_specific = field.get("specific_prices")
+            specific_prices_json = (
+                _json_text(normalize_specific_prices(raw_specific))
+                if raw_specific is not None
+                else None
+            )
             holiday_prices_json = _json_text(field.get("holiday_prices"))
             image_ids = _image_ids(field)
             images_json = _json_text(field.get("images"))

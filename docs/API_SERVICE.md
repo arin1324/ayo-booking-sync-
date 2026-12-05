@@ -703,6 +703,13 @@ Layanan mengubah struktur itu menjadi kunci form berindeks, mis.
 `holiday_prices[0][holiday_price_data][0][time_slots][0][hours][0][start]`.
 `specific_prices` tetap dikirim sebagai **satu string JSON**.
 
+- Hari tutup pada `time_slots[]` sebaiknya **tanpa** `hours`; layanan menghapus
+  `hours` kosong otomatis.
+- Detail AVM mengembalikan `specific_prices[].day_slot` (string JSON); layanan
+  menormalkannya menjadi `special_price_slots[]` + `days[]` agar bentuk baca
+  sama dengan bentuk tulis.
+- Lapangan seed AVM (`1664–1669`) menolak update; gunakan lapangan baru.
+
 Harga dikirim sebagai **bilangan bulat rupiah** (contoh `150000`, bukan
 `"Rp150.000"`). Pada `multipart/form-data`, `specific_prices`/`holiday_prices`
 dikirim sebagai **string JSON**, bukan `specific_prices[0][...]`. Bentuk tiap
