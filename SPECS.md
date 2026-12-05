@@ -331,6 +331,11 @@ Klien: `app/ayo_avm.py`. Ini **satu-satunya jalur tulis** ke AYO di layanan ini
 | `GET` | `/api/v2/venue_booking/path?url_path=venue/{venue_id}/operation-times&mobile_token=...` | Jadwal operasional venue (baca: `regular`/`specific`) |
 | `POST` | `/api/v2/venue_booking/path_post?url_path=venue/{venue_id}/operation-times&signature=` | Simpan jadwal operasional venue (tulis, gerbang terpisah) |
 
+Jadwal operasional venue di-cache lokal di tabel `operation_times`
+(`regular`/`specific` JSON). `GET /operation-times` membaca cache (panggilan
+pertama mengisi); `POST /operation-times/sync` dan `?refresh=true` memaksa
+segar; `POST /operation-times` menyegarkan cache setelah tulis.
+
 `{venue_id}` di sini adalah **venue AVM** (`AYO_AVM_VENUE_ID`, diturunkan dari
 `AYO_ENV`: `1330` sandbox, `3749` production), bukan `AYO_VENUE_ID` kalender.
 
@@ -431,6 +436,16 @@ CREATE TABLE IF NOT EXISTS fields (
   image_ids        TEXT,                          -- JSON array ID gambar berurutan
   deleted_at       TEXT,                          -- UTC ISO 8601 'Z'; NULL = tampil
   managed_at       TEXT                           -- UTC ISO 8601 'Z'
+);
+
+-- Cache jadwal operasional venue (jarang berubah).
+CREATE TABLE IF NOT EXISTS operation_times (
+  tenant_id  INTEGER NOT NULL DEFAULT 1,
+  venue_id   INTEGER NOT NULL,
+  regular    TEXT,                                -- JSON array hari
+  specific   TEXT,                                -- JSON array pengecualian
+  updated_at TEXT    NOT NULL,                    -- UTC ISO 8601 'Z'
+  PRIMARY KEY (tenant_id, venue_id)
 );
 
 CREATE TABLE IF NOT EXISTS bookings (

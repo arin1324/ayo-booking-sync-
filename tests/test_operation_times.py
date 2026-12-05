@@ -106,7 +106,7 @@ def _payload() -> dict:
     return {"type": "regular", "deleted_ids": [], "operation_times": REGULAR}
 
 
-def test_get_operation_times_returns_schedule(make_config, mock, tmp_path):
+def test_get_operation_times_caches_first_fetch(make_config, mock, tmp_path):
     mock.set_responder(_responder({"get_body": {"regular": REGULAR, "specific": []}}))
     app = _app(make_config, mock, tmp_path)
     with TestClient(app) as client:
@@ -116,9 +116,46 @@ def test_get_operation_times_returns_schedule(make_config, mock, tmp_path):
         assert response.status_code == 200
         body = response.json()
         assert body["env"] == "sandbox"
+        assert body["fresh"] is True
         assert body["regular"] == REGULAR
         assert body["specific"] == []
         assert TOKEN not in response.text
+        first_count = len(mock.requests)
+
+        # Panggilan kedua dari cache, tanpa request AVM baru.
+        cached = client.get("/operation-times", headers={"X-API-Key": API_KEY})
+        assert cached.status_code == 200
+        assert cached.json()["fresh"] is False
+        assert cached.json()["regular"] == REGULAR
+        assert len(mock.requests) == first_count
+
+        # refresh=true memaksa request AVM lagi.
+        refreshed = client.get(
+            "/operation-times",
+            params={"refresh": "true"},
+            headers={"X-API-Key": API_KEY},
+        )
+        assert refreshed.status_code == 200
+        assert refreshed.json()["fresh"] is True
+        assert len(mock.requests) == first_count + 1
+
+
+def test_sync_operation_times_endpoint(make_config, mock, tmp_path):
+    mock.set_responder(_responder({"get_body": {"regular": REGULAR, "specific": []}}))
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.post(
+            "/operation-times/sync", headers={"X-API-Key": API_KEY}
+        )
+        assert response.status_code == 200
+        assert response.json()["synced"] is True
+        assert response.json()["regular"] == REGULAR
+
+        before = len(mock.requests)
+        cached = client.get("/operation-times", headers={"X-API-Key": API_KEY})
+        assert cached.json()["fresh"] is False
+        assert cached.json()["regular"] == REGULAR
+        assert len(mock.requests) == before
 
 
 def test_get_operation_times_requires_api_key(make_config, mock, tmp_path):

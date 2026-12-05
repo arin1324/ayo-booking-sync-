@@ -809,18 +809,26 @@ Error penting: `403 write_disabled`, `404 not_found`,
 
 ### 4.5 `GET /operation-times`
 
-Jadwal operasional **venue** (bukan per lapangan). Response AVM dibaca apa
-adanya: `regular` (7 hari) dan `specific` (pengecualian tanggal).
+Jadwal operasional **venue** (bukan per lapangan): `regular` (7 hari) dan
+`specific` (pengecualian tanggal). Bawaan membaca **cache lokal**; panggilan
+pertama mengisi cache dari AVM.
 
 ```bash
+# cache (bawaan)
 curl -s -H "X-API-Key: $KUNCI" \
   "https://api.fitcitypadel.com/operation-times"
+
+# paksa segar dari AVM
+curl -s -H "X-API-Key: $KUNCI" \
+  "https://api.fitcitypadel.com/operation-times?refresh=true"
 ```
 
 ```json
 {
   "env": "sandbox",
   "venue_id": 1330,
+  "fresh": false,
+  "updated_at": "2026-12-05T05:00:00Z",
   "regular": [
     {"day": "Senin", "is_open": true,
      "hours": [{"id": 3647, "open": "08:00", "close": "22:00"}]}
@@ -829,12 +837,26 @@ curl -s -H "X-API-Key: $KUNCI" \
 }
 ```
 
-- Satu request AVM per panggilan; tidak di-cache.
-- `502 ayo_auth_failed`/`ayo_unavailable` bila AVM gagal.
+- `fresh=true`/`source` saat mengambil dari AVM; `fresh=false` dari cache.
+- Cache disimpan di tabel `operation_times` (per tenant+venue).
+
+### 4.5a `POST /operation-times/sync`
+
+Tarik jadwal dari AVM, simpan ke cache, lalu kembalikan. Dipakai tombol
+Sinkron pada halaman Atur hari & jam. Tidak butuh gerbang tulis.
+
+```json
+{
+  "synced": true,
+  "at": "2026-12-05T05:00:00Z",
+  "regular": [ ... ],
+  "specific": []
+}
+```
 
 ### 4.6 `POST /operation-times`
 
-Simpan jadwal operasional venue. **Gerbang terpisah**:
+Simpan jadwal operasional venue lalu **segarkan cache**. **Gerbang terpisah**:
 `AVM_SCHEDULE_WRITE_ENABLED=false` (bawaan) → `403 schedule_write_disabled`.
 Di production juga butuh `AVM_ALLOW_PRODUCTION=true`.
 
@@ -854,6 +876,7 @@ curl -s -X POST -H "X-API-Key: $KUNCI" -H "Content-Type: application/json" \
 ```json
 {
   "saved": true,
+  "cached": true,
   "message": "Berhasil menyimpan Data",
   "type": "regular",
   "regular": [ ... ],

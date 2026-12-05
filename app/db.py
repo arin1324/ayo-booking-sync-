@@ -128,6 +128,17 @@ FIELD_EXTRA_COLUMNS = {
     "managed_at": "TEXT",
 }
 
+OPERATION_TIMES_TABLE = """
+CREATE TABLE IF NOT EXISTS operation_times (
+  tenant_id  INTEGER NOT NULL DEFAULT 1,
+  venue_id   INTEGER NOT NULL,
+  regular    TEXT,
+  specific   TEXT,
+  updated_at TEXT    NOT NULL,
+  PRIMARY KEY (tenant_id, venue_id)
+);
+"""
+
 BOOKINGS_TABLE = """
 CREATE TABLE IF NOT EXISTS bookings (
   tenant_id      INTEGER NOT NULL DEFAULT 1,
@@ -330,6 +341,7 @@ SCHEMA = (
     + VENUE_CREDENTIALS_TABLE
     + TENANT_API_KEYS_TABLE
     + FIELDS_TABLE
+    + OPERATION_TIMES_TABLE
     + BOOKINGS_TABLE
     + EVENTS_TABLE
     + DATE_SYNC_TABLE
@@ -504,6 +516,7 @@ def init_fields_schema(conn: sqlite3.Connection) -> None:
     """
     with conn:
         conn.execute(FIELDS_TABLE)
+        conn.execute(OPERATION_TIMES_TABLE)
         _ensure_columns(conn, "fields", FIELD_EXTRA_COLUMNS)
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_fields_tenant "

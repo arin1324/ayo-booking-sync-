@@ -49,6 +49,10 @@ from .fields_sync import (
     sync_field_detail,
     sync_fields,
 )
+from .operation_times import (
+    get_operation_times as read_operation_times_cache,
+    upsert_operation_times,
+)
 from .customer_signature import make_signer
 from .customer_sync import customer_scheduler_loop
 from .rate_limit import RateLimiter
@@ -334,6 +338,26 @@ def _fetch_operation_times_blocking(cfg: Config) -> dict[str, Any]:
         return client.fetch_operation_times(cfg.avm_venue_id)
     finally:
         client.close()
+
+
+def _sync_operation_times_blocking(
+    cfg: Config, provider: Any, lock: threading.Lock
+) -> dict[str, Any]:
+    """Ambil jadwal dari AVM lalu simpan ke cache lokal."""
+
+    data = _fetch_operation_times_blocking(cfg)
+    regular = data.get("regular") or []
+    specific = data.get("specific") or []
+    upsert_operation_times(
+        provider.conn(),
+        cfg.avm_venue_id,
+        regular,
+        specific,
+        ts=clock.utc_iso(),
+        tenant_id=cfg.tenant_id,
+        lock=lock,
+    )
+    return {"regular": regular, "specific": specific}
 
 
 def _save_operation_times_blocking(
@@ -1959,8 +1983,55 @@ def create_app(
 
     # --- /operation-times (jadwal operasional venue) ----------------------
     @app.get("/operation-times", dependencies=[Depends(require_api_key)])
-    async def get_operation_times(request: Request) -> Any:
-        """Jadwal operasional venue (``regular`` dan ``specific``)."""
+    async def get_operation_times(
+        request: Request, refresh: bool = Query(default=False)
+    ) -> Any:
+        """Jadwal operasional venue dari cache; ``refresh=true`` menyegarkan."""
+
+        app_cfg: Config = request.app.state.cfg
+        provider = request.app.state.avm_db
+        cached = read_operation_times_cache(
+            provider.conn(), app_cfg.avm_venue_id, tenant_id=app_cfg.tenant_id
+        )
+        if not refresh and cached is not None:
+            return {
+                "env": app_cfg.env,
+                "venue_id": app_cfg.avm_venue_id,
+                "fresh": False,
+                "updated_at": cached["updated_at"],
+                "regular": cached["regular"],
+                "specific": cached["specific"],
+            }
+        if not app_cfg.avm_token_file:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "ayo_not_configured",
+                    "message": "Token AVM belum dikonfigurasi.",
+                },
+            )
+        try:
+            async with request.app.state.ayo_sem:
+                data = await db.run_blocking(
+                    _sync_operation_times_blocking,
+                    app_cfg,
+                    provider,
+                    request.app.state.avm_write_lock,
+                )
+        except AyoError as exc:
+            raise _avm_http_error(exc) from None
+        return {
+            "env": app_cfg.env,
+            "venue_id": app_cfg.avm_venue_id,
+            "fresh": True,
+            "updated_at": clock.utc_iso(),
+            "regular": data["regular"],
+            "specific": data["specific"],
+        }
+
+    @app.post("/operation-times/sync", dependencies=[Depends(require_api_key)])
+    async def sync_operation_times(request: Request) -> Any:
+        """Tarik jadwal venue dari AVM lalu simpan ke cache lokal."""
 
         app_cfg: Config = request.app.state.cfg
         if not app_cfg.avm_token_file:
@@ -1974,15 +2045,19 @@ def create_app(
         try:
             async with request.app.state.ayo_sem:
                 data = await db.run_blocking(
-                    _fetch_operation_times_blocking, app_cfg
+                    _sync_operation_times_blocking,
+                    app_cfg,
+                    request.app.state.avm_db,
+                    request.app.state.avm_write_lock,
                 )
         except AyoError as exc:
             raise _avm_http_error(exc) from None
+        logger.info("operation_times sync venue=%s", app_cfg.avm_venue_id)
         return {
-            "env": app_cfg.env,
-            "venue_id": app_cfg.avm_venue_id,
-            "regular": data.get("regular") or [],
-            "specific": data.get("specific") or [],
+            "synced": True,
+            "at": clock.utc_iso(),
+            "regular": data["regular"],
+            "specific": data["specific"],
         }
 
     @app.post("/operation-times", dependencies=[Depends(require_api_key)])
@@ -2010,22 +2085,29 @@ def create_app(
 
         regular: list[Any] = []
         specific: list[Any] = []
+        cached = False
         try:
             async with request.app.state.ayo_sem:
                 current = await db.run_blocking(
-                    _fetch_operation_times_blocking, app_cfg
+                    _sync_operation_times_blocking,
+                    app_cfg,
+                    request.app.state.avm_db,
+                    request.app.state.avm_write_lock,
                 )
-            regular = current.get("regular") or []
-            specific = current.get("specific") or []
+            regular = current["regular"]
+            specific = current["specific"]
+            cached = True
         except AyoError:
-            logger.warning("gagal membaca ulang operation-times setelah simpan")
+            logger.warning("gagal menyegarkan cache operation-times setelah simpan")
         logger.info(
-            "operation_times saved venue=%s type=%s",
+            "operation_times saved venue=%s type=%s cached=%s",
             app_cfg.avm_venue_id,
             schedule_type,
+            cached,
         )
         return {
             "saved": True,
+            "cached": cached,
             "message": response.get("message"),
             "type": schedule_type,
             "regular": regular,

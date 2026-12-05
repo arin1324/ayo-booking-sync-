@@ -111,7 +111,8 @@ yang diberikan pemilik. Semua endpoint butuh `X-API-Key` **di server**.
 | Tambah | `POST /fields` | JSON atau `multipart/form-data` |
 | Ubah | `PATCH /fields/{field_id}` | JSON atau `multipart/form-data`; field yang tidak dikirim memakai nilai lokal |
 | Hapus permanen | `DELETE /fields/{field_id}` | Tanpa body; 409 bila jadwal aktif |
-| Jadwal operasional venue | `GET /operation-times` | Baca `regular`/`specific` (venue) |
+| Jadwal operasional venue | `GET /operation-times` | Cache `regular`/`specific` (venue) |
+| Sinkron jadwal venue | `POST /operation-times/sync` | Tarik AVM → cache |
 | Simpan jadwal venue | `POST /operation-times` | Gate terpisah; lihat §5.5 |
 
 ### 5.1 `GET /meta`
@@ -239,9 +240,14 @@ Menyegarkan daftar dan mengambil detail tiap lapangan. Contoh respons:
 
 Jadwal ini **venue-level**, berlaku untuk semua lapangan.
 
-- Baca: `GET /operation-times` → `{env, venue_id, regular, specific}`.
+- Baca cache: `GET /operation-times` → `{env, venue_id, fresh, updated_at,
+  regular, specific}`. Panggilan pertama mengisi cache.
+- Paksa segar: `GET /operation-times?refresh=true`.
+- Tombol **Sinkron**: `POST /operation-times/sync` (tarik AVM → cache).
 - Tulis: `POST /operation-times` (JSON), gerbang terpisah
   `AVM_SCHEDULE_WRITE_ENABLED`. Bila mati → `403 schedule_write_disabled`.
+- Halaman Atur hari & jam harus membaca cache dulu; Sinkron hanya saat
+  pengguna menekan tombol.
 
 ```json
 {
