@@ -91,7 +91,11 @@ def build_specific(field_id: int, venue_id: int) -> list[dict[str, Any]]:
 
 
 def common_pairs(
-    field: dict[str, Any], token: str, *, minimal: bool = False
+    field: dict[str, Any],
+    token: str,
+    *,
+    minimal: bool = False,
+    include_holiday: bool = True,
 ) -> list[tuple[str, str]]:
     pairs: list[tuple[str, str]] = []
     pairs.append(("field_id", str(field["field_id"])))
@@ -99,7 +103,7 @@ def common_pairs(
     pairs.append(("name", str(field.get("name") or "")))
     pairs.append(("description", str(field.get("description") or "")))
     pairs.append(("sport_ids", json.dumps(field.get("sport_ids") or [12])))
-    pairs.append(("field_type", str(field.get("field_type") or "")))
+    pairs.append(("field_type", str(field.get("field_type") or "indoor")))
     if field.get("field_mat_type") or not minimal:
         pairs.append(("field_mat_type", str(field.get("field_mat_type") or "")))
     pairs.append(("duration_per_session", str(field.get("session_duration") or 60)))
@@ -108,9 +112,12 @@ def common_pairs(
     pairs.append(("is_active", "1" if field.get("is_active", 1) else "0"))
     pairs.append(("is_duplicate", "0"))
     pairs.append(("is_web", "true"))
-    pairs.append(("holiday_prices[0][field_id]", str(field["field_id"])))
-    pairs.append(("holiday_prices[0][venue_id]", str(field.get("venue_id") or 1330)))
-    pairs.append(("holiday_prices[0][is_deleted_all]", "false"))
+    if include_holiday:
+        pairs.append(("holiday_prices[0][field_id]", str(field["field_id"])))
+        pairs.append(
+            ("holiday_prices[0][venue_id]", str(field.get("venue_id") or 1330))
+        )
+        pairs.append(("holiday_prices[0][is_deleted_all]", "false"))
     for index, image_id in enumerate(field.get("image_ids") or []):
         pairs.append((f"ordered_network_images[{index}][order]", str(index + 1)))
         pairs.append((f"ordered_network_images[{index}][id]", str(image_id)))
@@ -208,6 +215,16 @@ def main() -> int:
     if not app_like_field.get("field_type"):
         app_like_field["field_type"] = "indoor"
     app_like = common_pairs(app_like_field, token, minimal=True)
+    no_holiday = common_pairs(
+        app_like_field, token, minimal=True, include_holiday=False
+    )
+    name_only = common_pairs(
+        app_like_field, token, minimal=True, include_holiday=False
+    )
+
+    # Diagnosa: apakah lapangan bisa di-update tanpa harga sama sekali?
+    run("nameonly", name_only)
+    run("noholiday-json", no_holiday + [("specific_prices", json.dumps(specific))])
 
     # Lengkap vs minimal vs paling mirip aplikasi AVM.
     run("full-json", full + [("specific_prices", json.dumps(specific))])
