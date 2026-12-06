@@ -888,6 +888,9 @@ Dengan `detail=true`, tiap lapangan menambah kolom manajemen (M8):
 `holiday_prices`, `special_notes`, `is_active`, `is_duplicate`, `is_web`,
 `field_type`, `field_mat_type`, `sport_ids`, `image_id`, `managed_at`. Tanpa
 `detail`, bentuk lama dipertahankan (kompatibel) dan **tidak memuat harga**.
+Juga `image_url` (URL gambar utama) dan `images[]` (tiap objek diberi `url`):
+URL penuh = `AYO_IMAGE_BASE_URL` + `image` (bawaan `https://asset.ayo.co.id`);
+path `assets/...` adalah aset bawaan AYO sehingga tidak diberi `url`.
 
 ### 7.3 `GET /schedule`
 

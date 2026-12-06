@@ -284,6 +284,7 @@ curl -s -H "X-API-Key: $KUNCI" \
       "field_mat_type": "vinyl",
       "sport_ids": [12],
       "image_id": 123456,
+      "image_url": null,
       "images": [
         {"id": 123456, "priority": 1},
         {"id": 123457, "priority": 2}
@@ -309,6 +310,12 @@ memakai `?detail=true` atau `GET /fields/{field_id}`.
 berurutan yang dipakai untuk `ordered_network_images`. `image_id` tetap ada
 sebagai gambar utama (kompatibilitas). Untuk menampilkan/mengubah semua foto,
 Dashboard memakai `images`/`image_ids`, bukan hanya `image_id`.
+
+Layanan melengkapi URL gambar: tiap objek `images` diberi `url` (URL penuh =
+`AYO_IMAGE_BASE_URL` + `image`, bawaan `https://asset.ayo.co.id`), dan
+`image_url` di level lapangan = URL gambar utama. Path `assets/...` adalah aset
+bawaan aplikasi AYO, bukan file server, sehingga **tidak** diberi `url`
+(dashboard memakai gambar defaultnya sendiri).
 
 `env` harus sama dengan `env` dari `/meta` dan header `X-AYO-Env`. Dashboard
 wajib membandingkannya sebelum menulis mirror `ayo_fields`; jika berbeda,

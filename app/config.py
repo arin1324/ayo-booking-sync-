@@ -164,6 +164,10 @@ class Config:
     # Selang penyegaran cache jadwal operasional venue (detik). Jadwal jarang
     # berubah: satu request AYO per selang, bukan per request API.
     operation_times_poll: int = 21600
+    # Basis URL aset gambar AYO. ``images[].image`` dari AYO adalah path
+    # relatif; layanan melengkapinya jadi ``url`` penuh (``assets/...`` adalah
+    # aset bawaan aplikasi AYO, bukan file server).
+    image_base_url: str = "https://asset.ayo.co.id"
     # --- Payment link single via endpoint internal AYO (M9) ---
     # Penulisan payment link terpisah dari tulis lapangan/booking dan bawaan
     # mati. Endpoint baca tetap tersedia selama token AVM terisi.
@@ -671,6 +675,9 @@ def load_config(
         http_timeout=_as_float(e, "AYO_HTTP_TIMEOUT", 15.0),
         avm_write_timeout=_as_float(e, "AYO_AVM_WRITE_TIMEOUT", 30.0),
         operation_times_poll=_as_int(e, "AYO_OPERATION_TIMES_POLL", 21600),
+        image_base_url=(
+            (e.get("AYO_IMAGE_BASE_URL") or "").strip() or "https://asset.ayo.co.id"
+        ).rstrip("/"),
         free_statuses=free_statuses,
         poll_yesterday=_as_int(e, "AYO_POLL_YESTERDAY", 3600),
         poll_near=_as_int(e, "AYO_POLL_NEAR", 120),

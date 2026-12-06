@@ -233,8 +233,58 @@ def _field_extras(
     return extras
 
 
-def _field_detail_item(row: Any) -> dict[str, Any]:
+def _image_full_url(path: Any, base: str) -> str | None:
+    """Lengkapi path gambar AYO menjadi URL penuh.
+
+    ``assets/...`` adalah aset bawaan aplikasi AYO (bukan file server), jadi
+    tidak diberi URL. Path absolut (``http(s)://``) dibiarkan apa adanya.
+    """
+    if not base or not isinstance(path, str) or not path.strip():
+        return None
+    value = path.strip()
+    if value.startswith(("http://", "https://")):
+        return value
+    if value.startswith("assets/"):
+        return None
+    return f"{base.rstrip('/')}/{value.lstrip('/')}"
+
+
+def _apply_image_urls(
+    images: Any, image_id: Any, base: str
+) -> tuple[Any, str | None]:
+    """Tambahkan ``url`` ke tiap gambar; kembalikan URL gambar utama."""
+    if not isinstance(images, list):
+        return images, None
+    enriched: list[Any] = []
+    for item in images:
+        if not isinstance(item, dict):
+            enriched.append(item)
+            continue
+        copy = dict(item)
+        url = _image_full_url(
+            item.get("image") or item.get("url") or item.get("path"), base
+        )
+        if url:
+            copy["url"] = url
+        enriched.append(copy)
+    primary: str | None = None
+    for item in enriched:
+        if isinstance(item, dict) and item.get("url") and item.get("id") == image_id:
+            primary = item["url"]
+            break
+    if primary is None:
+        for item in enriched:
+            if isinstance(item, dict) and item.get("url"):
+                primary = item["url"]
+                break
+    return enriched, primary
+
+
+def _field_detail_item(row: Any, image_base_url: str = "") -> dict[str, Any]:
     """Bentuk satu lapangan untuk ``GET /fields?detail=true`` dan detail."""
+    images, image_url = _apply_image_urls(
+        _json_column(row["images"]), row["image_id"], image_base_url
+    )
     return {
         "field_id": row["field_id"],
         "name": row["name"],
@@ -257,7 +307,8 @@ def _field_detail_item(row: Any) -> dict[str, Any]:
         "field_mat_type": row["field_mat_type"],
         "sport_ids": _json_column(row["sport_ids"]),
         "image_id": row["image_id"],
-        "images": _json_column(row["images"]),
+        "image_url": image_url,
+        "images": images,
         "image_ids": _json_column(row["image_ids"]),
         "managed_at": row["managed_at"],
     }
@@ -2134,7 +2185,7 @@ def create_app(
         result: list[dict[str, Any]] = []
         for row in rows:
             if detail:
-                result.append(_field_detail_item(row))
+                result.append(_field_detail_item(row, app_cfg.image_base_url))
             else:
                 result.append(
                     {
@@ -2199,7 +2250,7 @@ def create_app(
             "env": app_cfg.env,
             "fresh": refresh,
             "source": "avm" if refresh else "cache",
-            "field": _field_detail_item(row),
+            "field": _field_detail_item(row, app_cfg.image_base_url),
         }
 
     # --- /fields/sync ----------------------------------------------------
