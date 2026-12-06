@@ -687,7 +687,7 @@ Tugas latar belakang yang dimulai di `lifespan` aplikasi dan berhenti bersih saa
 
 Satu transaksi per pemanggilan. Hanya dipanggil setelah respons lolos §3.3.
 
-1. Untuk tiap lapangan `f` di `data`: upsert `fields` (nama, olahraga, durasi sesi, `open_time`/`close_time` dari `f.start_time`/`f.end_time`). Catat `fields_seen`. Sinkron kalender **tidak** menyentuh kolom manajemen (M8, §3.8); sebaliknya, sinkron `field-list` (§7.9) **tidak** menimpa `open_time`/`close_time`.
+1. Untuk tiap lapangan `f` di `data`: upsert `fields` (nama, olahraga, durasi sesi, `open_time`/`close_time` dari `f.start_time`/`f.end_time`). Catat `fields_seen`. Sinkron kalender **tidak** menyentuh kolom manajemen (M8, §3.8); sebaliknya, sinkron `field-list` (§7.9) **tidak** menimpa `open_time`/`close_time`. Nilai `open_time`/`close_time` ini kini hanya **fallback** untuk ketersediaan; jam efektif per tanggal diambil dari `operation-times` (§6.6).
 2. Untuk tiap booking `b` pada `f.data`: normalisasi (§3.5), tambahkan kunci ke `present`, lalu:
    - Tidak ada di DB → `INSERT`; event `created`.
    - Ada, dan `removed_at` terisi → `UPDATE`, kosongkan `removed_at`; event `restored`.
@@ -747,7 +747,7 @@ Dievaluasi berurutan; yang pertama cocok menang:
 | Urutan | Status | Syarat |
 |---|---|---|
 | 1 | `past` | `date < today`, atau `date == today` dan `time < venue_now().time` |
-| 2 | `closed` | Interval tidak seluruhnya berada dalam `[open_time, close_time]` lapangan |
+| 2 | `closed` | Interval tidak seluruhnya berada dalam salah satu rentang jam efektif venue (§6.6). Fallback: `[open_time, close_time]` lapangan |
 | 3 | `unknown` | Lapangan tidak ada di `fields`; atau tanggal belum pernah berhasil diambil; atau data lebih tua dari `AVAIL_STALE_LIMIT` |
 | 4 | `booked` | Ada booking yang menempati slot dan tumpang tindih (§6.3) |
 | 5 | `available` | Selain itu |
@@ -760,7 +760,7 @@ Booking menempati slot bila `removed_at IS NULL` **dan** `UPPER(status)` tidak t
 
 ### 6.4 `next_available` untuk lapangan `booked`
 
-Waktu mulai paling awal setelah `time`, pada kelipatan `session_duration` dari `open_time`, saat lapangan bebas selama `duration` dan interval itu berakhir sebelum atau tepat pada `close_time`. `null` bila tidak ada pada hari itu.
+Waktu mulai paling awal setelah `time`, pada kelipatan `session_duration` dari jam buka rentang efektif, saat lapangan bebas selama `duration` dan interval itu berakhir sebelum atau tepat pada jam tutup rentang. `null` bila tidak ada pada hari itu.
 
 ### 6.5 Kesegaran data dan pembagian pengambilan (coalescing)
 
@@ -774,6 +774,16 @@ Prosedur `ensure_fresh(date)` dipanggil di awal setiap `/schedule/availability` 
 6. Hasil: sukses → `data_source = "live"`. Gagal atau tidak dipanggil → pakai data tersimpan: `age ≤ AVAIL_STALE_LIMIT` → `"stale"`, selebihnya status `unknown` (§6.2).
 
 `fetch_and_apply` yang sama dipakai scheduler (§5.3), dengan kunci per tanggal (`asyncio.Lock`) agar dua pengambilan untuk tanggal yang sama tidak berjalan bersamaan.
+
+### 6.6 Sumber jam operasional (`operation-times`)
+
+Jam buka/tutup efektif diambil dari **cache jadwal operasional venue** (tabel `operation_times`, dibaca dari AVM `operation-times`), bukan dari kolom `fields.open_time`/`close_time`. Jadwal ini **per hari** (mis. Minggu bisa berbeda dari Senin–Sabtu) dan bisa memuat lebih dari satu rentang per hari.
+
+- `specific` (per tanggal) menang atas `regular` (per hari). `is_open=false` → venue tutup (semua `closed`).
+- `fields.open_time`/`close_time` **hanya fallback** bila cache `operation_times` belum ada, agar ketersediaan tidak kosong.
+- Jalur ketersediaan **tidak** memanggil AYO: cukup membaca satu baris cache. Penyegaran cache dilakukan berkala (`AYO_OPERATION_TIMES_POLL`, bawaan 21600 dtk) dan lewat `GET /operation-times?refresh=true` / `POST /operation-times/sync`.
+- `next_available` dihitung dari rentang efektif; slot hanya dibangun di dalam rentang.
+- Query booking diambil **satu kali** untuk semua lapangan per tanggal (bukan per lapangan).
 
 ## 7. API
 
@@ -926,13 +936,16 @@ Status: `available`, `booked`, `closed`, `past`, `unknown`. `data_source`: `live
 
 ### 7.6 `GET /schedule/availability/day`
 
-Parameter: `date`, `duration` (opsional), `field_id` (opsional). Slot dibangun dari `open_time` sampai `close_time` dengan langkah `session_duration` per lapangan. Memakai aturan status §6.2.
+Parameter: `date`, `duration` (opsional), `field_id` (opsional). Slot dibangun di dalam rentang jam efektif venue untuk tanggal itu (§6.6) dengan langkah `session_duration`; fallback ke `open_time`/`close_time` lapangan bila cache `operation-times` kosong. Memakai aturan status §6.2.
+
+Selain `date`/`data_age_seconds`/`data_source`/`fields`, respons memuat jam efektif: `schedule_source` (`operation_times` atau `fields`), `schedule_updated_at` (waktu cache AYO, bila ada), dan `hours` (daftar `{open, close}`, bisa lebih dari satu) bila `schedule_source = operation_times`. Dashboard sebaiknya memakai `hours`/`slots[]` ini sebagai sumber grid, bukan nilai tunggal dari `GET /fields`.
 
 ```json
 { "date": "2026-11-23", "data_age_seconds": 3, "data_source": "cache",
+  "schedule_source": "operation_times", "schedule_updated_at": "2026-12-05T05:00:00Z",
+  "hours": [ { "open": "08:00", "close": "22:00" } ],
   "fields": [ { "field_id": 10479, "name": "Lapangan A",
-                "slots": [ { "start": "07:00", "end": "08:00", "status": "past" },
-                           { "start": "08:00", "end": "09:00", "status": "booked" },
+                "slots": [ { "start": "08:00", "end": "09:00", "status": "booked" },
                            { "start": "09:00", "end": "10:00", "status": "available" } ] } ] }
 ```
 

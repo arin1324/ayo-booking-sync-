@@ -161,6 +161,9 @@ class Config:
     # Timeout khusus tulis AVM (create/update/hapus lapangan, jadwal). Create
     # dengan gambar + harga bisa lebih lambat dari sekadar baca.
     avm_write_timeout: float = 30.0
+    # Selang penyegaran cache jadwal operasional venue (detik). Jadwal jarang
+    # berubah: satu request AYO per selang, bukan per request API.
+    operation_times_poll: int = 21600
     # --- Payment link single via endpoint internal AYO (M9) ---
     # Penulisan payment link terpisah dari tulis lapangan/booking dan bawaan
     # mati. Endpoint baca tetap tersedia selama token AVM terisi.
@@ -667,6 +670,7 @@ def load_config(
         window_days=window_days,
         http_timeout=_as_float(e, "AYO_HTTP_TIMEOUT", 15.0),
         avm_write_timeout=_as_float(e, "AYO_AVM_WRITE_TIMEOUT", 30.0),
+        operation_times_poll=_as_int(e, "AYO_OPERATION_TIMES_POLL", 21600),
         free_statuses=free_statuses,
         poll_yesterday=_as_int(e, "AYO_POLL_YESTERDAY", 3600),
         poll_near=_as_int(e, "AYO_POLL_NEAR", 120),

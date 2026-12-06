@@ -6,7 +6,7 @@ Urutan baca: `AGENTS.md` (file ini) → `PRD.md` (apa dan kenapa) → `SPECS.md`
 Jika isi tiga file bertentangan, yang berlaku: AGENTS.md (aturan keselamatan) > SPECS.md > PRD.md.
 Jika ragu, tanya pemilik. Jangan menebak, terutama untuk hal yang menyangkut data pelanggan, rahasia, atau server.
 
-Versi: 1.6 (6 Desember 2026) — payment link: mock + sandbox; timestamp WIB→WITA; 409 terverifikasi; expiry link `FAILED` tetapi reservasi tetap aktif.
+Versi: 1.7 (7 Desember 2026) — jam ketersediaan memakai jadwal operasional venue (`operation-times`) per hari sebagai acuan, `fields.open_time/close_time` hanya fallback (SPECS §6.6); payment link: mock + sandbox; timestamp WIB→WITA; expiry link `FAILED` tetapi reservasi tetap aktif.
 
 ---
 
@@ -27,7 +27,7 @@ Data venue (bukan rahasia, tetapi jangan dipakai di luar proyek ini):
 
 - Venue ID: `3749` (production). Sandbox AVM memakai venue `1330`.
 - API produksi: `https://api.fitcitypadel.com` (Caddy, HTTPS)
-- Lapangan: `10479` sampai `10484` (Lapangan A sampai F), olahraga Padel, sesi 60 menit, jam buka mengikuti respons AYO (observasi 2026-11-23: 08:00 sampai 23:00; selalu dibaca dari respons, jangan di-hardcode)
+- Lapangan: `10479` sampai `10484` (Lapangan A sampai F), olahraga Padel, sesi 60 menit. **Jam buka/tutup mengikuti jadwal operasional venue (`operation-times`, per hari)** — mis. Minggu bisa berbeda dari Senin–Sabtu. Jam efektif dihitung dari cache `operation_times` di jalur ketersediaan (tanpa request AYO); `fields.open_time`/`close_time` (dari kalender) hanya **fallback** bila cache kosong. Jangan di-hardcode.
 - Sumber data: endpoint internal aplikasi AYO yang memakai `mobile_token` milik pemilik:
   - kalender booking: `reservations-calendar` (baca),
   - data lapangan: `venue-owner/venue-field` (baca/tulis) dan `field-list` (baca).

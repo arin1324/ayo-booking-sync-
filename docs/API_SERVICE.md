@@ -511,6 +511,8 @@ masih muat satu durasi.
 
 Ketersediaan seharian per lapangan (slot per durasi sesi).
 
+Jam buka/tutup mengikuti **jadwal operasional venue per hari** (dari cache `GET /operation-times`, mis. Minggu beda dari Senin–Sabtu), bukan satu nilai dari `GET /fields`. Bila cache belum ada, layanan memakai `open_time`/`close_time` lapangan sebagai fallback. Dashboard sebaiknya membangun grid dari `hours`/`slots[]` di respons ini.
+
 | Query | Wajib | Arti |
 |---|---|---|
 | `date` | ya | `YYYY-MM-DD` |
@@ -522,6 +524,9 @@ Ketersediaan seharian per lapangan (slot per durasi sesi).
   "date": "2026-12-05",
   "data_age_seconds": 12,
   "data_source": "cache",
+  "schedule_source": "operation_times",
+  "schedule_updated_at": "2026-12-05T05:00:00Z",
+  "hours": [ { "open": "08:00", "close": "22:00" } ],
   "fields": [
     {
       "field_id": 10479,

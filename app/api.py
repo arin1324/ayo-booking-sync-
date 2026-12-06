@@ -382,6 +382,37 @@ def _save_operation_times_blocking(
         client.close()
 
 
+async def _operation_times_refresh_loop(
+    cfg: Config,
+    provider: Any,
+    lock: threading.Lock,
+    stop_event: asyncio.Event,
+    *,
+    sem: asyncio.Semaphore,
+    poll: int,
+) -> None:
+    """Segarkan cache jadwal operasional venue secara berkala.
+
+    Satu request AYO per selang (``AYO_OPERATION_TIMES_POLL``), bukan per
+    request API. Jalur ketersediaan cukup membaca cache di SQLite.
+    """
+    while not stop_event.is_set():
+        try:
+            async with sem:
+                await db.run_blocking(
+                    _sync_operation_times_blocking, cfg, provider, lock
+                )
+        except Exception as exc:  # noqa: BLE001 - loop tidak boleh mati
+            logger.warning(
+                "operation_times refresh gagal error=%s", type(exc).__name__
+            )
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=max(60, poll))
+            return
+        except asyncio.TimeoutError:
+            continue
+
+
 _OPERATION_DAYS = (
     "Senin",
     "Selasa",
@@ -1753,6 +1784,8 @@ def create_app(
             serve_cfg,
             coordinator=serve_coordinator,
             token_file=TokenFile(serve_cfg.token_file),
+            # Baca cache operation-times dari tempat tabelnya ditulis.
+            operation_times_conn=avm_provider.conn(),
         )
         app.state.prod_db = prod_provider
         if start_scheduler and prod_client is not None:
@@ -1820,11 +1853,26 @@ def create_app(
                 )
             )
 
+        # Jadwal operasional venue jarang berubah: segarkan berkala agar cache
+        # tetap segar tanpa menambah request AYO di jalur ketersediaan.
+        operation_times_task: asyncio.Task[None] | None = None
+        if start_scheduler and cfg.avm_token_file:
+            operation_times_task = asyncio.create_task(
+                _operation_times_refresh_loop(
+                    cfg,
+                    avm_provider,
+                    app.state.avm_write_lock,
+                    stop_event,
+                    sem=ayo_sem,
+                    poll=cfg.operation_times_poll,
+                )
+            )
+
         try:
             yield
         finally:
             stop_event.set()
-            for background in (prod_task, serve_task, customer_task):
+            for background in (prod_task, serve_task, customer_task, operation_times_task):
                 if background is not None:
                     try:
                         await asyncio.wait_for(background, timeout=5)
@@ -3239,12 +3287,32 @@ def create_app(
             return age, fields
 
         age, fields = await db.run_blocking(_work, lock=avail.db_lock)
-        return {
+
+        def _hours() -> tuple[list[tuple[int, int]] | None, str | None]:
+            return avail.day_hours(day.isoformat())
+
+        ranges, schedule_updated_at = await db.run_blocking(_hours, lock=avail.db_lock)
+        body: dict[str, Any] = {
             "date": day.isoformat(),
             "data_age_seconds": age,
             "data_source": source,
             "fields": fields,
         }
+        # Jam efektif per tanggal dari cache operation-times (bila tersedia)
+        # agar dashboard tidak perlu menebak dari satu nilai /fields.
+        if ranges is not None:
+            body["schedule_source"] = "operation_times"
+            body["schedule_updated_at"] = schedule_updated_at
+            body["hours"] = [
+                {
+                    "open": minutes_to_hhmm(open_min),
+                    "close": minutes_to_hhmm(close_min),
+                }
+                for open_min, close_min in ranges
+            ]
+        else:
+            body["schedule_source"] = "fields"
+        return body
 
     # --- /customer (mode turunan; fitur AYO_CUSTOMER dimatikan) ----------
     @app.get("/customer", dependencies=[Depends(require_api_key)])
