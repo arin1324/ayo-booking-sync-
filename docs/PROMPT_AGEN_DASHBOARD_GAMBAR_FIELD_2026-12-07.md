@@ -57,9 +57,12 @@ layanan berulang.
 
 ## 4. Catatan
 
-- Layanan belum di-restart saat prompt ini ditulis; setelah restart, cek
-  `GET /fields?detail=true` sudah memuat `image_url`.
+- Layanan sudah di-restart 7 Des 2026 21:45 WITA, jadi `GET /fields?detail=true`
+  sudah memuat `image_url`. Bila sebuah lapangan belum punya URL, cek
+  `POST /fields/sync` atau `GET /fields/{id}?refresh=true` lebih dulu.
 - Bila host aset production berbeda, layanan bisa diatur lewat
   `AYO_IMAGE_BASE_URL`; dashboard tidak perlu berubah.
 - Laporkan bukti (field dengan URL gambar + field default) tanpa mencetak
   rahasia.
+- Uji cepat read-only: `sudo -u ayo bash /tmp/opencode/check-live-contract.sh`
+  (jalankan di VPS, bukan di server dashboard).
