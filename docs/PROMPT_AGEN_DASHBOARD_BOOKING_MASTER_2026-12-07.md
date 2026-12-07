@@ -254,9 +254,10 @@ Catatan:
 
 - `expired_in`: ambil pilihan dari `GET /payment-links/expiry-options`; jika
   tidak, pakai `24`.
-- Pastikan `GET /payment-links/tnc` → `approved: true` sebelum membuat link.
-- TNC tidak terbaca / gagal: **lanjutkan** create; AYO adalah penentu akhir.
-  Hanya `approved: false` yang memblokir.
+- Cek `GET /payment-links/tnc` sebelum membuat link:
+  - `approved: true` → lanjut;
+  - `approved: false` → **jangan** buat link, tampilkan pesan;
+  - gagal membaca → **lanjutkan** create; AYO adalah penentu akhir.
 
 Bentuk respons yang bisa diandalkan (jangan menebak field lain):
 
