@@ -212,6 +212,11 @@ Respons memuat `payment_link_id` dan `refund_amount`.
 - Belum bayar: link lama otomatis `CANCELLED`; buat link baru untuk sesi
   tersisa dengan `amounts` baru (harga rekomendasi sesi aktif).
 - Sudah bayar: tampilkan `refund_amount`; refund **manual**, jangan otomatis.
+- Setelah cancel sukses, **hitung ulang total order** = jumlah harga
+  rekomendasi sesi yang masih aktif. Jangan memakai `payment_amount` link lama
+  (link itu sudah `CANCELLED`).
+- Jika semua sesi order dibatalkan, total order = 0 dan order berstatus
+  **Dibatalkan**.
 
 ### Reservasi manual, satu order
 
@@ -323,12 +328,14 @@ Error penting: `409 slot_taken`, `422 invalid_parameter`,
 9. Kirim Pembayaran: URL bisa disalin, WA, QR.
 10. Batalkan 1 sesi (belum bayar) → link lama `CANCELLED`, link baru untuk sisa.
 11. Batalkan 1 sesi (sudah bayar) → `refund_amount` tampil; tidak auto-refund.
-12. Order online: tanpa tombol kirim/batal; tetap tampil status.
-13. Tanggal yang semua booking-nya removed → grid dan daftar aktif kosong;
+12. Setelah cancel 1 sesi, total order = jumlah harga sesi aktif (bukan
+    `payment_amount` link lama).
+13. Order online: tanpa tombol kirim/batal; tetap tampil status.
+14. Tanggal yang semua booking-nya removed → grid dan daftar aktif kosong;
     toggle riwayat menampilkan yang dibatalkan.
-14. Order yang dibatalkan **di luar dashboard** (AYO/AVM) ikut berstatus
+15. Order yang dibatalkan **di luar dashboard** (AYO/AVM) ikut berstatus
     Dibatalkan setelah rekonsiliasi.
-15. Tidak ada token AYO / `url` / `random_token` di log.
+16. Tidak ada token AYO / `url` / `random_token` di log.
 
 ## 10. Laporan
 
