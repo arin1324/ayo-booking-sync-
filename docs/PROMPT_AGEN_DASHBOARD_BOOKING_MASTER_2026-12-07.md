@@ -223,8 +223,9 @@ Batalkan:
      tersedia" + **Muat ulang**. Jangan menebak URL dari `random_token`.
 4. Status `PENDING` → tampilkan link + **Salin / WA / QR** + **Kirim Ulang**.
    **Jangan** tampilkan **Buat Link Baru** selama link masih bisa dibayar.
-5. Status `FAILED`/`CANCELLED` (kedaluwarsa) → baru tampilkan **Buat Link
-   Baru**, dengan konfirmasi yang menyebut link lama.
+5. Status `FAILED`/`CANCELLED` (kedaluwarsa) **dan masih ada sesi aktif** →
+   baru tampilkan **Buat Link Baru**, dengan konfirmasi yang menyebut link
+   lama. Order yang semua sesinya dibatalkan tidak menampilkan tombol link.
 6. Belum pernah ada link → label **Buat Link Pembayaran**, bukan "Buat Link
    Baru".
 7. Panel **"Order tersimpan"** boleh ditutup; link **wajib** tetap tersedia
@@ -373,7 +374,9 @@ Semua error memakai amplop:
 10. Link yang dibuat **beda tanggal** dari tanggal main tetap ditemukan
     (filter tanggal pembuatan link), dan URL tampil di detail.
 11. Link `PENDING` → Salin/WA/QR tampil; **Buat Link Baru tidak tampil**.
-    Setelah `FAILED`/`CANCELLED` → Buat Link Baru tampil.
+    Setelah `FAILED`/`CANCELLED` → Buat Link Baru tampil **hanya bila masih
+    ada sesi aktif**; order yang semua sesinya dibatalkan tidak menampilkan
+    tombol link.
 12. Link tetap tersedia di detail booking setelah panel “Order tersimpan”
     ditutup.
 13. Batalkan 1 sesi (belum bayar) → link lama `CANCELLED`, link baru untuk sisa.

@@ -195,13 +195,15 @@ Saat detail order dibuka:
 | `PENDING` + URL ada | `Link #1951514`, status **Menunggu bayar**, kedaluwarsa, URL | **Salin / WA / QR**, **Muat ulang** (sekunder) |
 | `PENDING` + URL belum termuat | `Link #1951514`, status, "URL belum tersedia" | **Muat ulang** |
 | `FAILED` / `CANCELLED` (termasuk kedaluwarsa) | `Link #1951514`, status **Kedaluwarsa** / **Dibatalkan** | **Buat Link Baru** (utama) |
+| Order semua sesinya dibatalkan | "Order dibatalkan" | **Tidak ada** tombol link |
 | Gagal memuat daftar link | `Link #1951514`, "Gagal memuat link" | **Muat ulang** |
 
 Aturan label dan tombol:
 
 - **`Buat Link Baru` hanya boleh muncul bila sudah ada link lama yang
-  `FAILED`/`CANCELLED`.** Jangan tampilkan saat `PENDING`, saat URL belum
-  termuat, atau saat daftar gagal dimuat.
+  `FAILED`/`CANCELLED` DAN masih ada sesi aktif.** Jangan tampilkan saat
+  `PENDING`, saat URL belum termuat, saat daftar gagal dimuat, atau saat
+  seluruh sesi order sudah dibatalkan.
 - Bila belum pernah ada link sama sekali, labelnya **"Buat Link Pembayaran"**,
   bukan "Buat Link Baru".
 - Jangan memakai create sebagai cara mengambil link. Create hanya untuk
@@ -284,8 +286,9 @@ ada, pakai tanggal `order.created_at` WITA ±1 hari (lihat 3.2).
 
 ## 6. Bukti yang diminta
 
-1. Reproduksi dengan data nyata: buka detail order `SO-20261207-0001`
-   (link `#1951514`, dibuat 7 Des, sesi 8 Des).
+1. Reproduksi dengan data uji setara: order 3 sesi, link dibuat 7 Des, sesi
+   8 Des. Jika `#1951514` masih ada, gunakan itu; jika sudah dibatalkan,
+   gunakan fixture E2E. **Jangan membuat booking baru hanya untuk uji ini.**
 2. Tunjukkan request yang dikirim dashboard (tanpa `X-API-Key`/token):
 
    ```
