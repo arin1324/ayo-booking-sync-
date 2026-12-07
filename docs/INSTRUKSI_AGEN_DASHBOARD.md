@@ -85,7 +85,6 @@ dipakai untuk menulis data operasional.
 | `GET /payment-links?start_date=&end_date=` | daftar payment link (single/multiple yang sudah ada); filter = **tanggal link dibuat**, bukan tanggal main; `phone` hanya bila diizinkan |
 | `GET /payment-links/recommended-price?reservation_time_id=` | nominal default |
 | `GET /payment-links/expiry-options` | pilihan masa berlaku (jam) |
-| `GET /payment-links/tnc` | status TnC venue |
 | `POST /payment-links` | buat single link; wajib `"confirm": true` dan saklar tulis layanan aktif |
 | `POST /payment-links/multiple` | buat satu link untuk beberapa slot (`reservation_time_ids`, min 2) |
 

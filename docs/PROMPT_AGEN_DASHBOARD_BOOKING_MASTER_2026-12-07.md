@@ -177,8 +177,8 @@ Batalkan:
 - Tidak ada harga per sesi di detail; cukup **jumlah sesi** dan **total**.
 - Total di detail = total order (jumlah harga rekomendasi), bukan hanya amount
   link.
-- TNC: sebelum membuat link, cek `GET /payment-links/tnc`. Jika
-  `approved: false`, jangan buat link; tampilkan pesan ke operator.
+- **Tidak perlu cek TNC.** Langsung buat link; bila create ditolak AYO dengan
+  pesan TNC/S&K, tampilkan `error.message` dan arahkan operator ke AVM AYO.
 - Saat detail pertama dibuka, segarkan status link **sekali**.
 - Untuk Online: bagian pembayaran read-only; tidak ada tombol kirim/batal.
 
@@ -248,16 +248,14 @@ Base URL `https://api.fitcitypadel.com`, header `X-API-Key`.
 | `POST /payment-links/multiple` | Multiple link (`amounts` wajib) |
 | `GET /payment-links` | Daftar link (ambil `url`, status) |
 | `GET /payment-links/expiry-options` | Pilihan `expired_in` (jam) |
-| `GET /payment-links/tnc` | Status TnC venue (pastikan disetujui) |
 
 Catatan:
 
 - `expired_in`: ambil pilihan dari `GET /payment-links/expiry-options`; jika
   tidak, pakai `24`.
-- Cek `GET /payment-links/tnc` sebelum membuat link:
-  - `approved: true` → lanjut;
-  - `approved: false` → **jangan** buat link, tampilkan pesan;
-  - gagal membaca → **lanjutkan** create; AYO adalah penentu akhir.
+- **Jangan** memanggil `GET /payment-links/tnc`. TNC tidak dicek dashboard;
+  AYO memeriksanya saat create. Bila create gagal karena TNC, tampilkan
+  `error.message`.
 
 Bentuk respons yang bisa diandalkan (jangan menebak field lain):
 
@@ -288,11 +286,6 @@ GET /payment-links/expiry-options
 ```
 
 Kirim `value` (jam), bukan `id`. Urutan sudah menaik.
-
-```json
-GET /payment-links/tnc
-{ "env": "sandbox", "timezone": "Asia/Makassar", "data": 1, "approved": true }
-```
 
 Create sukses (single) mengembalikan `saved`, `action`, `duplicate`,
 `payment_link_id`, `reservation_time_id`, `amount`, `amount_source`
@@ -334,20 +327,20 @@ Semua error memakai amplop:
 3. Harga khusus (mis. Senin) dan harga holiday diterapkan pada total.
 4. Tidak ada input/ubah harga di form Booking.
 5. Total tampil di daftar/detail walau belum ada payment link.
-6. TNC `approved: false` → link tidak dibuat + pesan ke operator.
-7. Booking: 5 sesi → 5 baris, `order_ref` sama, `source_ref` unik.
-8. Link: `amounts` = harga rekomendasi tiap sesi; total = jumlah `amounts`.
-9. Kirim Pembayaran: URL bisa disalin, WA, QR.
-10. Batalkan 1 sesi (belum bayar) → link lama `CANCELLED`, link baru untuk sisa.
-11. Batalkan 1 sesi (sudah bayar) → `refund_amount` tampil; tidak auto-refund.
-12. Setelah cancel 1 sesi, total order = jumlah harga sesi aktif (bukan
+6. Booking: 5 sesi → 5 baris, `order_ref` sama, `source_ref` unik.
+7. Link: `amounts` = harga rekomendasi tiap sesi; total = jumlah `amounts`.
+8. Kirim Pembayaran: URL bisa disalin, WA, QR.
+9. Batalkan 1 sesi (belum bayar) → link lama `CANCELLED`, link baru untuk sisa.
+10. Batalkan 1 sesi (sudah bayar) → `refund_amount` tampil; tidak auto-refund.
+11. Setelah cancel 1 sesi, total order = jumlah harga sesi aktif (bukan
     `payment_amount` link lama).
-13. Order online: tanpa tombol kirim/batal; tetap tampil status.
-14. Tanggal yang semua booking-nya removed → grid dan daftar aktif kosong;
+12. Order online: tanpa tombol kirim/batal; tetap tampil status.
+13. Tanggal yang semua booking-nya removed → grid dan daftar aktif kosong;
     toggle riwayat menampilkan yang dibatalkan.
-15. Order yang dibatalkan **di luar dashboard** (AYO/AVM) ikut berstatus
+14. Order yang dibatalkan **di luar dashboard** (AYO/AVM) ikut berstatus
     Dibatalkan setelah rekonsiliasi.
-16. Tidak ada token AYO / `url` / `random_token` di log.
+15. Tidak ada token AYO / `url` / `random_token` di log.
+16. Tidak ada panggilan `GET /payment-links/tnc` dari dashboard.
 
 ## 10. Laporan
 
