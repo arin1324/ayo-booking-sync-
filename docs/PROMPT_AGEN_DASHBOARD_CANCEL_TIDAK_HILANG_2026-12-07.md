@@ -61,6 +61,42 @@ tetapi masih tampil di daftar Booking dashboard.
 - Saat halaman dibuka/refresh, cocokkan order lokal dengan `/schedule` aktif;
   order tanpa sesi aktif → Dibatalkan dan hilang dari daftar aktif.
 
+## 4a. Rekonsiliasi (wajib)
+
+Cancel dari dashboard harus langsung menghilangkan booking. Tetapi cancel dari
+AVM/AYO terjadi di luar dashboard, jadi **rekonsiliasi** wajib agar keduanya
+konsisten.
+
+### Kapan rekonsiliasi dijalankan
+
+- Saat tab Booking dibuka / halaman di-refresh.
+- Setelah aksi cancel dari dashboard.
+- Opsional: berkala (mis. setiap 60 detik saat halaman terbuka).
+
+### Langkah rekonsiliasi
+
+1. Ambil daftar order/sesi lokal untuk tanggal yang ditampilkan.
+2. Ambil jadwal aktif:
+   `GET /schedule?from=<tanggal>&to=<tanggal>`
+3. Ambil juga yang removed untuk riwayat:
+   `GET /schedule?from=<tanggal>&to=<tanggal>&include_removed=true`
+4. Bandingkan tiap sesi:
+   - ada di jadwal aktif → tetap aktif,
+   - `removed=true` / tidak ada di aktif → tandai `removed`/`cancelled`.
+5. Jika **semua sesi** sebuah order removed → status order **Dibatalkan**.
+6. Sembunyikan order Dibatalkan dari daftar aktif; tampilkan lewat toggle
+   riwayat.
+7. Simpan waktu rekonsiliasi terakhir (`last_reconciled_at`).
+8. **Jangan hapus** baris lokal; cukup perbarui status.
+
+### Aturan
+
+- AYO adalah sumber kebenaran status booking.
+- Status lokal hanya cache; jangan menganggapnya final.
+- Rekonsiliasi harus berlaku untuk semua tanggal, bukan hanya 7 Desember.
+- Berlaku juga untuk order lama tanpa `order_ref`.
+- Hindari panggilan berlebihan: satu kali per tanggal yang ditampilkan.
+
 ## 5. Aturan tampilan
 
 - Daftar aktif: hanya order yang masih punya sesi aktif.
@@ -100,6 +136,10 @@ Order cancel:
 7. Cancel gagal (AYO menolak) → booking tetap tampil + pesan error.
 8. Grid Per Jam/Per Lapangan dan daftar Booking konsisten.
 9. Tidak ada data yang terhapus permanen; hanya status/hidden.
+10. Setelah cancel di AVM, buka/refresh tab Booking → order hilang
+    (rekonsiliasi saat halaman dibuka).
+11. `last_reconciled_at` terisi; rekonsiliasi hanya untuk tanggal yang
+    ditampilkan.
 
 ## 8. Laporan
 
