@@ -70,8 +70,18 @@ bukan `session_duration`), `403 write_disabled`, `400 confirm_required`,
 ```
 
 - `reservation_time_ids` 2–20 slot, tidak boleh duplikat.
-- Harga tiap slot dihitung layanan dari AYO; dashboard tidak mengirim nominal.
 - Satu link mencakup semua sesi; pelanggan bayar sekali.
+- **Nominal eksplisit** (untuk paket coaching): kirim `total_amount` (dibagi
+  rata) atau `amounts` per slot. Contoh paket `275000` = lapangan `135000` +
+  coaching `140000`:
+
+```json
+{ "total_amount": 275000, "confirm": true, "...": "..." }
+```
+
+- Harga lapangan tetap dikirim di `POST /bookings` sebagai acuan; coaching
+  **tidak** dikirim ke AYO.
+- AYO menerima nominal ≠ harga rekomendasi (teruji sandbox `1951513`).
 
 Respons `200`:
 

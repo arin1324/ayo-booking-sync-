@@ -497,6 +497,10 @@ Jangan menjelajah endpoint payment lain. Cakupan: **single link** dan
   dengan `reservation_time_id`, `reservation_id`,
   `payment_link_type="Hanya Jadwal Ini"`, `additional_services=[]`, `amount`,
   `field_id`, `field_price`, `total_tax`.
+- Nominal dapat eksplisit: `amounts` (per slot) atau `total_amount` (dibagi
+  rata). AYO menerima nominal ≠ harga rekomendasi (sandbox `1951513`). Dipakai
+  untuk paket coaching = harga lapangan + coaching (coaching hanya di
+  dashboard, tidak dikirim ke AYO).
 - Minimal 2 slot `(inferensi)`. Respons sukses belum tersedia di dokumen
   vendor; uji sandbox dengan jumlah slot minimal lebih dulu.
 - Audit perlu peta link ↔ slot (tabel terpisah), karena satu `payment_link_id`

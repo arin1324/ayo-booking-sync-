@@ -716,3 +716,71 @@ def test_multiple_source_ref_prevents_duplicate(make_config, mock, tmp_path):
 
     assert len([p for p in mock.requests if "multiple-payment-link" in p]) == 1
     assert len([p for p in mock.requests if "recommended-price" in p]) == 2
+
+
+def test_multiple_explicit_amounts(make_config, mock, tmp_path):
+    mock.set_responder(_responder())
+    app = _app(make_config, mock, tmp_path)
+    body = {**MULTIPLE_BODY, "amounts": [50000, 60000]}
+    with TestClient(app) as client:
+        response = client.post(
+            "/payment-links/multiple", json=body, headers=HEADERS
+        )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["amount"] == 110000
+    assert payload["amount_source"] == "explicit"
+    sent = json.loads(mock.last_body.decode("utf-8"))
+    assert [item["amount"] for item in sent["reservations"]] == [50000, 60000]
+
+
+def test_multiple_total_amount_distributed(make_config, mock, tmp_path):
+    mock.set_responder(_responder())
+    app = _app(make_config, mock, tmp_path)
+    body = {**MULTIPLE_BODY, "total_amount": 100000}
+    with TestClient(app) as client:
+        response = client.post(
+            "/payment-links/multiple", json=body, headers=HEADERS
+        )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["amount"] == 100000
+    assert payload["amount_source"] == "explicit"
+    sent = json.loads(mock.last_body.decode("utf-8"))
+    assert sum(item["amount"] for item in sent["reservations"]) == 100000
+
+
+def test_multiple_amounts_length_mismatch(make_config, mock, tmp_path):
+    app = _app(make_config, mock, tmp_path)
+    body = {**MULTIPLE_BODY, "amounts": [1000]}
+    with TestClient(app) as client:
+        response = client.post(
+            "/payment-links/multiple", json=body, headers=HEADERS
+        )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_parameter"
+    assert mock.requests == []
+
+
+def test_multiple_amounts_and_total_conflict(make_config, mock, tmp_path):
+    app = _app(make_config, mock, tmp_path)
+    body = {**MULTIPLE_BODY, "amounts": [1000, 1000], "total_amount": 2000}
+    with TestClient(app) as client:
+        response = client.post(
+            "/payment-links/multiple", json=body, headers=HEADERS
+        )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_parameter"
+    assert mock.requests == []
+
+
+def test_multiple_total_amount_too_small(make_config, mock, tmp_path):
+    app = _app(make_config, mock, tmp_path)
+    body = {**MULTIPLE_BODY, "total_amount": 1}
+    with TestClient(app) as client:
+        response = client.post(
+            "/payment-links/multiple", json=body, headers=HEADERS
+        )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_parameter"
+    assert mock.requests == []
