@@ -558,9 +558,9 @@ POST /payment-links/multiple
 ```
 
 - Satu link mencakup semua sesi; pelanggan bayar sekali.
-- **Paket coaching**: kirim nominal eksplisit `total_amount` (mis. 275000 =
-  lapangan 135000 + coaching 140000) atau `amounts` per slot. AYO menerima
-  nominal ≠ harga rekomendasi. Harga lapangan tetap dikirim di `POST /bookings`.
+- **Nominal eksplisit**: kirim `total_amount` = jumlah yang harus dibayar
+  (dihitung dashboard) atau `amounts` per slot. AYO menerima nominal ≠ harga
+  rekomendasi. Harga lapangan tetap dikirim di `POST /bookings`.
 - `amount_source` pada respons: `recommended` atau `explicit`.
 - `409 payment_link_pending` berarti salah satu slot masih punya link PENDING.
 - Simpan `payment_link_id` di order dashboard.

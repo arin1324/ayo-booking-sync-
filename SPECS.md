@@ -499,8 +499,8 @@ Jangan menjelajah endpoint payment lain. Cakupan: **single link** dan
   `field_id`, `field_price`, `total_tax`.
 - Nominal dapat eksplisit: `amounts` (per slot) atau `total_amount` (dibagi
   rata). AYO menerima nominal ≠ harga rekomendasi (sandbox `1951513`). Dipakai
-  untuk paket coaching = harga lapangan + coaching (coaching hanya di
-  dashboard, tidak dikirim ke AYO).
+  bila **jumlah yang harus dibayar** berbeda dari harga rekomendasi;
+  komponennya dihitung dashboard, bukan layanan.
 - Minimal 2 slot `(inferensi)`. Respons sukses belum tersedia di dokumen
   vendor; uji sandbox dengan jumlah slot minimal lebih dulu.
 - Audit perlu peta link ↔ slot (tabel terpisah), karena satu `payment_link_id`

@@ -1283,7 +1283,8 @@ Body:
 }
 ```
 
-Nominal eksplisit (opsional, untuk paket coaching = lapangan + coaching):
+Nominal eksplisit (opsional): `total_amount` = **jumlah yang harus dibayar**
+(dihitung dashboard), atau `amounts` per slot.
 
 ```json
 { "total_amount": 275000, "confirm": true, ... }
@@ -1315,9 +1316,9 @@ AYO menerima nominal ≠ harga rekomendasi (sandbox `1951513`).
 - `amount` = jumlah harga tiap slot. `amount_source` = `"recommended"` (tanpa
   nominal eksplisit) atau `"explicit"` (memakai `amounts`/`total_amount`).
   `status: "CREATED"` lokal; `PENDING`/`FAILED` muncul setelah daftar disegarkan.
-- **Paket coaching**: kirim `total_amount` = harga lapangan + coaching; harga
-  lapangan tetap dikirim di `POST /bookings` sebagai acuan. Coaching tidak
-  dikirim ke AYO.
+- **Nominal eksplisit**: kirim `total_amount` = jumlah yang harus dibayar.
+  Layanan tidak perlu tahu komponennya; dashboard yang menghitung. Harga
+  lapangan tetap dikirim di `POST /bookings` sebagai acuan.
 - Slot bisa berasal dari `reservation_id` **berbeda** (teruji sandbox
   `1951502`); AYO menerima.
 - **Cancel satu slot** dari multiple link membuat **seluruh** link menjadi
