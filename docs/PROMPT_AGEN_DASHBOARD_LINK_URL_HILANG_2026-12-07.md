@@ -132,18 +132,43 @@ Tampilkan satu status yang konsisten:
 - Jangan menampilkan `url` kosong sebagai tombol aktif.
 - Jangan menampilkan `random_token` sama sekali.
 
-### 3.5 Halaman detail / daftar order
+### 3.5 Halaman detail / daftar order (sumber utama, bukan panel sementara)
+
+Panel **"Order tersimpan"** hanya tampil sekali setelah Simpan. Setelah panel
+itu ditutup, link **wajib** tetap bisa dibuka dari **detail/accordion order**
+di tab Booking.
+
+Saat detail order dibuka:
 
 - Bila order punya `payment_link_id`, **selalu** ambil URL lewat langkah 3.2
-  saat detail dibuka (sekali; tombol Muat ulang untuk manual).
-- Blok Pembayaran menampilkan link yang sama; teks *"Belum ada tautan
-  pembayaran"* **hanya** boleh muncul bila `payment_link_id` benar-benar
-  tidak ada.
-- Tombol **Buat Link Baru**:
-  - sembunyikan/nonaktifkan bila sudah ada link `PENDING`;
-  - bila link `FAILED`/`CANCELLED`, boleh buat baru;
-  - sebelum create, cek daftar dengan tanggal pembuatan link (3.2), jangan
-    tanggal main.
+  (sekali otomatis; tombol **Muat ulang** untuk manual).
+- Blok Pembayaran menampilkan link yang sama seperti panel hasil.
+- Teks *"Belum ada tautan pembayaran untuk order ini"* **hanya** boleh muncul
+  bila `payment_link_id` benar-benar tidak ada.
+
+#### Tabel keadaan blok Pembayaran
+
+| Keadaan | Yang ditampilkan | Tombol |
+|---|---|---|
+| Belum pernah ada link | "Belum ada link pembayaran" | **Buat Link Pembayaran** |
+| `PENDING` + URL ada | `Link #1951514`, status **Menunggu bayar**, kedaluwarsa, URL | **Salin / WA / QR**, **Muat ulang** (sekunder) |
+| `PENDING` + URL belum termuat | `Link #1951514`, status, "URL belum tersedia" | **Muat ulang** |
+| `FAILED` / `CANCELLED` (termasuk kedaluwarsa) | `Link #1951514`, status **Kedaluwarsa** / **Dibatalkan** | **Buat Link Baru** (utama) |
+| Gagal memuat daftar link | `Link #1951514`, "Gagal memuat link" | **Muat ulang** |
+
+Aturan label dan tombol:
+
+- **`Buat Link Baru` hanya boleh muncul bila sudah ada link lama yang
+  `FAILED`/`CANCELLED`.** Jangan tampilkan saat `PENDING`, saat URL belum
+  termuat, atau saat daftar gagal dimuat.
+- Bila belum pernah ada link sama sekali, labelnya **"Buat Link Pembayaran"**,
+  bukan "Buat Link Baru".
+- Jangan memakai create sebagai cara mengambil link. Create hanya untuk
+  membuat link baru setelah link lama tidak bisa dipakai.
+- Tombol **Buat Link Baru** wajib meminta konfirmasi dan menyebut link lama
+  (mis. *"Link #1951514 sudah kedaluwarsa. Buat link baru untuk 3 sesi?"*).
+- Sebelum create, cek daftar dengan tanggal pembuatan link (3.2), bukan
+  tanggal main.
 - Setelah create dari tombol ini, terapkan 3.1–3.4.
 
 ### 3.6 Jangan menebak URL
@@ -222,13 +247,17 @@ ada, pakai tanggal `order.created_at` WITA ±1 hari (lihat 3.2).
    ```
 
    dan bahwa `#1951514` ditemukan.
-3. Screenshot blok Pembayaran: `#1951514`, status, kedaluwarsa, dan tombol
-   **Salin / WA / QR** (URL boleh disamarkan).
+3. Screenshot blok Pembayaran di **detail/accordion order** setelah panel
+   "Order tersimpan" ditutup: `#1951514`, status, kedaluwarsa, tombol
+   **Salin / WA / QR**, dan **tidak ada** tombol **Buat Link Baru**.
 4. Screenshot panel hasil setelah Simpan: tidak ada lagi pesan "belum
    terbentuk" bila link sukses.
-5. `grep` membuktikan tidak ada `url`/`random_token` yang di-log atau
+5. Bukti keadaan `FAILED`/`CANCELLED` (boleh dengan data uji/simulasi):
+   tombol **Buat Link Baru** muncul dengan konfirmasi yang menyebut link lama.
+   Saat `PENDING`, tombol itu **tidak muncul**.
+6. `grep` membuktikan tidak ada `url`/`random_token` yang di-log atau
    disimpan.
-6. Test suite lulus.
+7. Test suite lulus.
 
 ## 7. Yang harus dilaporkan bila URL kosong
 

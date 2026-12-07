@@ -216,8 +216,14 @@ Batalkan:
    - **QR** → QR dari URL
    - Bila `url` kosong: tampilkan `Link #<id>` + status + "URL belum
      tersedia" + **Muat ulang**. Jangan menebak URL dari `random_token`.
-4. Status `PENDING` → tombol **Kirim Ulang**.
-5. Status `FAILED`/`CANCELLED` → tombol **Buat Link Baru**.
+4. Status `PENDING` → tampilkan link + **Salin / WA / QR** + **Kirim Ulang**.
+   **Jangan** tampilkan **Buat Link Baru** selama link masih bisa dibayar.
+5. Status `FAILED`/`CANCELLED` (kedaluwarsa) → baru tampilkan **Buat Link
+   Baru**, dengan konfirmasi yang menyebut link lama.
+6. Belum pernah ada link → label **Buat Link Pembayaran**, bukan "Buat Link
+   Baru".
+7. Panel **"Order tersimpan"** boleh ditutup; link **wajib** tetap tersedia
+   di detail/accordion order. Panel itu bukan satu-satunya tempat.
 
 Catatan: filter daftar = **tanggal link dibuat**, bukan tanggal main.
 Timestamps `transaction_date`/`expired_date`/`created_at` sudah **WITA**;
@@ -340,8 +346,12 @@ Semua error memakai amplop:
   hasil bersama payment link.
 - Hapus kartu “Harga” dan kalimat teknis tentang harga/total di form.
 - Jangan tampilkan harga per sesi.
-- Jangan tampilkan istilah `amount`, `amounts`, `payment_link_id`,
-  `recommended-price`.
+- Jangan tampilkan istilah teknis `amount`, `amounts`, `payment_link_id`,
+  `recommended-price`; nomor link seperti `Link #1951514` boleh.
+- **Buat Link Baru** hanya untuk link `FAILED`/`CANCELLED`. Saat `PENDING`,
+  tampilkan link + Salin/WA/QR, bukan tombol buat baru.
+- Link tetap bisa dibuka dari detail booking walau panel “Order tersimpan”
+  sudah ditutup.
 
 ## 9. Checklist verifikasi
 
@@ -357,17 +367,21 @@ Semua error memakai amplop:
 9. Create sukses dinilai dari `payment_link_id`, bukan `url`.
 10. Link yang dibuat **beda tanggal** dari tanggal main tetap ditemukan
     (filter tanggal pembuatan link), dan URL tampil di detail.
-11. Batalkan 1 sesi (belum bayar) → link lama `CANCELLED`, link baru untuk sisa.
-12. Batalkan 1 sesi (sudah bayar) → `refund_amount` tampil; tidak auto-refund.
-13. Setelah cancel 1 sesi, total order = jumlah harga sesi aktif (bukan
+11. Link `PENDING` → Salin/WA/QR tampil; **Buat Link Baru tidak tampil**.
+    Setelah `FAILED`/`CANCELLED` → Buat Link Baru tampil.
+12. Link tetap tersedia di detail booking setelah panel “Order tersimpan”
+    ditutup.
+13. Batalkan 1 sesi (belum bayar) → link lama `CANCELLED`, link baru untuk sisa.
+14. Batalkan 1 sesi (sudah bayar) → `refund_amount` tampil; tidak auto-refund.
+15. Setelah cancel 1 sesi, total order = jumlah harga sesi aktif (bukan
     `payment_amount` link lama).
-14. Order online: tanpa tombol kirim/batal; tetap tampil status.
-15. Tanggal yang semua booking-nya removed → grid dan daftar aktif kosong;
+16. Order online: tanpa tombol kirim/batal; tetap tampil status.
+17. Tanggal yang semua booking-nya removed → grid dan daftar aktif kosong;
     toggle riwayat menampilkan yang dibatalkan.
-16. Order yang dibatalkan **di luar dashboard** (AYO/AVM) ikut berstatus
+18. Order yang dibatalkan **di luar dashboard** (AYO/AVM) ikut berstatus
     Dibatalkan setelah rekonsiliasi.
-17. Tidak ada token AYO / `url` / `random_token` di log.
-18. Tidak ada panggilan `GET /payment-links/tnc` dari dashboard.
+19. Tidak ada token AYO / `url` / `random_token` di log.
+20. Tidak ada panggilan `GET /payment-links/tnc` dari dashboard.
 
 ## 10. Laporan
 
