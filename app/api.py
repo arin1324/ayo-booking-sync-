@@ -39,7 +39,7 @@ from .ayo_avm import (
 )
 from .ayo_client import AuthError, AyoClient, AyoError, FetchError, TokenFile
 from .ayo_openapi import OpenApiClient
-from .ayo_payment import PaymentLinkClient, SINGLE_LINK_TYPE
+from .ayo_payment import MULTIPLE_LINK_TYPE, PaymentLinkClient, SINGLE_LINK_TYPE
 from .ayo_customer import CustomerClient
 from .config import AVM_VENUE_IDS, Config, USER_IDS
 from .crm import register_crm_routes
@@ -837,6 +837,24 @@ def _require_field(
     )
 
 
+def _field_session_duration(
+    conns: tuple[sqlite3.Connection, ...], tenant_id: int, field_id: int
+) -> int | None:
+    """Durasi sesi lapangan (menit) dari DB fields, bila diketahui."""
+
+    for conn in conns:
+        row = conn.execute(
+            "SELECT session_duration FROM fields WHERE tenant_id = ? "
+            "AND field_id = ? AND deleted_at IS NULL",
+            (tenant_id, field_id),
+        ).fetchone()
+        if row is not None:
+            value = row["session_duration"]
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return value
+    return None
+
+
 def _field_connections(
     provider: db.Database, field_db: db.Database | None
 ) -> tuple[sqlite3.Connection, ...]:
@@ -1223,6 +1241,96 @@ def _payment_create_blocking(
         client.close()
 
 
+def _payment_multiple_blocking(
+    cfg: Config,
+    reservation_time_ids: list[int],
+    expired_in: int,
+    is_dp: int,
+    payment_link_name: str,
+) -> dict[str, Any]:
+    """Siapkan data slot (reservation_id + harga) lalu buat multiple link."""
+
+    client = _new_payment_client(cfg)
+    try:
+        reservations: list[dict[str, Any]] = []
+        total_amount = 0
+        for slot in reservation_time_ids:
+            reference = client.reservation_reference(slot)
+            reservation_id = reference.get("reservation_id")
+            if not isinstance(reservation_id, int) or isinstance(
+                reservation_id, bool
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "slot_reference_unavailable",
+                        "message": (
+                            "AYO tidak mengembalikan reservation_id untuk "
+                            f"slot {slot}."
+                        ),
+                    },
+                )
+            recommended = client.recommended_price(slot)
+            field_price = recommended.get("field_price")
+            if not isinstance(field_price, dict):
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "recommended_price_unavailable",
+                        "message": (
+                            "Harga rekomendasi AYO tidak tersedia untuk "
+                            f"slot {slot}."
+                        ),
+                    },
+                )
+            price = field_price.get("price")
+            field_id = field_price.get("field_id")
+            tax = field_price.get("total_tax", 0)
+            if (
+                isinstance(price, bool)
+                or not isinstance(price, int)
+                or price <= 0
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "recommended_price_unavailable",
+                        "message": (
+                            "Harga rekomendasi AYO tidak valid untuk "
+                            f"slot {slot}; isi amount eksplisit."
+                        ),
+                    },
+                )
+            total_tax = tax if isinstance(tax, int) and not isinstance(tax, bool) else 0
+            reservations.append(
+                {
+                    "reservation_time_id": slot,
+                    "reservation_id": reservation_id,
+                    "payment_link_type": MULTIPLE_LINK_TYPE,
+                    "additional_services": [],
+                    "amount": price,
+                    "field_id": field_id,
+                    "field_price": price,
+                    "total_tax": total_tax,
+                }
+            )
+            total_amount += price
+        result = client.create_multiple(
+            reservations=reservations,
+            expired_in=expired_in,
+            is_dp=is_dp,
+            payment_link_name=payment_link_name,
+        )
+        return {
+            "body": result["body"],
+            "data": result["data"],
+            "reservations": reservations,
+            "total_amount": total_amount,
+        }
+    finally:
+        client.close()
+
+
 def _payment_http_error(exc: Exception) -> HTTPException:
     """Petakan error payment link; penolakan slot pending menjadi 409.
 
@@ -1395,6 +1503,70 @@ def _validate_payment_create(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _validate_payment_multiple(payload: dict[str, Any]) -> dict[str, Any]:
+    """Validasi body create multiple payment link; normalisasi nilai."""
+
+    raw_ids = payload.get("reservation_time_ids")
+    if not isinstance(raw_ids, list) or not raw_ids:
+        raise _invalid_parameter(
+            "Parameter 'reservation_time_ids' wajib berupa daftar slot."
+        )
+    if len(raw_ids) > 20:
+        raise _invalid_parameter(
+            "Parameter 'reservation_time_ids' maksimal 20 slot."
+        )
+    slots: list[int] = []
+    for value in raw_ids:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise _invalid_parameter(
+                "Parameter 'reservation_time_ids' harus bilangan bulat positif."
+            )
+        slots.append(value)
+    if len(set(slots)) != len(slots):
+        raise _invalid_parameter(
+            "Parameter 'reservation_time_ids' tidak boleh berisi slot yang sama."
+        )
+    if len(slots) < 2:
+        raise _invalid_parameter(
+            "Multiple link membutuhkan minimal 2 slot."
+        )
+    expired_in = _payment_int(payload, "expired_in", minimum=1, maximum=8760)
+    if expired_in is None:
+        raise _invalid_parameter("Parameter 'expired_in' wajib diisi (jam).")
+    is_dp_raw = payload.get("is_dp", 0)
+    if isinstance(is_dp_raw, bool):
+        is_dp = 1 if is_dp_raw else 0
+    elif isinstance(is_dp_raw, int) and is_dp_raw in (0, 1):
+        is_dp = is_dp_raw
+    else:
+        raise _invalid_parameter("Parameter 'is_dp' harus 0 atau 1.")
+    name_raw = payload.get("payment_link_name")
+    if name_raw is None:
+        name_raw = "Payment link"
+    if not isinstance(name_raw, str) or not name_raw.strip():
+        raise _invalid_parameter("Parameter 'payment_link_name' harus teks.")
+    payment_link_name = name_raw.strip()
+    if len(payment_link_name) > 100:
+        raise _invalid_parameter(
+            "Parameter 'payment_link_name' maksimal 100 karakter."
+        )
+    source_ref_raw = payload.get("source_ref")
+    source_ref: str | None = None
+    if source_ref_raw is not None:
+        if not isinstance(source_ref_raw, str) or not source_ref_raw.strip():
+            raise _invalid_parameter("Parameter 'source_ref' harus teks.")
+        source_ref = source_ref_raw.strip()
+        if len(source_ref) > 120:
+            raise _invalid_parameter("Parameter 'source_ref' maksimal 120 karakter.")
+    return {
+        "reservation_time_ids": slots,
+        "expired_in": expired_in,
+        "is_dp": is_dp,
+        "payment_link_name": payment_link_name,
+        "source_ref": source_ref,
+    }
+
+
 def _payment_link_by_source(
     provider: db.Database, tenant_id: int, source_ref: str | None
 ) -> Any:
@@ -1477,6 +1649,60 @@ def _record_payment_link(
             )
 
 
+def _record_payment_link_slots(
+    provider: db.Database,
+    lock: threading.Lock,
+    *,
+    tenant_id: int,
+    payment_link_id: int,
+    reservations: list[dict[str, Any]],
+) -> None:
+    """Simpan peta link multiple <-> slot (idempoten, tanpa data pelanggan)."""
+
+    ts = clock.utc_iso()
+    rows = [
+        (
+            tenant_id,
+            payment_link_id,
+            int(item["reservation_time_id"]),
+            item.get("reservation_id"),
+            item.get("field_id"),
+            item.get("amount"),
+            item.get("total_tax"),
+            ts,
+        )
+        for item in reservations
+    ]
+    if not rows:
+        return
+    with lock:
+        conn = provider.conn()
+        with conn:
+            conn.executemany(
+                "INSERT INTO payment_link_slots (tenant_id, payment_link_id, "
+                "reservation_time_id, reservation_id, field_id, amount, "
+                "total_tax, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(tenant_id, payment_link_id, reservation_time_id) "
+                "DO UPDATE SET reservation_id = excluded.reservation_id, "
+                "field_id = excluded.field_id, amount = excluded.amount, "
+                "total_tax = excluded.total_tax",
+                rows,
+            )
+
+
+def _payment_slots_for_link(
+    provider: db.Database, tenant_id: int, payment_link_id: int
+) -> list[Any]:
+    return list(
+        provider.conn().execute(
+            "SELECT reservation_time_id, reservation_id, field_id, amount, "
+            "total_tax FROM payment_link_slots WHERE tenant_id = ? "
+            "AND payment_link_id = ? ORDER BY reservation_time_id",
+            (tenant_id, payment_link_id),
+        ).fetchall()
+    )
+
+
 def _sync_payment_link_statuses(
     provider: db.Database,
     lock: threading.Lock,
@@ -1552,9 +1778,28 @@ async def _perform_create(
     _require_booking_write(cfg, payload)
     values = _validate_booking_payload(payload)
     conn = provider.conn()
-    _require_field(
-        _field_connections(provider, field_db), cfg.tenant_id, values["field_id"]
+    field_conns = _field_connections(provider, field_db)
+    _require_field(field_conns, cfg.tenant_id, values["field_id"])
+    # Satu booking = satu sesi. Tolak rentang lebih panjang (mis. 15:00-20:00)
+    # agar tidak terbuat reservasi 5 jam alih-alih 5 slot terpisah.
+    session_minutes = _field_session_duration(
+        field_conns, cfg.tenant_id, values["field_id"]
     )
+    if session_minutes is not None:
+        booked_minutes = parse_hhmm(values["end_time"]) - parse_hhmm(
+            values["start_time"]
+        )
+        if booked_minutes != session_minutes:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": (
+                        "Durasi booking harus sama dengan durasi sesi lapangan "
+                        f"({session_minutes} menit). Kirim satu request per sesi."
+                    ),
+                },
+            )
 
     # Anti-dobel: ``source_ref`` yang sama tidak dipanggil ulang ke AYO.
     if replace_order_detail_id is None:
@@ -3118,6 +3363,141 @@ def create_app(
             "status": "CREATED",
             "source_ref": source_ref,
             "booking_date": booking_date,
+            "message": result["body"].get("message"),
+        }
+
+    @app.post(
+        "/payment-links/multiple", dependencies=[Depends(require_api_key)]
+    )
+    async def create_payment_link_multiple(request: Request) -> Any:
+        """Buat **multiple** payment link untuk beberapa slot sekaligus.
+
+        Body: ``reservation_time_ids`` (minimal 2), ``expired_in``,
+        ``payment_link_name``, ``is_dp``, ``source_ref``, ``confirm``.
+        Harga tiap slot diambil dari ``get-recommended-price``; ``reservation_id``
+        diambil dari detail reservasi AYO.
+        """
+
+        app_cfg: Config = request.app.state.cfg
+        payload = await _read_json_object(request)
+        _require_payment_write(app_cfg, payload)
+        values = _validate_payment_multiple(payload)
+        source_ref = values["source_ref"]
+
+        existing = await db.run_blocking(
+            _payment_link_by_source,
+            request.app.state.db,
+            app_cfg.tenant_id,
+            source_ref,
+        )
+        if existing is not None:
+            stored_slots = await db.run_blocking(
+                _payment_slots_for_link,
+                request.app.state.db,
+                app_cfg.tenant_id,
+                existing["payment_link_id"],
+            )
+            return {
+                "saved": True,
+                "action": "created",
+                "duplicate": True,
+                "is_multiple": True,
+                "payment_link_id": existing["payment_link_id"],
+                "reservation_time_ids": [
+                    row["reservation_time_id"] for row in stored_slots
+                ],
+                "amount": existing["amount"],
+                "expired_in": existing["expired_in"],
+                "expired_date": _ayo_payment_time_to_venue(
+                    existing["expired_date"], app_cfg.tz
+                ),
+                "status": existing["status"],
+                "source_ref": existing["source_ref"],
+                "timezone": app_cfg.tz,
+            }
+
+        try:
+            async with request.app.state.ayo_sem:
+                result = await db.run_blocking(
+                    _payment_multiple_blocking,
+                    app_cfg,
+                    values["reservation_time_ids"],
+                    values["expired_in"],
+                    values["is_dp"],
+                    values["payment_link_name"],
+                )
+        except AyoError as exc:
+            raise _payment_http_error(exc) from None
+
+        data = result["data"]
+        payment_link_id = data.get("payment_link_id")
+        if isinstance(payment_link_id, bool) or not isinstance(
+            payment_link_id, int
+        ):
+            raise HTTPException(
+                status_code=502,
+                detail={
+                    "code": "ayo_invalid_response",
+                    "message": "AYO tidak mengembalikan payment_link_id.",
+                },
+            )
+
+        expired_date_ayo = data.get("expired_date")
+        expired_date = _ayo_payment_time_to_venue(expired_date_ayo, app_cfg.tz)
+        audit_raw = json.dumps(
+            {
+                "is_multiple": True,
+                "payment_link_id": payment_link_id,
+                "expired_date": expired_date_ayo,
+                "reservation_time_ids": values["reservation_time_ids"],
+                "amount": result["total_amount"],
+                "payment_link_name": values["payment_link_name"],
+                "source_ref": source_ref,
+            },
+            ensure_ascii=False,
+        )
+        await db.run_blocking(
+            _record_payment_link,
+            request.app.state.db,
+            request.app.state.write_lock,
+            tenant_id=app_cfg.tenant_id,
+            payment_link_id=payment_link_id,
+            reservation_time_id=None,
+            source_ref=source_ref,
+            amount=result["total_amount"],
+            expired_in=values["expired_in"],
+            status="CREATED",
+            expired_date=(
+                expired_date_ayo if isinstance(expired_date_ayo, str) else None
+            ),
+            booking_date=None,
+            raw=audit_raw,
+        )
+        await db.run_blocking(
+            _record_payment_link_slots,
+            request.app.state.db,
+            request.app.state.write_lock,
+            tenant_id=app_cfg.tenant_id,
+            payment_link_id=payment_link_id,
+            reservations=result["reservations"],
+        )
+        return {
+            "saved": True,
+            "action": "created",
+            "duplicate": False,
+            "is_multiple": True,
+            "payment_link_id": payment_link_id,
+            "reservation_time_ids": values["reservation_time_ids"],
+            "amount": result["total_amount"],
+            "amount_source": "recommended",
+            "expired_in": values["expired_in"],
+            "expired_date": expired_date,
+            "timezone": app_cfg.tz,
+            "is_dp": values["is_dp"],
+            "payment_link_type": MULTIPLE_LINK_TYPE,
+            "status": "CREATED",
+            "source_ref": source_ref,
+            "total_slots": len(values["reservation_time_ids"]),
             "message": result["body"].get("message"),
         }
 

@@ -543,3 +543,24 @@ def test_pesan_error_memendekkan_nilai_waktu_panjang(make_config, mock, tmp_path
     assert "..." in message
     assert len(message) < 160
     assert mock.requests == []
+
+
+def test_durasi_booking_harus_sesuai_sesi_lapangan(make_config, mock, tmp_path):
+    """Rentang 5 jam (15:00-20:00) ditolak, bukan dibuat satu reservasi 5 jam."""
+
+    app = _app(make_config, mock, tmp_path)
+    body = {**BOOKING_BODY, "end_time": "20:00"}
+    with TestClient(app) as client:
+        response = client.post("/bookings", json=body, headers=HEADERS)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_parameter"
+    assert "durasi" in response.json()["error"]["message"].lower()
+    assert mock.requests == []
+
+
+def test_durasi_satu_sesi_tetap_diterima(make_config, mock, tmp_path):
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.post("/bookings", json=BOOKING_BODY, headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["saved"] is True

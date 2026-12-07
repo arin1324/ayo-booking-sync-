@@ -87,6 +87,7 @@ dipakai untuk menulis data operasional.
 | `GET /payment-links/expiry-options` | pilihan masa berlaku (jam) |
 | `GET /payment-links/tnc` | status TnC venue |
 | `POST /payment-links` | buat single link; wajib `"confirm": true` dan saklar tulis layanan aktif |
+| `POST /payment-links/multiple` | buat satu link untuk beberapa slot (`reservation_time_ids`, min 2) |
 
 Catatan waktu: `transaction_date`, `expired_date`, dan `created_at` pada payment
 link sudah dalam **WITA**; `updated_at` tetap UTC. Jangan menambah 1 jam lagi di

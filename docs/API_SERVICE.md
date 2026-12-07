@@ -1240,6 +1240,51 @@ Respons sukses:
   tetap aktif (`removed_at` NULL, status `MANUAL`). Pembatalan saat link
   kedaluwarsa belum diotomatiskan (PRD OD-13).
 
+#### `POST /payment-links/multiple` — satu link untuk beberapa sesi
+
+Untuk pelanggan yang memesan beberapa sesi sekaligus agar cukup bayar sekali.
+Body:
+
+```json
+{
+  "reservation_time_ids": [1295920, 1295921, 1295922, 1295923, 1295924],
+  "expired_in": 24,
+  "is_dp": 0,
+  "payment_link_name": "5 sesi - ORDER-123",
+  "source_ref": "ORDER-123",
+  "confirm": true
+}
+```
+
+- `reservation_time_ids` minimal 2, maksimal 20, tidak boleh duplikat.
+- Harga tiap slot diambil dari `get-recommended-price`; `reservation_id`
+  (`order_or_reservation_id`) diambil dari detail reservasi. Dashboard cukup
+  mengirim ID slot.
+- Gate sama dengan `POST /payment-links`.
+- Sukses 200:
+
+```json
+{
+  "saved": true, "action": "created", "duplicate": false, "is_multiple": true,
+  "payment_link_id": 1951502, "reservation_time_ids": [1295920, 1295921, 1295922, 1295923, 1295924],
+  "amount": 1050000, "amount_source": "recommended", "expired_in": 24,
+  "expired_date": "2026-12-07 13:14:46", "timezone": "Asia/Makassar",
+  "is_dp": 0, "payment_link_type": "Hanya Jadwal Ini", "status": "CREATED",
+  "source_ref": "ORDER-123", "total_slots": 5,
+  "message": "Berhasil membuat link pembayaran"
+}
+```
+
+- `amount` = jumlah harga tiap slot. `status: "CREATED"` lokal; `PENDING`/`FAILED`
+  muncul setelah daftar disegarkan.
+- Slot bisa berasal dari `reservation_id` **berbeda** (teruji sandbox
+  `1951502`); AYO menerima.
+- `409 payment_link_pending` bila salah satu slot masih punya link belum lunas.
+
+> **Catatan durasi booking:** `POST /bookings` menolak `422` bila durasi tidak
+> sama dengan `session_duration` lapangan (mis. 15:00–20:00 ditolak). Kirim satu
+> request per sesi.
+
 ---
 
 ## 6. Webhook AYO (`POST /webhooks/ayo/{token}`)

@@ -35,10 +35,16 @@ RECOMMENDED_PRICE_PATH = (
 EXPIRY_TIME_PATH = "/api/v2/venue-owner/payment-expiry-time"
 CHECK_TNC_PATH = "/api/v2/venue-owner/venue-payment-link/check-tnc"
 SINGLE_LINK_PATH = "/api/v2/venue-owner/reservation-payment/single-payment-link"
+MULTIPLE_LINK_PATH = (
+    "/api/v2/venue-owner/reservation-payment/multiple-payment-link"
+)
+# Detail reservasi (baca) untuk mengambil `order_or_reservation_id`.
+CALENDAR_DETAIL_PATH = "/api/v2/venue_booking/path"
 
 # String persis dari dokumen AYO untuk endpoint single; jangan dinormalisasi
 # (multiple memakai kapitalisasi berbeda).
 SINGLE_LINK_TYPE = "Hanya jadwal ini"
+MULTIPLE_LINK_TYPE = "Hanya Jadwal Ini"
 
 
 class PaymentLinkClient:
@@ -192,6 +198,70 @@ class PaymentLinkClient:
         try:
             response = self._client.post(
                 f"{self._base_url}{SINGLE_LINK_PATH}?signature=",
+                json=payload,
+                headers={"Accept": "application/json"},
+            )
+        except httpx.HTTPError as exc:  # nama kelas saja, tanpa pesan/URL
+            raise AvmError(type(exc).__name__) from None
+        body = parse_avm_response(response)
+        data = body.get("data")
+        if not isinstance(data, dict):
+            raise AvmError("data_not_object")
+        return {"body": body, "data": data}
+
+    def reservation_reference(self, reservation_time_id: int) -> dict[str, Any]:
+        """Ambil referensi aman dari detail reservasi (tanpa data pribadi).
+
+        Mengembalikan ``order_or_reservation_id`` (nilai ``reservation_id`` untuk
+        multiple link), ``field_id``, dan ``payment_link_id`` yang tercatat di
+        AYO. Nama/telepon/email pelanggan **tidak** diambil.
+        """
+
+        body = self._get(
+            CALENDAR_DETAIL_PATH,
+            {
+                "url_path": (
+                    f"venue/{self._venue_id}/reservations-calendar/"
+                    f"{reservation_time_id}"
+                ),
+                "type": "reservation",
+            },
+            with_venue=False,
+        )
+        data = body.get("data")
+        if not isinstance(data, dict):
+            raise AvmError("data_not_object")
+        return {
+            "reservation_id": data.get("order_or_reservation_id"),
+            "field_id": data.get("field_id"),
+            "payment_link_id": data.get("payment_link_id"),
+        }
+
+    def create_multiple(
+        self,
+        *,
+        reservations: list[dict[str, Any]],
+        expired_in: int,
+        is_dp: int = 0,
+        payment_link_name: str,
+    ) -> dict[str, Any]:
+        """Buat satu payment link untuk beberapa slot sekaligus.
+
+        Respons sukses hanya memuat ``payment_link_id`` dan ``expired_date``
+        (sama seperti single); URL/random_token harus dibaca lewat daftar link.
+        """
+
+        payload = {
+            "mobile_token": self._token(),
+            "venue_id": self._venue_id,
+            "payment_link_name": payment_link_name,
+            "expired_in": expired_in,
+            "is_dp": 1 if is_dp else 0,
+            "reservations": reservations,
+        }
+        try:
+            response = self._client.post(
+                f"{self._base_url}{MULTIPLE_LINK_PATH}?signature=",
                 json=payload,
                 headers={"Accept": "application/json"},
             )

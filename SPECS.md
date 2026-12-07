@@ -418,9 +418,11 @@ dan diuji mock (`tests/test_payment_links.py`). **Teruji sandbox terbatas**
 `1951500`; harga rekomendasi `135000` dipakai sebagai nominal, status terbaca
 `PENDING` dari daftar. Penolakan slot pending juga teruji sandbox: percobaan
 kedua menghasilkan `409 payment_link_pending` (pesan “masih pending”).
-**Multiple link disetujui pemilik 7 Des 2026** (agar pelanggan beberapa sesi
-cukup bayar sekali); implementasi menyusul, menunggu sumber `reservation_id`
-per slot dan uji sandbox. Production menunggu OD-13 dan persetujuan pemilik.
+**Multiple link** disetujui pemilik 7 Des 2026 dan **sudah diimplementasikan
+serta teruji sandbox**: `1951501` (5 slot satu `reservation_id`) dan `1951502`
+(5 slot `reservation_id` berbeda), keduanya `is_multiple=1`, `total_slots=5`.
+Production menunggu OD-13 dan persetujuan pemilik. Validasi durasi booking juga
+ditambahkan: durasi satu request harus sama dengan `session_duration` lapangan.
 
 **Endpoint AYO** (host/token AVM, `signature` kosong; klien
 `app/ayo_payment.py`):
@@ -478,7 +480,7 @@ Jangan menjelajah endpoint payment lain. Cakupan: **single link** dan
   otomatis. Alur bisnis (batalkan manual, buat link baru, atau biarkan) tetap
   menunggu keputusan pemilik (OD-13). Jangan mengotomatiskan pembatalan.
 
-**Multiple link (disetujui 7 Des 2026; implementasi menyusul):**
+**Multiple link (diimplementasikan 7 Des 2026):**
 
 - Untuk tiap slot, ambil `reservation_id` = `order_or_reservation_id` dari
   detail reservasi (`GET venue_booking/path`,
@@ -1236,6 +1238,7 @@ memakai AVM internal; tidak ada `mobile_token` yang diberikan ke dashboard.
 | GET | `/payment-links/expiry-options` | Opsi `expired_in` (jam), diurutkan menaik |
 | GET | `/payment-links/tnc` | `{data: 1|0, approved: bool}` |
 | POST | `/payment-links` | Buat single link |
+| POST | `/payment-links/multiple` | Buat satu link untuk beberapa slot (`reservation_time_ids`, min 2) |
 
 **Gate `POST /payment-links`** (semua wajib):
 

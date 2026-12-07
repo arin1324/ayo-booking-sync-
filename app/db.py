@@ -249,6 +249,24 @@ CREATE TABLE IF NOT EXISTS payment_links (
 );
 """
 
+# Peta payment link multiple <-> slot reservasi (M9). Satu link bisa mencakup
+# banyak slot (satu link untuk beberapa sesi). Dipakai untuk anti-dobel per
+# slot dan untuk menemukan link dari sebuah reservation_time_id. Tidak menyimpan
+# data pelanggan.
+PAYMENT_LINK_SLOTS_TABLE = """
+CREATE TABLE IF NOT EXISTS payment_link_slots (
+  tenant_id           INTEGER NOT NULL DEFAULT 1,
+  payment_link_id     INTEGER NOT NULL,
+  reservation_time_id INTEGER NOT NULL,
+  reservation_id      INTEGER,
+  field_id            INTEGER,
+  amount              INTEGER,
+  total_tax           INTEGER,
+  created_at          TEXT    NOT NULL,
+  PRIMARY KEY (tenant_id, payment_link_id, reservation_time_id)
+);
+"""
+
 CUSTOMERS_TABLE = """
 CREATE TABLE IF NOT EXISTS customers (
   tenant_id               INTEGER NOT NULL DEFAULT 1,
@@ -303,6 +321,10 @@ CREATE INDEX IF NOT EXISTS idx_payment_links_tenant_reservation
   ON payment_links (tenant_id, reservation_time_id);
 CREATE INDEX IF NOT EXISTS idx_payment_links_tenant_source
   ON payment_links (tenant_id, source_ref);
+CREATE INDEX IF NOT EXISTS idx_payment_link_slots_tenant_reservation
+  ON payment_link_slots (tenant_id, reservation_time_id);
+CREATE INDEX IF NOT EXISTS idx_payment_link_slots_tenant_link
+  ON payment_link_slots (tenant_id, payment_link_id);
 """
 
 
@@ -376,6 +398,7 @@ SCHEMA = (
     + CUSTOMERS_TABLE
     + BOOKING_WRITES_TABLE
     + PAYMENT_LINKS_TABLE
+    + PAYMENT_LINK_SLOTS_TABLE
     + CRM_CAMPAIGNS_TABLE
     + CRM_CAMPAIGN_TARGETS_TABLE
     + CRM_INTERACTIONS_TABLE

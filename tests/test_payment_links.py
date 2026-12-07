@@ -21,6 +21,7 @@ TOKEN = "TOKEN-UJI-PAYMENT"
 HEADERS = {"X-API-Key": API_KEY}
 RESERVATION_TIME_ID = 1295911
 PAYMENT_LINK_ID = 1951499
+MULTIPLE_LINK_ID = 1951501
 TS = "2026-12-05T08:00:00Z"
 
 LIST_ITEM: dict[str, Any] = {
@@ -103,12 +104,38 @@ def _created() -> dict[str, Any]:
     )
 
 
+def _multiple_created() -> dict[str, Any]:
+    return _ok(
+        {
+            "venue_id": 3749,
+            "payment_link_id": MULTIPLE_LINK_ID,
+            "expired_date": "2026-12-06 15:48:48",
+        },
+        "Berhasil membuat link pembayaran",
+    )
+
+
 def _responder(**overrides: Any):
     """Responder standar; tiap endpoint dapat ditimpa lewat ``overrides``."""
 
     def responder(path: str):
+        if "multiple-payment-link" in path:
+            return overrides.get("multiple", _json(_multiple_created()))
         if "single-payment-link" in path:
             return overrides.get("create", _json(_created()))
+        if "reservations-calendar" in path:
+            return overrides.get(
+                "slot",
+                _json(
+                    _ok(
+                        {
+                            "order_or_reservation_id": 47050,
+                            "field_id": 1686,
+                            "payment_link_id": 0,
+                        }
+                    )
+                ),
+            )
         if "recommended-price" in path:
             return overrides.get("recommended", _json(_recommended()))
         if "payment-expiry-time" in path:
@@ -537,3 +564,155 @@ def test_invalid_expired_in_rejected_without_calling_ayo(
         assert response.status_code == 422
         assert response.json()["error"]["code"] == "invalid_parameter"
     assert mock.requests == []
+
+
+MULTIPLE_BODY: dict[str, Any] = {
+    "reservation_time_ids": [RESERVATION_TIME_ID, 1295912],
+    "expired_in": 24,
+    "is_dp": 0,
+    "payment_link_name": "Uji Multi",
+    "confirm": True,
+}
+
+
+def test_multiple_requires_min_two_slots(make_config, mock, tmp_path):
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.post(
+            "/payment-links/multiple",
+            json={**MULTIPLE_BODY, "reservation_time_ids": [RESERVATION_TIME_ID]},
+            headers=HEADERS,
+        )
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "invalid_parameter"
+    assert mock.requests == []
+
+
+def test_multiple_rejects_duplicate_slots(make_config, mock, tmp_path):
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.post(
+            "/payment-links/multiple",
+            json={
+                **MULTIPLE_BODY,
+                "reservation_time_ids": [RESERVATION_TIME_ID, RESERVATION_TIME_ID],
+            },
+            headers=HEADERS,
+        )
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "invalid_parameter"
+    assert mock.requests == []
+
+
+def test_multiple_write_disabled_returns_403(make_config, mock, tmp_path):
+    app = _app(make_config, mock, tmp_path, write=False)
+    with TestClient(app) as client:
+        response = client.post(
+            "/payment-links/multiple", json=MULTIPLE_BODY, headers=HEADERS
+        )
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "write_disabled"
+    assert mock.requests == []
+
+
+def test_multiple_create_success(make_config, mock, tmp_path):
+    mock.set_responder(_responder())
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.post(
+            "/payment-links/multiple", json=MULTIPLE_BODY, headers=HEADERS
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["is_multiple"] is True
+        assert body["payment_link_id"] == MULTIPLE_LINK_ID
+        assert body["total_slots"] == 2
+        assert body["amount"] == 300000
+        assert body["reservation_time_ids"] == [RESERVATION_TIME_ID, 1295912]
+        assert body["payment_link_type"] == "Hanya Jadwal Ini"
+        assert body["timezone"] == "Asia/Makassar"
+        assert body["expired_date"] == "2026-12-06 16:48:48"
+
+        conn = client.app.state.db.conn()
+        link = conn.execute(
+            "SELECT amount, reservation_time_id FROM payment_links "
+            "WHERE tenant_id = 1 AND payment_link_id = ?",
+            (MULTIPLE_LINK_ID,),
+        ).fetchone()
+        assert link["amount"] == 300000
+        assert link["reservation_time_id"] is None
+        slots = conn.execute(
+            "SELECT reservation_time_id, reservation_id FROM payment_link_slots "
+            "WHERE tenant_id = 1 AND payment_link_id = ? "
+            "ORDER BY reservation_time_id",
+            (MULTIPLE_LINK_ID,),
+        ).fetchall()
+        assert [row["reservation_time_id"] for row in slots] == [
+            RESERVATION_TIME_ID,
+            1295912,
+        ]
+        assert slots[0]["reservation_id"] == 47050
+
+    assert len([p for p in mock.requests if "reservations-calendar" in p]) == 2
+    assert len([p for p in mock.requests if "recommended-price" in p]) == 2
+    creates = [p for p in mock.requests if "multiple-payment-link" in p]
+    assert len(creates) == 1
+    sent = json.loads(mock.last_body.decode("utf-8"))
+    assert sent["payment_link_name"] == "Uji Multi"
+    assert sent["expired_in"] == 24
+    assert sent["venue_id"] == 3749
+    assert sent["mobile_token"] == TOKEN
+    assert sent["reservations"][0]["reservation_id"] == 47050
+    assert sent["reservations"][0]["payment_link_type"] == "Hanya Jadwal Ini"
+    assert sent["reservations"][0]["amount"] == 150000
+
+
+def test_multiple_recommended_price_unavailable(make_config, mock, tmp_path):
+    mock.set_responder(_responder(recommended=_json(_recommended(price=0))))
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.post(
+            "/payment-links/multiple", json=MULTIPLE_BODY, headers=HEADERS
+        )
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "recommended_price_unavailable"
+    assert not any("multiple-payment-link" in p for p in mock.requests)
+
+
+def test_multiple_pending_message_maps_to_409(make_config, mock, tmp_path):
+    rejected = _json(
+        {
+            "error": True,
+            "message": "Terdapat pembayaran jadwal reservasi yang masih pending.",
+            "data": None,
+            "status_code": 403,
+            "signature": None,
+        }
+    )
+    mock.set_responder(_responder(multiple=rejected))
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.post(
+            "/payment-links/multiple", json=MULTIPLE_BODY, headers=HEADERS
+        )
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "payment_link_pending"
+
+
+def test_multiple_source_ref_prevents_duplicate(make_config, mock, tmp_path):
+    mock.set_responder(_responder())
+    app = _app(make_config, mock, tmp_path)
+    body = {**MULTIPLE_BODY, "source_ref": "ORDER-9"}
+    with TestClient(app) as client:
+        first = client.post(
+            "/payment-links/multiple", json=body, headers=HEADERS
+        )
+        second = client.post(
+            "/payment-links/multiple", json=body, headers=HEADERS
+        )
+        assert first.status_code == 200 and first.json()["duplicate"] is False
+        assert second.status_code == 200 and second.json()["duplicate"] is True
+        assert second.json()["payment_link_id"] == MULTIPLE_LINK_ID
+
+    assert len([p for p in mock.requests if "multiple-payment-link" in p]) == 1
+    assert len([p for p in mock.requests if "recommended-price" in p]) == 2
