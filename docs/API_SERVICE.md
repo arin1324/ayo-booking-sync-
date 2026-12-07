@@ -1279,6 +1279,9 @@ Body:
   muncul setelah daftar disegarkan.
 - Slot bisa berasal dari `reservation_id` **berbeda** (teruji sandbox
   `1951502`); AYO menerima.
+- **Cancel satu slot** dari multiple link membuat **seluruh** link menjadi
+  `CANCELLED` (bukan berkurang sebagian). Untuk sesi tersisa, buat link baru
+  (boleh langsung, tidak perlu menunggu kedaluwarsa).
 - `409 payment_link_pending` bila salah satu slot masih punya link belum lunas.
 
 > **Catatan durasi booking:** `POST /bookings` menolak `422` bila durasi tidak

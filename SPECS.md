@@ -473,7 +473,9 @@ Jangan menjelajah endpoint payment lain. Cakupan: **single link** dan
   `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
 - Status link dapat berubah menjadi `FAILED` setelah `expired_date`
   terlewati (sandbox 6 Des 2026). Jangan menganggap `PENDING` satu-satunya
-  status.
+  status. **Cancel satu slot** pada multiple link membuat seluruh link
+  `CANCELLED`; link baru untuk sesi tersisa boleh langsung dibuat (sandbox
+  7 Des 2026).
 - **Pembatalan reservasi saat link kedaluwarsa:** sandbox 6 Des 2026
   menunjukkan reservasi **tetap aktif** (`removed_at` NULL, status `MANUAL`)
   setelah link `FAILED`. Jadi jangan mengasumsikan AYO membatalkan reservasi
