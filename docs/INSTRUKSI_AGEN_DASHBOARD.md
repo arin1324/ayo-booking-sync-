@@ -89,6 +89,10 @@ dipakai untuk menulis data operasional.
 | `POST /payment-links` | buat single link; wajib `"confirm": true` dan saklar tulis layanan aktif |
 | `POST /payment-links/multiple` | buat satu link untuk beberapa slot (`reservation_time_ids`, min 2) |
 
+Booking multi-sesi: kirim satu `POST /bookings` per jam (durasi harus sama
+dengan `session_duration`), pakai `order_ref` sama dan `source_ref` unik.
+Batalkan satu order sekaligus dengan `POST /bookings/cancel-order`.
+
 Catatan waktu: `transaction_date`, `expired_date`, dan `created_at` pada payment
 link sudah dalam **WITA**; `updated_at` tetap UTC. Jangan menambah 1 jam lagi di
 dashboard.

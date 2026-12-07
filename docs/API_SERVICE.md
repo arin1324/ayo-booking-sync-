@@ -136,6 +136,7 @@ lapangan, bukan syarat agar nama tampil.
 | PATCH | `/fields/{field_id}` | ✓ | Ubah lapangan (tulis AYO) |
 | POST | `/bookings` | ✓ | Buat booking (tulis AYO) |
 | POST | `/bookings/{order_detail_id}/cancel` | ✓ | Batalkan booking (tulis AYO) |
+| POST | `/bookings/cancel-order` | ✓ | Batalkan beberapa slot satu order; ada `refund_amount` |
 | POST | `/bookings/{order_detail_id}/replace` | ✓ | Ubah booking = batal + buat ulang |
 | GET | `/schedule` | ✓ | Jadwal booking tersimpan |
 | GET | `/changes` | ✓ | Perubahan booking (polling) |
@@ -956,6 +957,7 @@ sebagai `HH:MM:SS` (body API tetap menerima `HH:MM`).
 | `user.email` | string | tidak | Email pemesan |
 | `user.phone` | string | tidak | Telepon pemesan |
 | `source_ref` | string | tidak* | ID pesanan dashboard untuk anti-dobel |
+| `order_ref` | string | tidak | ID order pengelompokan (mis. satu order 5 sesi); lokal saja |
 | `confirm` | bool | ya | Harus `true` |
 | `confirm_production` | bool | di production | Harus `true` |
 
@@ -1031,14 +1033,39 @@ create tidak tertimpa. Sukses `200`:
   "action": "cancelled",
   "order_detail_id": 50586,
   "booking_id": "MN/1330/261201/0000001",
+  "payment_link_id": 1951509,
+  "refund_amount": 150000,
   "message": "Success",
   "refreshed": true
 }
 ```
 
-Hanya berlaku untuk `booking_source=reservation`. Pesanan aplikasi AYO
-(`order`) tidak dapat dibatalkan lewat Open API; AYO akan menolak
-(`422 ayo_rejected`).
+`payment_link_id`/`refund_amount` diisi bila slot itu tercatat di peta
+`payment_link_slots` (acuan refund manual). Hanya berlaku untuk
+`booking_source=reservation`. Pesanan aplikasi AYO (`order`) tidak dapat
+dibatalkan lewat Open API; AYO akan menolak (`422 ayo_rejected`).
+
+### 5.3a `POST /bookings/cancel-order` — batal beberapa slot satu order
+
+Body:
+
+```json
+{ "order_ref": "ORDER-2026-0001", "confirm": true }
+```
+
+atau daftar eksplisit:
+
+```json
+{ "order_detail_ids": [1295920, 1295921, 1295922], "confirm": true }
+```
+
+- `order_ref` diambil dari slot aktif yang dibuat dengan `order_ref` sama.
+- Tiap slot dibatalkan satu per satu lewat Open API; kegagalan satu slot
+  dilaporkan, tidak menghentikan slot lain.
+- Respons memuat `cancelled[]` (dengan `refund_amount`), `failed[]`,
+  `cancelled_count`, `failed_count`, dan `refund_total`.
+- Kebijakan paket: belum bayar + cancel sebagian → link lama otomatis
+  `CANCELLED`; buat link baru untuk sesi tersisa. Sudah bayar → refund manual.
 
 ### 5.4 `POST /bookings/{order_detail_id}/replace` — ubah
 

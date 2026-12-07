@@ -828,8 +828,9 @@ Dasar: JSON, UTF-8. Seluruh endpoint kecuali `/health` dan webhook (§7.8) memer
 | POST | `/fields/sync` | Segarkan tabel `fields` lokal dari AYO (`field-list`) | 7.9 |
 | POST | `/fields` | Tambah lapangan (tulis ke AYO; gate `AVM_WRITE_ENABLED`) | 7.9 |
 | PATCH | `/fields/{field_id}` | Ubah lapangan (tulis ke AYO; gate `AVM_WRITE_ENABLED`) | 7.9 |
-| POST | `/bookings` | Buat booking manual (reservasi) lewat AYO Open API; gate `AYO_WRITE_ENABLED` + `confirm` | 7.10 |
+| POST | `/bookings` | Buat booking manual (reservasi) lewat AYO Open API; gate `AYO_WRITE_ENABLED` + `confirm`; `order_ref` opsional untuk mengelompokkan beberapa sesi | 7.10 |
 | POST | `/bookings/{order_detail_id}/cancel` | Batalkan reservasi lewat AYO Open API; gate `AYO_WRITE_ENABLED` + `confirm` | 7.10 |
+| POST | `/bookings/cancel-order` | Batalkan beberapa slot satu order (`order_detail_ids` atau `order_ref`); kembalikan `refund_amount` per slot | 7.10 |
 | POST | `/bookings/{order_detail_id}/replace` | Ubah booking = batal lalu buat ulang; gate `AYO_WRITE_ENABLED` + `confirm` | 7.10 |
 | GET | `/payment-links` | Daftar payment link venue (baca) | 7.11 |
 | GET | `/payment-links/recommended-price` | Harga rekomendasi satu slot (baca) | 7.11 |

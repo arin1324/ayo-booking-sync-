@@ -564,3 +564,104 @@ def test_durasi_satu_sesi_tetap_diterima(make_config, mock, tmp_path):
         response = client.post("/bookings", json=BOOKING_BODY, headers=HEADERS)
     assert response.status_code == 200
     assert response.json()["saved"] is True
+
+
+def _seed_write(
+    app: Any,
+    *,
+    source_ref: str,
+    order_detail_id: int,
+    order_ref: str | None = None,
+    action: str = "created",
+) -> None:
+    conn = app.state.db.conn()
+    with conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO booking_writes (tenant_id, source_ref, "
+            "action, order_detail_id, booking_id, field_id, booking_date, "
+            "start_time, end_time, customer, status, order_ref, created_at, "
+            "updated_at, raw) "
+            "VALUES (1, ?, ?, ?, 'MN/1', 10479, '2026-12-05', '10:00', "
+            "'11:00', '', 'SUCCESS', ?, ?, ?, '{}')",
+            (source_ref, action, order_detail_id, order_ref, TS, TS),
+        )
+
+
+def _seed_payment_slot(
+    app: Any, *, reservation_time_id: int, amount: int
+) -> None:
+    conn = app.state.db.conn()
+    with conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO payment_link_slots (tenant_id, "
+            "payment_link_id, reservation_time_id, reservation_id, field_id, "
+            "amount, total_tax, created_at) "
+            "VALUES (1, 1951509, ?, 47048, 1686, ?, 0, ?)",
+            (reservation_time_id, amount, TS),
+        )
+
+
+def test_order_ref_tersimpan_di_audit(make_config, mock, tmp_path):
+    app = _app(make_config, mock, tmp_path)
+    body = {**BOOKING_BODY, "order_ref": "ORDER-1", "source_ref": "ORDER-1-S1"}
+    with TestClient(app) as client:
+        response = client.post("/bookings", json=body, headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["order_ref"] == "ORDER-1"
+    row = app.state.db.conn().execute(
+        "SELECT order_ref FROM booking_writes WHERE tenant_id = 1 "
+        "AND source_ref = 'ORDER-1-S1'"
+    ).fetchone()
+    assert row["order_ref"] == "ORDER-1"
+
+
+def test_cancel_order_by_order_ref_returns_refund(make_config, mock, tmp_path):
+    app = _app(make_config, mock, tmp_path)
+    _seed_write(
+        app, source_ref="ORDER-1-S1", order_detail_id=50586, order_ref="ORDER-1"
+    )
+    _seed_write(
+        app, source_ref="ORDER-1-S2", order_detail_id=50587, order_ref="ORDER-1"
+    )
+    _seed_payment_slot(app, reservation_time_id=50586, amount=150000)
+    with TestClient(app) as client:
+        response = client.post(
+            "/bookings/cancel-order",
+            json={"order_ref": "ORDER-1", "confirm": True},
+            headers=HEADERS,
+        )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["cancelled_count"] == 2
+    assert body["failed_count"] == 0
+    assert body["refund_total"] == 150000
+    assert {item["order_detail_id"] for item in body["cancelled"]} == {
+        50586,
+        50587,
+    }
+
+
+def test_cancel_order_by_ids(make_config, mock, tmp_path):
+    app = _app(make_config, mock, tmp_path)
+    _seed_write(app, source_ref="X-1", order_detail_id=50586)
+    _seed_write(app, source_ref="X-2", order_detail_id=50587)
+    with TestClient(app) as client:
+        response = client.post(
+            "/bookings/cancel-order",
+            json={"order_detail_ids": [50586, 50587], "confirm": True},
+            headers=HEADERS,
+        )
+    assert response.status_code == 200
+    assert response.json()["cancelled_count"] == 2
+
+
+def test_cancel_order_butuh_slot_atau_order_ref(make_config, mock, tmp_path):
+    app = _app(make_config, mock, tmp_path)
+    with TestClient(app) as client:
+        response = client.post(
+            "/bookings/cancel-order",
+            json={"confirm": True},
+            headers=HEADERS,
+        )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_parameter"

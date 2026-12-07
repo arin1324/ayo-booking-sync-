@@ -115,6 +115,8 @@ Lokasi di server (lihat SPECS §9): kode `/opt/ayo-sync`, data `/var/lib/ayo-syn
   - kredensial terisi — bila tidak, `503 ayo_not_configured`.
 - **Anti-dobel**: `source_ref` (id pesanan dari dashboard) unik per tenant. Bila sudah pernah ditulis, layanan **tidak** memanggil AYO lagi dan mengembalikan hasil tersimpan dengan `"duplicate": true`.
 - **Cek bentrok slot**: sebelum membuat, layanan menolak bila ada booking aktif yang tumpang tindih (`409 slot_taken`). Saat replace, booking yang sedang diganti dikecualikan.
+- **Satu booking = satu sesi**: durasi request harus sama dengan `session_duration` lapangan; rentang lebih panjang (mis. 15:00–20:00) ditolak `422`. Untuk 5 sesi, kirim 5 request satu jam.
+- **`order_ref`** (opsional) mengelompokkan beberapa slot sebagai satu order; disimpan lokal, tidak dikirim ke AYO. `POST /bookings/cancel-order` membatalkan slot satu order (`order_detail_ids` atau `order_ref`) dan mengembalikan `refund_amount` per slot (dari `payment_link_slots`) sebagai acuan refund manual.
 - Uji tulis memakai `tests/mock_ayo.py`. Uji ke Open API asli hanya bila pemilik meminta, mulai dari **sandbox**, dengan jumlah request minimal, dan hasilnya dilaporkan.
 - Jangan mencetak/menyimpan rahasia: URL/body yang memuat `token`/`signature` tidak pernah di-log, dan `token`/`signature` dari respons dibuang sebelum disimpan ke tabel audit `booking_writes`.
 

@@ -219,12 +219,18 @@ CREATE TABLE IF NOT EXISTS booking_writes (
   end_time       TEXT,
   customer       TEXT,
   status         TEXT,
+  order_ref      TEXT,
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL,
   raw            TEXT NOT NULL,
   PRIMARY KEY (tenant_id, source_ref)
 );
 """
+
+# Kolom yang ditambahkan setelah tabel ada di produksi (idempoten).
+BOOKING_WRITES_EXTRA_COLUMNS = {
+    "order_ref": "TEXT",
+}
 
 # Jejak payment link single (M9). ``payment_link_id`` unik per tenant; baris
 # menyimpan ringkasan aman (tanpa token/URL/telepon). ``source_ref`` dipakai
@@ -556,6 +562,12 @@ def init_schema(conn: sqlite3.Connection) -> None:
         conn.executescript(SCHEMA)
         # DB lama: tambahkan kolom manajemen lapangan bila belum ada.
         _ensure_columns(conn, "fields", FIELD_EXTRA_COLUMNS)
+        # DB lama: tambahkan kolom order_ref pada audit booking bila belum ada.
+        _ensure_columns(conn, "booking_writes", BOOKING_WRITES_EXTRA_COLUMNS)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_booking_writes_tenant_order "
+            "ON booking_writes (tenant_id, order_ref)"
+        )
 
 
 def init_fields_schema(conn: sqlite3.Connection) -> None:

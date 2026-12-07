@@ -794,6 +794,26 @@ def _validate_booking_payload(payload: dict[str, Any]) -> dict[str, Any]:
         value = user.get(key)
         if value is not None and str(value).strip():
             clean_user[key] = str(value).strip()
+    order_ref_raw = payload.get("order_ref")
+    order_ref: str | None = None
+    if order_ref_raw is not None:
+        if not isinstance(order_ref_raw, str) or not order_ref_raw.strip():
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Parameter 'order_ref' harus teks.",
+                },
+            )
+        order_ref = order_ref_raw.strip()
+        if len(order_ref) > 120:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_parameter",
+                    "message": "Parameter 'order_ref' maksimal 120 karakter.",
+                },
+            )
     return {
         "field_id": field_id,
         "date": day.isoformat(),
@@ -801,6 +821,7 @@ def _validate_booking_payload(payload: dict[str, Any]) -> dict[str, Any]:
         "end_time": end,
         "total_price": total_price,
         "user": clean_user,
+        "order_ref": order_ref,
     }
 
 
@@ -931,6 +952,7 @@ def _create_result(values: dict[str, Any], body: dict[str, Any]) -> dict[str, An
         "start_time": values["start_time"],
         "end_time": values["end_time"],
         "status": _as_str(data.get("status")),
+        "order_ref": values.get("order_ref"),
         "message": body.get("message"),
         "duplicate": False,
     }
@@ -1048,6 +1070,7 @@ def _record_booking_write(
     customer: str | None,
     status: str | None,
     raw: str,
+    order_ref: str | None = None,
 ) -> None:
     """Tulis baris audit (idempoten; ``source_ref`` unik per tenant)."""
     ts = clock.utc_iso()
@@ -1057,8 +1080,8 @@ def _record_booking_write(
             conn.execute(
                 "INSERT INTO booking_writes (tenant_id, source_ref, action, "
                 "order_detail_id, booking_id, field_id, booking_date, start_time, "
-                "end_time, customer, status, created_at, updated_at, raw) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "end_time, customer, status, order_ref, created_at, updated_at, raw) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(tenant_id, source_ref) DO UPDATE SET "
                 "action = excluded.action, "
                 "order_detail_id = excluded.order_detail_id, "
@@ -1069,6 +1092,7 @@ def _record_booking_write(
                 "end_time = excluded.end_time, "
                 "customer = excluded.customer, "
                 "status = excluded.status, "
+                "order_ref = excluded.order_ref, "
                 "updated_at = excluded.updated_at, "
                 "raw = excluded.raw",
                 (
@@ -1083,11 +1107,32 @@ def _record_booking_write(
                     end_time,
                     customer,
                     status,
+                    order_ref,
                     ts,
                     ts,
                     raw,
                 ),
             )
+
+
+def _booking_order_slots(
+    provider: db.Database, tenant_id: int, order_ref: str
+) -> list[int]:
+    """Slot aktif (``order_detail_id``) milik satu ``order_ref``."""
+
+    rows = provider.conn().execute(
+        "SELECT DISTINCT bw.order_detail_id FROM booking_writes bw "
+        "WHERE bw.tenant_id = ? AND bw.order_ref = ? "
+        "AND bw.order_detail_id IS NOT NULL "
+        "AND bw.action IN ('created', 'replaced') "
+        "AND NOT EXISTS ("
+        "  SELECT 1 FROM booking_writes c "
+        "  WHERE c.tenant_id = bw.tenant_id AND c.action = 'cancelled' "
+        "  AND c.order_detail_id = bw.order_detail_id) "
+        "ORDER BY bw.order_detail_id",
+        (tenant_id, order_ref),
+    ).fetchall()
+    return [int(row["order_detail_id"]) for row in rows]
 
 
 # --------------------------------------------------------------------------
@@ -1703,6 +1748,19 @@ def _payment_slots_for_link(
     )
 
 
+def _payment_slot_amount(
+    provider: db.Database, tenant_id: int, reservation_time_id: int
+) -> Any:
+    """Nominal slot dari peta payment link (untuk referensi refund manual)."""
+
+    return provider.conn().execute(
+        "SELECT payment_link_id, amount FROM payment_link_slots "
+        "WHERE tenant_id = ? AND reservation_time_id = ? "
+        "ORDER BY created_at DESC LIMIT 1",
+        (tenant_id, reservation_time_id),
+    ).fetchone()
+
+
 def _sync_payment_link_statuses(
     provider: db.Database,
     lock: threading.Lock,
@@ -1880,6 +1938,7 @@ async def _perform_create(
         customer=values["user"]["name"],
         status=result["status"],
         raw=json.dumps(_without_secrets(body), ensure_ascii=False),
+        order_ref=values.get("order_ref"),
     )
     return result
 
@@ -2974,6 +3033,12 @@ def create_app(
         )
         result = _cancel_result(order_detail_id, body)
         audit_ref = _source_ref(payload) or f"cancel:{order_detail_id}"
+        original = request.app.state.db.conn().execute(
+            "SELECT order_ref FROM booking_writes WHERE tenant_id = ? "
+            "AND order_detail_id = ? AND action IN ('created', 'replaced') "
+            "ORDER BY created_at LIMIT 1",
+            (app_cfg.tenant_id, order_detail_id),
+        ).fetchone()
         await db.run_blocking(
             _record_booking_write,
             request.app.state.db,
@@ -2990,6 +3055,7 @@ def create_app(
             customer=None,
             status=_as_str(_data_of(body).get("status")),
             raw=json.dumps(_without_secrets(body), ensure_ascii=False),
+            order_ref=original["order_ref"] if original is not None else None,
         )
         # Tanggal tidak ada di respons cancel; cari baris lokalnya bila ada.
         local = request.app.state.db.conn().execute(
@@ -2997,15 +3063,147 @@ def create_app(
             "AND source = 'reservation' AND booking_id = ?",
             (app_cfg.tenant_id, order_detail_id),
         ).fetchone()
+        slot = await db.run_blocking(
+            _payment_slot_amount,
+            request.app.state.db,
+            app_cfg.tenant_id,
+            order_detail_id,
+        )
         return {
             "saved": True,
             "action": "cancelled",
             "order_detail_id": order_detail_id,
             "booking_id": result["booking_id"],
+            "payment_link_id": slot["payment_link_id"] if slot is not None else None,
+            "refund_amount": slot["amount"] if slot is not None else None,
             "message": result["message"],
             "refreshed": await _refresh_booking_day(
                 request, local["booking_date"] if local is not None else None
             ),
+        }
+
+    @app.post(
+        "/bookings/cancel-order", dependencies=[Depends(require_api_key)]
+    )
+    async def cancel_order(request: Request) -> Any:
+        """Batalkan beberapa slot (satu order) sekaligus.
+
+        Body: ``order_detail_ids`` (daftar) atau ``order_ref``, lalu
+        ``"confirm": true``. Untuk tiap slot, respons memuat ``refund_amount``
+        (nominal slot dari peta payment link) sebagai acuan refund manual.
+        """
+
+        app_cfg: Config = request.app.state.cfg
+        payload = await _read_json_object(request)
+        _require_booking_write(app_cfg, payload)
+
+        raw_ids = payload.get("order_detail_ids")
+        order_ref_raw = payload.get("order_ref")
+        order_ref: str | None = None
+        if order_ref_raw is not None:
+            if not isinstance(order_ref_raw, str) or not order_ref_raw.strip():
+                raise _invalid_parameter("Parameter 'order_ref' harus teks.")
+            order_ref = order_ref_raw.strip()
+
+        ids: list[int] = []
+        if raw_ids is not None:
+            if not isinstance(raw_ids, list) or not raw_ids:
+                raise _invalid_parameter(
+                    "Parameter 'order_detail_ids' harus daftar slot."
+                )
+            for value in raw_ids:
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, int)
+                    or value < 1
+                ):
+                    raise _invalid_parameter(
+                        "Parameter 'order_detail_ids' harus bilangan bulat positif."
+                    )
+                ids.append(value)
+            ids = list(dict.fromkeys(ids))
+        elif order_ref:
+            ids = await db.run_blocking(
+                _booking_order_slots,
+                request.app.state.db,
+                app_cfg.tenant_id,
+                order_ref,
+            )
+        if not ids:
+            raise _invalid_parameter(
+                "Isi 'order_detail_ids' atau 'order_ref' dengan slot aktif."
+            )
+
+        cancelled: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
+        refund_total = 0
+        for oid in ids:
+            try:
+                body = await _call_cancel(
+                    app_cfg, oid, sem=request.app.state.ayo_sem
+                )
+            except HTTPException as exc:
+                detail = exc.detail if isinstance(exc.detail, dict) else {}
+                failed.append(
+                    {
+                        "order_detail_id": oid,
+                        "code": detail.get("code"),
+                        "message": detail.get("message"),
+                    }
+                )
+                continue
+            result = _cancel_result(oid, body)
+            slot = await db.run_blocking(
+                _payment_slot_amount,
+                request.app.state.db,
+                app_cfg.tenant_id,
+                oid,
+            )
+            refund = (
+                slot["amount"]
+                if slot is not None and isinstance(slot["amount"], int)
+                else None
+            )
+            if refund:
+                refund_total += refund
+            await db.run_blocking(
+                _record_booking_write,
+                request.app.state.db,
+                request.app.state.write_lock,
+                tenant_id=app_cfg.tenant_id,
+                source_ref=f"cancel-order:{order_ref or 'ids'}:{oid}",
+                action="cancelled",
+                order_detail_id=oid,
+                booking_id=result["booking_id"],
+                field_id=None,
+                booking_date=None,
+                start_time=None,
+                end_time=None,
+                customer=None,
+                status=_as_str(_data_of(body).get("status")),
+                raw=json.dumps(_without_secrets(body), ensure_ascii=False),
+                order_ref=order_ref,
+            )
+            cancelled.append(
+                {
+                    "order_detail_id": oid,
+                    "booking_id": result["booking_id"],
+                    "payment_link_id": (
+                        slot["payment_link_id"] if slot is not None else None
+                    ),
+                    "refund_amount": refund,
+                    "message": result["message"],
+                }
+            )
+        return {
+            "saved": True,
+            "action": "cancelled",
+            "order_ref": order_ref,
+            "cancelled": cancelled,
+            "failed": failed,
+            "cancelled_count": len(cancelled),
+            "failed_count": len(failed),
+            "refund_total": refund_total,
         }
 
     @app.post(
