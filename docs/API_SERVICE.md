@@ -1189,6 +1189,11 @@ Harga final slot = **`field_price.price`** (sudah termasuk pajak). Jangan
 menjumlahkan `price_before_tax` + `total_tax`. Harga khusus (per hari/jam) dan
 holiday sudah diterapkan AYO di nilai ini.
 
+Slot yang sudah dibatalkan/tidak ada di AYO → `422` dengan
+`{"error":{"code":"ayo_rejected","message":"Data jadwal tidak ditemukan"}}`
+(terverifikasi sandbox 7 Des 2026). Ini bukan gangguan layanan; slot memang
+tidak punya harga lagi.
+
 #### `GET /payment-links/expiry-options` — masa berlaku
 
 Respons `{"env": "...", "options": [{"id": 6, "name": "1 Jam", "value": 1}, ...]}`,

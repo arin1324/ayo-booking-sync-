@@ -303,6 +303,17 @@ Error penting: `409 slot_taken`, `422 invalid_parameter`,
 `422 recommended_price_unavailable`, `403 write_disabled`,
 `400 confirm_required`, `409 payment_link_pending`.
 
+Semua error memakai amplop:
+
+```json
+{ "error": { "code": "ayo_rejected", "message": "Data jadwal tidak ditemukan" } }
+```
+
+- Baca `error.code`; `error.message` hanya untuk ditampilkan.
+- `422 ayo_rejected "Data jadwal tidak ditemukan"` dari
+  `recommended-price` berarti slot sudah batal/tidak ada di AYO. Jangan
+  retry; tandai sesi tidak tersedia dan minta operator membuat booking baru.
+
 ## 8. Tampilan yang benar (bahasa operator)
 
 - Hapus input “Harga per sesi (Rp)”, estimasi, dan catatan teknis.
