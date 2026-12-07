@@ -1,56 +1,66 @@
 # Prompt Agen Dashboard — Order multi-sesi + Payment Link (7 Des 2026)
 
-Untuk agen dashboard. Layanan `ayo-sync` sudah menyediakan pembuatan **single**
-dan **multiple payment link**, `order_ref`, `cancel-order`, dan `refund_amount`.
-Tugas dashboard: mengalirkannya untuk order beberapa sesi.
+Dokumen ini **berdiri sendiri**. Semua kontrak yang dibutuhkan ada di sini;
+tidak perlu membaca file lain. Dashboard **tidak** boleh memanggil AYO langsung
+dan **tidak** menyimpan token AYO.
 
-## 0. Kontrak baru dari layanan
+## 0. Layanan yang dipanggil
 
-| Endpoint | Fungsi |
-|---|---|
-| `POST /bookings` | Buat satu slot; terima `order_ref` opsional |
-| `POST /bookings/cancel-order` | Batalkan beberapa slot satu order |
-| `POST /bookings/{order_detail_id}/cancel` | Batalkan satu slot; kembalikan `refund_amount` |
-| `POST /payment-links` | Buat single link (1 slot) |
-| `POST /payment-links/multiple` | Buat satu link untuk 2–20 slot |
-| `GET /payment-links` | Daftar link; filter tanggal **pembuatan link** |
+- Layanan: `ayo-sync` (server terpisah), base URL `https://api.fitcitypadel.com`.
+- Auth: header `X-API-Key: <kunci layanan>` (dari konfigurasi dashboard).
+- **Jangan** pakai `mobile_token`/`api_token`/`private_key` AYO di dashboard.
+- Mode sandbox/production ditentukan layanan; cek `GET /meta` → `env`.
 
-Rujukan lengkap: `docs/API_SERVICE.md` §5.2–§5.5 dan
-`docs/INSTRUKSI_AGEN_DASHBOARD.md` §11.
+## 1. Booking beberapa sesi (satu request per sesi)
 
-## 1. Aturan wajib
+`POST /bookings` = **satu slot**. Durasi harus sama dengan `session_duration`
+lapangan (mis. 60 menit). Rentang 5 jam (15:00–20:00) ditolak `422`.
 
-1. **Jangan panggil AYO langsung.** Semua lewat layanan dengan `X-API-Key`.
-2. **Jangan simpan/terima** `mobile_token`, `api_token`, atau `private_key`.
-3. **Jangan log** `url`, `random_token`, atau `phone`; `phone` hanya bila
-   `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
-4. Timestamp `transaction_date`/`expired_date`/`created_at` dari layanan sudah
-   **WITA**. `updated_at` UTC. Jangan menambah 1 jam lagi.
-5. Sandbox lebih dulu. Production hanya setelah disetujui pemilik.
-
-## 2. Buat order beberapa sesi
-
-Satu `POST /bookings` = satu sesi (durasi harus sama dengan
-`session_duration`; rentang 5 jam ditolak `422`).
-
-```
-POST /bookings  { ..., "order_ref":"ORDER-123", "source_ref":"ORDER-123-S1" }
-POST /bookings  { ..., "order_ref":"ORDER-123", "source_ref":"ORDER-123-S2" }
-... (satu per sesi)
-```
-
-- `order_ref` sama untuk semua sesi (lokal; tidak dikirim ke AYO).
-- `source_ref` **unik per slot**. Jangan pakai satu `source_ref` untuk semua
-  request (slot berikutnya mengembalikan `duplicate: true`).
-- Simpan `order_detail_id` tiap sesi. Untuk payment, nilainya =
-  `reservation_time_id`.
-
-## 3. Buat satu pembayaran untuk semua sesi
-
-```
-POST /payment-links/multiple
+```json
 {
-  "reservation_time_ids": [<order_detail_id sesi 1..N>],
+  "field_id": 1686,
+  "date": "2026-12-10",
+  "start_time": "15:00",
+  "end_time": "16:00",
+  "total_price": 250000,
+  "user": { "name": "Nama Pemesan", "phone": "0812..." },
+  "order_ref": "ORDER-123",
+  "source_ref": "ORDER-123-S1",
+  "confirm": true
+}
+```
+
+Aturan:
+
+- Untuk 5 sesi: kirim **5 request**, satu per jam (15–16, 16–17, …).
+- `order_ref` **sama** untuk semua sesi (lokal; tidak dikirim ke AYO).
+- `source_ref` **unik per slot**. Kalau sama, slot berikutnya `duplicate: true`.
+- Simpan `order_detail_id` tiap sesi; itu = `reservation_time_id` untuk payment.
+
+Respons `200`:
+
+```json
+{
+  "saved": true, "action": "created",
+  "order_detail_id": 1295935, "booking_id": "MN/...",
+  "field_id": 1686, "date": "2026-12-10",
+  "start_time": "15:00", "end_time": "16:00",
+  "status": "SUCCESS", "order_ref": "ORDER-123",
+  "duplicate": false, "refreshed": true
+}
+```
+
+Error penting: `409 slot_taken` (bentrok), `422 invalid_parameter` (durasi
+bukan `session_duration`), `403 write_disabled`, `400 confirm_required`,
+`422 ayo_rejected`.
+
+## 2. Buat satu pembayaran untuk semua sesi
+
+### `POST /payment-links/multiple`
+
+```json
+{
+  "reservation_time_ids": [1295935, 1295936, 1295937],
   "expired_in": 24,
   "is_dp": 0,
   "payment_link_name": "ORDER-123",
@@ -59,48 +69,113 @@ POST /payment-links/multiple
 }
 ```
 
-- Satu link untuk semua sesi; pelanggan bayar sekali.
-- `409 payment_link_pending` = salah satu slot masih punya link PENDING.
+- `reservation_time_ids` 2–20 slot, tidak boleh duplikat.
+- Harga tiap slot dihitung layanan dari AYO; dashboard tidak mengirim nominal.
+- Satu link mencakup semua sesi; pelanggan bayar sekali.
+
+Respons `200`:
+
+```json
+{
+  "saved": true, "action": "created", "duplicate": false,
+  "is_multiple": true,
+  "payment_link_id": 1951511,
+  "reservation_time_ids": [1295935, 1295936, 1295937],
+  "amount": 750000, "amount_source": "recommended",
+  "expired_in": 24, "expired_date": "2026-12-08 00:43:59",
+  "timezone": "Asia/Makassar",
+  "payment_link_type": "Hanya Jadwal Ini", "status": "CREATED",
+  "source_ref": "ORDER-123-LINK", "total_slots": 3,
+  "message": "Berhasil membuat link pembayaran"
+}
+```
+
+- `409 payment_link_pending` = salah satu slot masih punya link belum lunas.
 - Simpan `payment_link_id` di order dashboard.
 
-## 4. Baca status
+### `POST /payment-links` (bila hanya 1 sesi)
 
-- `GET /payment-links?start_date=&end_date=` memfilter berdasarkan **tanggal
-  link dibuat**, bukan tanggal main. Untuk order baru, pakai hari ini.
-- Status: `CREATED` (lokal), lalu `PENDING`, `FAILED`, atau `CANCELLED` dari AYO.
-- Sinkronkan status lokal dari daftar; jangan menganggap `PENDING` satu-satunya.
-
-## 5. Cancel
-
-**Belum bayar, cancel sebagian:**
-1. `POST /bookings/{order_detail_id}/cancel` untuk slot yang dibatalkan.
-2. Link lama otomatis menjadi `CANCELLED` (seluruh paket).
-3. Buat link baru untuk sesi tersisa: `POST /payment-links/multiple`
-   (atau `POST /payment-links` bila tersisa satu slot).
-
-**Sudah bayar, cancel sebagian (ditunda):**
-1. Cancel slot seperti biasa.
-2. Respons memuat `refund_amount` (nominal slot). Tampilkan ke admin.
-3. Refund **manual**; jangan otomatis mengubah link.
-
-**Cancel semua slot satu order:**
-
+```json
+{ "reservation_time_id": 1295935, "expired_in": 24,
+  "is_dp": 0, "note": "opsional", "source_ref": "ORDER-123-LINK",
+  "confirm": true }
 ```
+
+## 3. Baca daftar & status
+
+`GET /payment-links?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
+
+- Filter `start_date`/`end_date` = **tanggal link dibuat**, bukan tanggal main.
+- Item memuat: `payment_link_id`, `amount`, `status`, `is_multiple`,
+  `total_slots`, `total_fields`, `transaction_date`, `expired_date`,
+  `created_at`, `updated_at`, `url`, `random_token`, dan `phone` (bila
+  diizinkan).
+- **Zona waktu:** `transaction_date`, `expired_date`, `created_at` sudah
+  **WITA**. `updated_at` UTC. Jangan menambah 1 jam lagi.
+- Status link: `CREATED` (lokal setelah create) → `PENDING` → bisa `FAILED`
+  (kedaluwarsa) atau `CANCELLED` (ada slot dibatalkan).
+- `url`/`random_token` hanya untuk dikirim ke pelanggan; **jangan di-log**.
+
+## 4. Cancel
+
+### Belum bayar, cancel sebagian
+
+1. `POST /bookings/{order_detail_id}/cancel`:
+
+```json
+{ "confirm": true }
+```
+
+Respons memuat `payment_link_id` dan `refund_amount`:
+
+```json
+{ "saved": true, "action": "cancelled",
+  "order_detail_id": 1295936, "booking_id": "MN/...",
+  "payment_link_id": 1951511, "refund_amount": 200000,
+  "message": "Reservation time cancelled successfully", "refreshed": true }
+```
+
+2. Membatalkan **satu** slot membuat **seluruh** multiple link menjadi
+   `CANCELLED` (bukan berkurang sebagian).
+3. Buat link baru untuk sesi tersisa: `POST /payment-links/multiple` (atau
+   `POST /payment-links` bila tersisa satu slot). Boleh langsung; tidak perlu
+   menunggu kedaluwarsa.
+
+### Sudah bayar, cancel sebagian (ditunda)
+
+1. Cancel slot seperti di atas.
+2. Tampilkan `refund_amount` ke admin.
+3. Refund **manual**; jangan otomatis mengubah/membatalkan link.
+
+### Cancel semua slot satu order
+
+```json
 POST /bookings/cancel-order
 { "order_ref": "ORDER-123", "confirm": true }
 ```
 
-## 6. Verifikasi wajib (sandbox)
+Respons: `cancelled[]` (dengan `refund_amount`), `failed[]`,
+`cancelled_count`, `failed_count`, `refund_total`.
 
-1. Order 5 sesi → 5 baris booking, `order_ref` sama, `source_ref` unik.
-2. Satu multiple link → `is_multiple: 1`, `total_slots: 5`.
-3. Cancel 1 slot (belum bayar) → link lama `CANCELLED` + link baru untuk 4 slot.
+## 5. Aturan wajib dashboard
+
+1. Semua lewat layanan (`X-API-Key`); **jangan** panggil AYO langsung.
+2. Jangan simpan/terima token AYO.
+3. Jangan log `url`, `random_token`, atau `phone`.
+4. Satu booking = satu sesi; durasi = `session_duration`.
+5. `source_ref` unik per slot; `order_ref` sama per order.
+6. Sandbox lebih dulu; production hanya setelah persetujuan pemilik.
+
+## 6. Checklist verifikasi (sandbox)
+
+1. Buat order 5 sesi → 5 baris booking, `order_ref` sama, `source_ref` unik.
+2. Satu `POST /payment-links/multiple` → `is_multiple: 1`, `total_slots: 5`.
+3. Cancel 1 slot (belum bayar) → link lama `CANCELLED`, link baru untuk 4 slot.
 4. Cancel 1 slot (sudah bayar) → tampilkan `refund_amount`; tidak auto-refund.
-5. Tidak ada `mobile_token` di dashboard; tidak ada `url`/`random_token` di log.
-6. Rentang 5 jam ditolak `422`; lima request satu jam diterima.
+5. Rentang 5 jam ditolak `422`; lima request satu jam diterima.
+6. Tidak ada `mobile_token` di dashboard; tidak ada `url`/`random_token` di log.
 
-## 7. Yang dilaporkan
+## 7. Laporan
 
-- Perubahan kode (file/fungsi) dan alur yang dipakai.
-- Output uji sandbox (booking, link, cancel, link baru) tanpa data pribadi.
-- Pertanyaan/hambatan.
+Kirim: perubahan kode (file/fungsi), output uji sandbox (tanpa data pribadi),
+dan pertanyaan/hambatan.
