@@ -508,3 +508,94 @@ tidak dipakai untuk menulis data operasional.
 Verifikasi: pindah env → Schedule, Coaching, CRM, dan Penjualan berubah;
 sandbox tidak menampilkan baris production, dan sebaliknya. Dashboard/Analisis
 tetap seperti semula.
+
+---
+
+## 11. Order multi-sesi dan payment link
+
+Berlaku untuk order dengan beberapa sesi (mis. 5 jam). Dashboard **tidak boleh**
+memanggil AYO langsung dan tidak boleh menyimpan `mobile_token`.
+
+### 11.1 Buat booking (satu request per sesi)
+
+`POST /bookings` menerima **satu slot**. Untuk 5 sesi, kirim 5 request:
+
+```json
+{
+  "field_id": 1686,
+  "date": "2026-12-10",
+  "start_time": "15:00",
+  "end_time": "16:00",
+  "total_price": 250000,
+  "user": { "name": "Nama Pemesan" },
+  "order_ref": "ORDER-123",
+  "source_ref": "ORDER-123-S1",
+  "confirm": true
+}
+```
+
+- `order_ref` **sama** untuk semua sesi (lokal, tidak dikirim ke AYO).
+- `source_ref` **unik per slot** (`-S1` … `-S5`). Jangan pakai satu `source_ref`
+  untuk kelima request (slot 2–5 akan `duplicate: true`).
+- Durasi harus sama dengan `session_duration` lapangan. Rentang 15:00–20:00
+  ditolak `422`; kirim lima request satu jam.
+- Simpan `order_detail_id` tiap slot; itu = `reservation_time_id` untuk payment.
+
+### 11.2 Buat pembayaran sekali untuk semua sesi
+
+Setelah kelima slot ada:
+
+```json
+POST /payment-links/multiple
+{
+  "reservation_time_ids": [1295935, 1295936, 1295937, 1295938, 1295939],
+  "expired_in": 24,
+  "is_dp": 0,
+  "payment_link_name": "ORDER-123",
+  "source_ref": "ORDER-123-LINK",
+  "confirm": true
+}
+```
+
+- Satu link mencakup semua sesi; pelanggan bayar sekali.
+- `409 payment_link_pending` berarti salah satu slot masih punya link PENDING.
+- Simpan `payment_link_id` di order dashboard.
+
+### 11.3 Baca status
+
+- `GET /payment-links?start_date=&end_date=` memfilter berdasarkan **tanggal
+  link dibuat**, bukan tanggal main.
+- Timestamp `transaction_date`/`expired_date`/`created_at` sudah **WITA**;
+  `updated_at` UTC. Jangan menambah 1 jam lagi.
+- `url`/`random_token` hanya untuk dikirim ke pelanggan; jangan di-log.
+
+### 11.4 Cancel
+
+**Belum bayar, cancel sebagian:**
+1. `POST /bookings/{order_detail_id}/cancel` untuk slot yang dibatalkan.
+2. Link lama otomatis menjadi `CANCELLED` (seluruh paket, bukan sebagian).
+3. Buat link baru untuk sesi tersisa dengan `POST /payment-links/multiple`
+   (atau `POST /payment-links` bila tersisa satu slot).
+
+**Sudah bayar, cancel sebagian:**
+1. Cancel slot seperti biasa.
+2. Respons memuat `refund_amount` (nominal slot dari peta payment link).
+3. Refund dilakukan **manual** oleh admin. Jangan otomatis membatalkan/mengubah
+   link.
+
+**Cancel semua slot satu order:**
+
+```json
+POST /bookings/cancel-order
+{ "order_ref": "ORDER-123", "confirm": true }
+```
+
+Respons memuat `cancelled[]`, `failed[]`, dan `refund_total`.
+
+### 11.5 Checklist uji dashboard
+
+1. Buat order 5 sesi → 5 baris booking, `order_ref` sama, `source_ref` unik.
+2. Buat satu multiple link → `is_multiple: 1`, `total_slots: 5`.
+3. Cancel 1 slot (belum bayar) → link lama `CANCELLED`, link baru untuk 4 slot.
+4. Cancel 1 slot (sudah bayar) → tampilkan `refund_amount`; jangan auto-refund.
+5. Pastikan dashboard tidak memanggil AYO dan tidak menyimpan `mobile_token`.
