@@ -1,0 +1,240 @@
+# Prompt Agen Dashboard — Link Pembayaran Tidak Muncul Setelah Simpan
+
+Dokumen ini **berdiri sendiri**. Fokus: setelah booking berhasil dan payment
+link dibuat, dashboard tidak menampilkan URL link (padahal link sudah ada di
+AYO/AVM).
+
+## Aturan wajib (baca sebelum mengubah kode)
+
+1. Cek dulu: `git status --short` dan `git log --oneline -5`. Jika ada
+   perubahan belum di-commit yang bukan milik Anda, **berhenti dan laporkan**.
+   Jangan `git reset`, `git checkout --`, atau menimpa perubahan orang lain.
+2. Tulis daftar file yang akan diubah sebelum mulai. Jangan menyentuh file di
+   luar daftar.
+3. Satu agen, satu working tree. Jangan mengerjakan dua tugas yang menyentuh
+   file sama secara paralel.
+4. Kerjakan berurutan; satu commit kecil per tujuan. Jangan mencampur tugas.
+5. Jangan mengubah kontrak API, payload, rahasia, `.env`, atau token.
+6. Selesai: laporkan file yang berubah, commit hash, perintah test + hasil,
+   dan bukti (screenshot/log). Jangan klaim selesai tanpa bukti.
+7. Ragu atau menemukan perilaku tak terduga: berhenti dan bertanya; jangan
+   menebak.
+
+## 1. Gejala yang dilaporkan
+
+Data nyata:
+
+- Order `SO-20261207-0001`, 3 sesi, 8 Des 2026, total Rp450.000.
+- Semua sesi **Tersimpan**.
+- Payment link **sudah ada**: `#1951514`, status `PENDING`
+  ("Menunggu bayar"), kedaluwarsa `2026-12-08 23:41:40`.
+- Link dibuat **7 Des 2026 23:41 WITA**; sesi dimainkan **8 Des 2026**.
+- Dashboard:
+  - panel hasil: *"Link pembayaran belum terbentuk."*;
+  - blok Pembayaran: *"Belum ada tautan pembayaran untuk order ini."*;
+  - tidak ada tombol Salin/WA/QR, padahal link ada di AVM.
+
+## 2. Akar masalah (dua bug terpisah)
+
+### Bug A — `url` dianggap syarat sukses create
+
+`POST /payment-links` **tidak** mengembalikan `url` (AYO juga tidak). Respons
+create yang sukses hanya berisi `payment_link_id`, `expired_date`, `status`,
+dan `message`.
+
+Dashboard salah menganggap create gagal bila `url` tidak ada, lalu menampilkan
+"belum terbentuk" — padahal `payment_link_id` sudah diterima.
+
+**Sukses create = `payment_link_id` ada.** Bukan `url`.
+
+### Bug B — daftar link difilter dengan tanggal main
+
+`GET /payment-links` memfilter `start_date`/`end_date` berdasarkan **tanggal
+link dibuat/transaksi**, **bukan** tanggal main.
+
+Link `#1951514` dibuat 7 Des, sesi 8 Des. Dashboard mencari dengan tanggal
+**8 Des** → kosong → dianggap tidak ada link.
+
+## 3. Yang harus diubah
+
+### 3.1 Jangan memakai `url` sebagai syarat sukses
+
+- Setelah `POST /payment-links` atau `POST /payment-links/multiple`, periksa
+  `payment_link_id`. Bila ada → **sukses**, walau `url` tidak ada.
+- Jangan menampilkan "Link pembayaran belum terbentuk" bila
+  `payment_link_id` sudah diterima.
+- `duplicate: true` juga berarti **sukses** (link sudah pernah dibuat). Lanjut
+  ambil URL-nya.
+
+### 3.2 Ambil URL dengan tanggal pembuatan link
+
+Setelah create sukses, panggil:
+
+```
+GET /payment-links
+  ?start_date=<tanggal link dibuat, WITA>
+  &end_date=<tanggal link dibuat, WITA>
+  &status=all
+  &start_from=0
+  &limit=50
+```
+
+Lalu cari item dengan `payment_link_id === <hasil create>`.
+
+Aturan tanggal:
+
+- Pakai **tanggal pembuatan link**, bukan tanggal sesi.
+- Simpan `link_created_at` dari `created_at` item daftar (sudah **WITA**;
+  jangan konversi ulang) ke order.
+- Bila `link_created_at` belum ada (order lama), pakai tanggal
+  `order.created_at` dalam **WITA**, dengan jendela **±1 hari**:
+
+  ```
+  start_date = tanggal(order.created_at WITA) - 1 hari
+  end_date   = tanggal(order.created_at WITA) + 1 hari
+  ```
+
+  Jendela ini menutup kasus order dibuat 23:59 lalu link dibuat 00:01.
+- Jangan memakai `session.date`, `booking_date`, atau tanggal main.
+
+Contoh query untuk kasus nyata:
+
+```
+GET /payment-links?start_date=2026-12-07&end_date=2026-12-07&status=all&limit=50
+```
+
+### 3.3 Retry satu kali
+
+Daftar AYO bisa terlambat sesaat setelah create.
+
+- Bila item belum ditemukan, tunggu ±1,5 detik, panggil **sekali** lagi.
+- Bila request daftar **gagal** (bukan kosong), tampilkan `error.message` dari
+  layanan; jangan menyimpulkan "belum ada link".
+- Bila tetap tidak ditemukan: **jangan** menyimpulkan "belum terbentuk".
+  Tampilkan: *"Link #1951514 tercatat. Daftar link belum memuat URL. Coba
+  Muat ulang."* + tombol **Muat ulang**.
+- Jangan membuat link baru hanya karena URL belum ketemu; create ulang bisa
+  ditolak/duplikat.
+
+### 3.4 Panel hasil setelah Simpan
+
+Tampilkan satu status yang konsisten:
+
+| Kondisi | Tampilan |
+|---|---|
+| Create sukses + URL ketemu | `Link #1951514` + status + **Salin / WA / QR** |
+| Create sukses + URL kosong | `Link #1951514` + status + *"URL belum tersedia"* + **Muat ulang** |
+| Create sukses + belum ketemu di daftar | `Link #1951514` + *"Daftar link belum memuat"* + **Muat ulang** |
+| Create gagal | `error.message` dari layanan, apa adanya |
+
+- Jangan menampilkan dua pesan bertentangan ("satu link dibuat" **dan**
+  "belum terbentuk").
+- Jangan menampilkan `url` kosong sebagai tombol aktif.
+- Jangan menampilkan `random_token` sama sekali.
+
+### 3.5 Halaman detail / daftar order
+
+- Bila order punya `payment_link_id`, **selalu** ambil URL lewat langkah 3.2
+  saat detail dibuka (sekali; tombol Muat ulang untuk manual).
+- Blok Pembayaran menampilkan link yang sama; teks *"Belum ada tautan
+  pembayaran"* **hanya** boleh muncul bila `payment_link_id` benar-benar
+  tidak ada.
+- Tombol **Buat Link Baru**:
+  - sembunyikan/nonaktifkan bila sudah ada link `PENDING`;
+  - bila link `FAILED`/`CANCELLED`, boleh buat baru;
+  - sebelum create, cek daftar dengan tanggal pembuatan link (3.2), jangan
+    tanggal main.
+- Setelah create dari tombol ini, terapkan 3.1–3.4.
+
+### 3.6 Jangan menebak URL
+
+- Jangan menyusun URL dari `random_token`, `transaction_number`, atau pola
+  apa pun.
+- Satu-satunya sumber URL adalah field `url` dari `GET /payment-links`.
+- Bila `url` kosong: tampilkan status "URL belum tersedia" dan minta operator
+  membuka AVM. Jangan mengarang link.
+
+### 3.7 Keamanan
+
+- `url` hanya di memori/state halaman. Jangan simpan ke database dashboard,
+  `localStorage`, log, atau report.
+- Jangan log `random_token`, `phone`, atau header `X-API-Key`.
+- Jangan memanggil AYO langsung; semua lewat layanan.
+
+## 4. Pseudocode
+
+```ts
+// 1. create
+const created = await postPaymentLink(payload); // single atau multiple
+if (!created?.payment_link_id) {
+  throw new Error(created?.error?.message ?? "Link tidak bisa dibuat.");
+}
+
+// 2. cari URL berdasarkan tanggal pembuatan link
+async function cariLink(id: number, tanggalWita: string) {
+  const qs = new URLSearchParams({
+    start_date: tanggalWita,
+    end_date: tanggalWita,
+    status: "all",
+    start_from: "0",
+    limit: "50",
+  });
+  const res = await apiGet(`/payment-links?${qs}`);
+  return res.links.find((l) => l.payment_link_id === id) ?? null;
+}
+
+let link = await cariLink(created.payment_link_id, tanggalLinkWita);
+if (!link) {
+  await sleep(1500);
+  link = await cariLink(created.payment_link_id, tanggalLinkWita);
+}
+
+// 3. state hasil
+setHasil({
+  total: order.total_price,
+  linkId: created.payment_link_id,
+  status: link?.status ?? "PENDING",
+  url: link?.url || null,       // null = belum tersedia
+  linkCreatedAt: link?.created_at ?? null,
+});
+```
+
+`tanggalLinkWita` diambil dari `created_at` daftar (sudah WITA). Bila belum
+ada, pakai tanggal `order.created_at` WITA ±1 hari (lihat 3.2).
+
+## 5. Yang tidak boleh diubah
+
+- Jangan mengubah payload create (`amount`/`amounts`, `expired_in`, `confirm`,
+  `source_ref`, `order_ref`).
+- Jangan mengubah endpoint layanan.
+- Jangan menambah input harga atau mengubah total order.
+- Jangan menyentuh alur cancel/rekonsiliasi pada tugas ini.
+- Jangan menghapus/mereset perubahan yang belum di-commit milik orang lain.
+
+## 6. Bukti yang diminta
+
+1. Reproduksi dengan data nyata: buka detail order `SO-20261207-0001`
+   (link `#1951514`, dibuat 7 Des, sesi 8 Des).
+2. Tunjukkan request yang dikirim dashboard (tanpa `X-API-Key`/token):
+
+   ```
+   GET /payment-links?start_date=2026-12-07&end_date=2026-12-07&status=all&limit=50
+   ```
+
+   dan bahwa `#1951514` ditemukan.
+3. Screenshot blok Pembayaran: `#1951514`, status, kedaluwarsa, dan tombol
+   **Salin / WA / QR** (URL boleh disamarkan).
+4. Screenshot panel hasil setelah Simpan: tidak ada lagi pesan "belum
+   terbentuk" bila link sukses.
+5. `grep` membuktikan tidak ada `url`/`random_token` yang di-log atau
+   disimpan.
+6. Test suite lulus.
+
+## 7. Yang harus dilaporkan bila URL kosong
+
+Bila `GET /payment-links` mengembalikan `#1951514` tetapi `url` bernilai
+kosong, **berhenti dan laporkan**:
+
+- ID link, status, `created_at`, `url` kosong (jangan cetak `random_token`);
+- jangan menebak URL;
+- pemilik akan menanyakan ke AYO cara memperoleh URL link yang benar.
