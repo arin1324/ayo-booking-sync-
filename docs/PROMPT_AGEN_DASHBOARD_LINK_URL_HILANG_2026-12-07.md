@@ -20,6 +20,39 @@ AYO/AVM).
 7. Ragu atau menemukan perilaku tak terduga: berhenti dan bertanya; jangan
    menebak.
 
+## 0. Checkpoint sebelum mulai (wajib untuk repo dashboard ini)
+
+Repo punya banyak perubahan belum di-commit (ratusan entri), termasuk
+penghapusan cek TNC yang sudah selesai. **Jangan** `git add -A`, **jangan**
+commit semua, dan **jangan** reset.
+
+1. Backup dulu file tugas:
+
+   ```bash
+   FILES="backend/api/internal/ayo_sync.py \
+   backend/api/internal/schedule_order.py \
+   backend/api/internal/schedule_reservation.py \
+   dashboard/app/api/internal/schedule/route.ts \
+   dashboard/components/internal/schedule/BookingDetail.tsx \
+   dashboard/components/internal/schedule/BuatReservasiForm.tsx \
+   dashboard/lib/internal/booking.ts"
+   tar -czf /tmp/checkpoint-schedule-$(date +%Y%m%d-%H%M).tar.gz $FILES
+   ```
+
+2. Commit **hanya** file tugas sebagai checkpoint:
+
+   ```bash
+   git add $FILES
+   git commit -m "checkpoint: modul schedule sebelum perbaikan link pembayaran" \
+     -m "Termasuk penghapusan cek TNC yang sudah ada di working tree"
+   git rev-parse --short HEAD
+   ```
+
+3. `models.py`/`routes.py` **tidak** termasuk checkpoint dan **tidak** boleh
+   diubah untuk tugas ini. Biarkan perubahan yang ada apa adanya.
+4. Jika pre-commit hook gagal, **jangan** `--no-verify`; laporkan errornya.
+5. Laporkan commit hash checkpoint sebelum melanjutkan.
+
 ## 1. Gejala yang dilaporkan
 
 Data nyata:
@@ -84,9 +117,11 @@ Lalu cari item dengan `payment_link_id === <hasil create>`.
 Aturan tanggal:
 
 - Pakai **tanggal pembuatan link**, bukan tanggal sesi.
-- Simpan `link_created_at` dari `created_at` item daftar (sudah **WITA**;
-  jangan konversi ulang) ke order.
-- Bila `link_created_at` belum ada (order lama), pakai tanggal
+- **Tidak wajib** menyimpan `link_created_at`. Bila order sudah punya kolom
+  itu, boleh diisi dari `created_at` item daftar (sudah **WITA**; jangan
+  konversi ulang). Pada tugas ini **jangan** membuat kolom/migrasi baru dan
+  **jangan** mengubah `models.py`/`routes.py` hanya untuk ini.
+- Bila `link_created_at` tidak ada (termasuk order lama), pakai tanggal
   `order.created_at` dalam **WITA**, dengan jendela **±1 hari**:
 
   ```
@@ -232,6 +267,8 @@ ada, pakai tanggal `order.created_at` WITA ±1 hari (lihat 3.2).
 - Jangan mengubah payload create (`amount`/`amounts`, `expired_in`, `confirm`,
   `source_ref`, `order_ref`).
 - Jangan mengubah endpoint layanan.
+- Jangan mengubah `models.py`/`routes.py` atau skema database pada tugas ini;
+  `link_created_at` tidak wajib disimpan.
 - Jangan menambah input harga atau mengubah total order.
 - Jangan menyentuh alur cancel/rekonsiliasi pada tugas ini.
 - Jangan menghapus/mereset perubahan yang belum di-commit milik orang lain.
