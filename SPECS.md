@@ -406,7 +406,7 @@ membuat aplikasi **menolak start**.
 Aturan §3.1 berlaku sama: URL, body, dan `mobile_token` tidak boleh dicetak atau
 di-log (logger httpx/httpcore/urllib3 diset WARNING+).
 
-### 3.9 Payment link single (M9)
+### 3.9 Payment link (single dan multiple) (M9)
 
 **Aturan wajib:** dashboard/aplikasi pemilik **tidak boleh** memanggil AYO
 langsung. Semua akses payment link lewat REST API layanan ini; token AYO tidak
@@ -418,8 +418,9 @@ dan diuji mock (`tests/test_payment_links.py`). **Teruji sandbox terbatas**
 `1951500`; harga rekomendasi `135000` dipakai sebagai nominal, status terbaca
 `PENDING` dari daftar. Penolakan slot pending juga teruji sandbox: percobaan
 kedua menghasilkan `409 payment_link_pending` (pesan “masih pending”).
-Production menunggu OD-13 dan persetujuan pemilik. Multiple link belum
-termasuk.
+**Multiple link disetujui pemilik 7 Des 2026** (agar pelanggan beberapa sesi
+cukup bayar sekali); implementasi menyusul, menunggu sumber `reservation_id`
+per slot dan uji sandbox. Production menunggu OD-13 dan persetujuan pemilik.
 
 **Endpoint AYO** (host/token AVM, `signature` kosong; klien
 `app/ayo_payment.py`):
@@ -430,10 +431,11 @@ termasuk.
 | `GET` | `/api/v2/venue-owner/reservation-payment/get-recommended-price` | Harga rekomendasi per `reservation_time_id` |
 | `GET` | `/api/v2/venue-owner/payment-expiry-time` | Opsi `expired_in` (jam) |
 | `GET` | `/api/v2/venue-owner/venue-payment-link/check-tnc` | Cek TnC venue |
-| `POST` | `/api/v2/venue-owner/reservation-payment/single-payment-link?signature=` | Buat satu link |
+| `POST` | `/api/v2/venue-owner/reservation-payment/single-payment-link?signature=` | Buat satu link (satu slot) |
+| `POST` | `/api/v2/venue-owner/reservation-payment/multiple-payment-link?signature=` | Buat satu link untuk beberapa slot (disetujui; implementasi menyusul) |
 
-Jangan menjelajah endpoint payment lain. Hanya **single link** yang termasuk
-cakupan; multiple link belum diizinkan.
+Jangan menjelajah endpoint payment lain. Cakupan: **single link** dan
+**multiple link** (multiple disetujui 7 Des 2026).
 
 **Ketentuan:**
 
@@ -475,6 +477,24 @@ cakupan; multiple link belum diizinkan.
   setelah link `FAILED`. Jadi jangan mengasumsikan AYO membatalkan reservasi
   otomatis. Alur bisnis (batalkan manual, buat link baru, atau biarkan) tetap
   menunggu keputusan pemilik (OD-13). Jangan mengotomatiskan pembatalan.
+
+**Multiple link (disetujui 7 Des 2026; implementasi menyusul):**
+
+- Untuk tiap slot, ambil `reservation_id` = `order_or_reservation_id` dari
+  detail reservasi (`GET venue_booking/path`,
+  `url_path=venue/{venue_id}/reservations-calendar/{id}&type=reservation`).
+  Respons detail memuat nama/telepon/email pelanggan; layanan **hanya** mengambil
+  ID dan nominal, tanpa menyimpan/melog data pribadi.
+- Harga per slot dari `get-recommended-price` (`field_id`, `price`,
+  `total_tax`).
+- Payload AYO: `payment_link_name`, `expired_in`, `is_dp`, dan `reservations[]`
+  dengan `reservation_time_id`, `reservation_id`,
+  `payment_link_type="Hanya Jadwal Ini"`, `additional_services=[]`, `amount`,
+  `field_id`, `field_price`, `total_tax`.
+- Minimal 2 slot `(inferensi)`. Respons sukses belum tersedia di dokumen
+  vendor; uji sandbox dengan jumlah slot minimal lebih dulu.
+- Audit perlu peta link ↔ slot (tabel terpisah), karena satu `payment_link_id`
+  mencakup banyak slot. Anti-dobel tetap satu link aktif per slot.
 
 Dokumen rujukan: `docs/ayo-venue-owner-payment-link-api.md`; kontrak API
 layanan: `docs/API_SERVICE.md` §5.5.
