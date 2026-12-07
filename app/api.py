@@ -19,6 +19,7 @@ from dataclasses import replace
 from datetime import date as date_cls
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from anyio import to_thread as anyio_to_thread
@@ -1189,9 +1190,18 @@ def _ayo_payment_time_to_venue(value: Any, venue_tz: str) -> Any:
 
 
 def _payment_link_item(
-    item: dict[str, Any], *, expose_contact: bool, venue_tz: str
+    item: dict[str, Any],
+    *,
+    expose_contact: bool,
+    venue_tz: str,
+    link_base: str = "",
 ) -> dict[str, Any]:
-    """Ringkas satu item daftar; nomor telepon hanya bila diizinkan (§4.3)."""
+    """Ringkas satu item daftar; nomor telepon hanya bila diizinkan (§4.3).
+
+    Bila AYO hanya mengirim ``random_token`` tanpa ``url`` (terverifikasi
+    sandbox 8 Des 2026), URL disusun dari ``link_base`` + token. Bila
+    ``link_base`` kosong, ``url`` dibiarkan apa adanya — layanan tidak menebak.
+    """
 
     result: dict[str, Any] = {"payment_link_id": item.get("id")}
     for key in _PAYMENT_LIST_FIELDS:
@@ -1199,6 +1209,11 @@ def _payment_link_item(
         if key in _PAYMENT_AYO_DATE_FIELDS:
             value = _ayo_payment_time_to_venue(value, venue_tz)
         result[key] = value
+    url = result.get("url")
+    if (not isinstance(url, str) or not url.strip()) and link_base:
+        token = result.get("random_token")
+        if isinstance(token, str) and token.strip():
+            result["url"] = f"{link_base}/{quote(token.strip(), safe='')}"
     if expose_contact:
         result["phone"] = item.get("phone")
     return result
@@ -3370,6 +3385,7 @@ def create_app(
                     item,
                     expose_contact=app_cfg.expose_customer_contact,
                     venue_tz=app_cfg.tz,
+                    link_base=app_cfg.payment_link_base,
                 )
                 for item in items
             ],

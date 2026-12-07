@@ -31,6 +31,17 @@ AVM_HOSTS = {
     "production": "https://api-new.ayo.co.id",
 }
 
+# Halaman pembayaran AYO (venue-payment-link). AYO kadang hanya mengirim
+# ``random_token`` tanpa ``url`` (terverifikasi sandbox 8 Des 2026: link
+# 1951515). Bila demikian, layanan menyusun URL dari akar ini + token.
+# Production belum dikonfirmasi AYO, jadi sengaja kosong: tanpa nilai,
+# layanan tidak menyusun URL dan tidak menebak. Dapat ditimpa lewat
+# AYO_PAYMENT_LINK_BASE.
+PAYMENT_LINK_HOSTS = {
+    "sandbox": "https://beta-4.ayodev.xyz/venue-payment-link",
+    "production": "",
+}
+
 # Berkas token sesi AVM per lingkungan. Sandbox memakai berkas terpisah agar
 # token uji tidak pernah terpakai di production. Production memakai token
 # kalender yang sama (dikonfirmasi pemilik 2026-12-01), jadi tidak perlu berkas
@@ -132,6 +143,10 @@ class Config:
     # Host diturunkan dari AYO_ENV (lihat AVM_HOSTS); dapat ditimpa lewat
     # AYO_AVM_BASE_URL. Berisi akar host, tanpa path.
     avm_base_url: str = ""
+    # Akar URL halaman pembayaran AYO (lihat PAYMENT_LINK_HOSTS). Dipakai
+    # hanya bila AYO tidak mengirim ``url``. Boleh kosong (production belum
+    # dikonfirmasi) — berarti layanan tidak menyusun URL.
+    payment_link_base: str = ""
     # Berkas token sesi AVM (mobile_token). Dipisah per lingkungan.
     avm_token_file: str = ""
     # Berkas database untuk tabel ``fields``. Di production sama dengan
@@ -432,6 +447,13 @@ def load_config(
     avm_base_url = (
         e.get("AYO_AVM_BASE_URL") or AVM_HOSTS[env_name]
     ).strip().rstrip("/")
+    payment_link_base = (
+        e.get("AYO_PAYMENT_LINK_BASE") or PAYMENT_LINK_HOSTS[env_name]
+    ).strip().rstrip("/")
+    if payment_link_base and not re.match(r"^https?://", payment_link_base):
+        raise ConfigError(
+            "AYO_PAYMENT_LINK_BASE harus diawali http:// atau https://."
+        )
     avm_token_file = (
         e.get("AYO_AVM_TOKEN_FILE")
         or (
@@ -709,6 +731,7 @@ def load_config(
         webhook_rate_window=webhook_rate_window,
         openapi_base_url=openapi_base_url,
         avm_base_url=avm_base_url,
+        payment_link_base=payment_link_base,
         avm_token_file=avm_token_file,
         avm_db_path=avm_db_path,
         avm_venue_id=avm_venue_id,

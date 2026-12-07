@@ -212,6 +212,7 @@ def _app(
     env: str = "sandbox",
     allow_production: bool = False,
     expose_contact: bool = False,
+    payment_link_base: str = "",
 ):
     token_file = tmp_path / "avm_token"
     token_file.write_text(TOKEN, encoding="utf-8")
@@ -225,6 +226,7 @@ def _app(
         payment_allow_production=allow_production,
         env=env,
         expose_customer_contact=expose_contact,
+        payment_link_base=payment_link_base,
     )
     return api.create_app(cfg, start_scheduler=False)
 
@@ -784,3 +786,92 @@ def test_multiple_amounts_must_be_positive(make_config, mock, tmp_path):
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "invalid_parameter"
     assert mock.requests == []
+
+
+def test_list_url_dibentuk_dari_random_token_bila_url_ayo_kosong(
+    make_config, mock, tmp_path
+):
+    """AYO kadang hanya mengirim random_token (sandbox 8 Des 2026).
+
+    Layanan menyusun URL dari base config; bukan menebak dan bukan mengosongkan.
+    """
+
+    item = {
+        **LIST_ITEM,
+        "url": "",
+        "random_token": "AVMDEV2612080000001-ABC",
+    }
+    mock.set_responder(_responder(list=_json(_ok([item]))))
+    app = _app(
+        make_config,
+        mock,
+        tmp_path,
+        write=False,
+        payment_link_base="https://beta-4.ayodev.xyz/venue-payment-link",
+    )
+    with TestClient(app) as client:
+        response = client.get(
+            "/payment-links",
+            params={"start_date": "2026-12-05", "end_date": "2026-12-05"},
+            headers=HEADERS,
+        )
+    assert response.status_code == 200
+    assert response.json()["links"][0]["url"] == (
+        "https://beta-4.ayodev.xyz/venue-payment-link/AVMDEV2612080000001-ABC"
+    )
+
+
+def test_list_url_kosong_tanpa_base_tidak_ditebak(make_config, mock, tmp_path):
+    item = {**LIST_ITEM, "url": "", "random_token": "AVMDEV2612080000001-ABC"}
+    mock.set_responder(_responder(list=_json(_ok([item]))))
+    app = _app(make_config, mock, tmp_path, write=False, payment_link_base="")
+    with TestClient(app) as client:
+        response = client.get(
+            "/payment-links",
+            params={"start_date": "2026-12-05", "end_date": "2026-12-05"},
+            headers=HEADERS,
+        )
+    assert response.status_code == 200
+    assert response.json()["links"][0]["url"] == ""
+
+
+def test_list_url_ayo_dipakai_bila_ada(make_config, mock, tmp_path):
+    mock.set_responder(_responder())
+    app = _app(
+        make_config,
+        mock,
+        tmp_path,
+        write=False,
+        payment_link_base="https://beta-4.ayodev.xyz/venue-payment-link",
+    )
+    with TestClient(app) as client:
+        response = client.get(
+            "/payment-links",
+            params={"start_date": "2026-12-05", "end_date": "2026-12-05"},
+            headers=HEADERS,
+        )
+    assert response.status_code == 200
+    assert response.json()["links"][0]["url"] == "https://pay.contoh/rahasia"
+
+
+def test_config_payment_link_base_default_sandbox(monkeypatch):
+    from app.config import load_config
+
+    monkeypatch.setenv("AYO_ENV", "sandbox")
+    monkeypatch.setenv("AYO_API_KEY", "k" * 32)
+    cfg = load_config()
+    assert cfg.payment_link_base == (
+        "https://beta-4.ayodev.xyz/venue-payment-link"
+    )
+
+
+def test_config_payment_link_base_production_kosong(monkeypatch):
+    from app.config import load_config
+
+    monkeypatch.setenv("AYO_ENV", "production")
+    monkeypatch.setenv("AYO_API_KEY", "k" * 32)
+    monkeypatch.setenv("AYO_API_TOKEN", "x")
+    monkeypatch.setenv("AYO_PRIVATE_KEY", "y")
+    monkeypatch.setenv("AYO_VENUE_CODE", "3749")
+    cfg = load_config()
+    assert cfg.payment_link_base == ""
