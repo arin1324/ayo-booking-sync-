@@ -38,6 +38,20 @@ Reservasi**. Coaching terpisah.
 - Kelompokkan per `order_ref` (accordion), bukan per jam.
 - Order online read-only: tanpa tombol kirim/batal.
 
+### 2.1 Filter daftar Booking
+
+- **Default: hanya order dengan sesi aktif** (`removed_at` kosong /
+  `removed=false`).
+- Order yang **semua sesinya sudah removed** → status **“Dibatalkan”** dan
+  **disembunyikan** dari daftar aktif.
+- Sediakan toggle **“Tampilkan dibatalkan/riwayat”** bila ingin melihatnya.
+- Daftar harus konsisten dengan grid Per Jam/Per Lapangan: jika grid kosong,
+  daftar aktif juga harus kosong.
+- Order lokal yang tidak punya sesi aktif di AYO → tandai
+  **“tidak ada di AYO”/“Dibatalkan”**, jangan tampil sebagai aktif.
+- Contoh: tanggal yang semua booking-nya `removed_at` terisi → grid kosong,
+  daftar aktif kosong; riwayat tetap bisa dibuka lewat toggle.
+
 ## 3. Alur A — Tambah Reservasi (harga otomatis)
 
 ```
@@ -245,7 +259,9 @@ Error penting: `409 slot_taken`, `422 invalid_parameter`,
 8. Batalkan 1 sesi (belum bayar) → link lama `CANCELLED`, link baru untuk sisa.
 9. Batalkan 1 sesi (sudah bayar) → `refund_amount` tampil; tidak auto-refund.
 10. Order online: tanpa tombol kirim/batal; tetap tampil status.
-11. Tidak ada token AYO / `url` / `random_token` di log.
+11. Tanggal yang semua booking-nya removed → grid dan daftar aktif kosong;
+    toggle riwayat menampilkan yang dibatalkan.
+12. Tidak ada token AYO / `url` / `random_token` di log.
 
 ## 10. Laporan
 
