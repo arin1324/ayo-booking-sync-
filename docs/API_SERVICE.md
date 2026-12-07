@@ -1173,6 +1173,12 @@ Respons:
 
 - `url` dan `random_token` **sensitif**; jangan di-log, jangan disimpan di
   browser/log dashboard, dan jangan diteruskan ke pihak ketiga.
+- **Temuan sandbox 8 Des 2026:** daftar dapat mengembalikan `url` **kosong**
+  sementara `random_token` terisi (link `1951515`, multiple, 3 slot, status
+  `PENDING`). Seluruh field item lain tidak memuat URL. AVM menampilkan link
+  karena URL dibentuk di sisinya; layanan **belum** tahu pola resminya dan
+  **tidak boleh** menebak URL dari `random_token`. Tunggu konfirmasi AYO
+  sebelum menyusun URL.
 - `phone` hanya muncul bila `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
 - `transaction_date`, `expired_date`, dan `created_at` sudah dalam **WITA**;
   jangan menambah 1 jam lagi. `updated_at` tetap UTC.
