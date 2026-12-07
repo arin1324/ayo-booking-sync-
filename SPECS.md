@@ -419,10 +419,12 @@ dan diuji mock (`tests/test_payment_links.py`). **Teruji sandbox terbatas**
 `PENDING` dari daftar. Penolakan slot pending juga teruji sandbox: percobaan
 kedua menghasilkan `409 payment_link_pending` (pesan “masih pending”).
 **Multiple link** disetujui pemilik 7 Des 2026 dan **sudah diimplementasikan
-serta teruji sandbox**: `1951501` (5 slot satu `reservation_id`) dan `1951502`
-(5 slot `reservation_id` berbeda), keduanya `is_multiple=1`, `total_slots=5`.
-Production menunggu OD-13 dan persetujuan pemilik. Validasi durasi booking juga
-ditambahkan: durasi satu request harus sama dengan `session_duration` lapangan.
+serta teruji sandbox**: `1951501` (5 slot satu `reservation_id`), `1951502`
+(5 slot `reservation_id` berbeda), `1951509` (via layanan, 2 slot), dan alur
+end-to-end `UJI-ORDER-154352` (2 slot → link `1951511` → cancel satu slot →
+link `CANCELLED` → link baru `1951512`). Production menunggu OD-13 dan
+persetujuan pemilik. Validasi durasi booking juga ditambahkan: durasi satu
+request harus sama dengan `session_duration` lapangan.
 
 **Endpoint AYO** (host/token AVM, `signature` kosong; klien
 `app/ayo_payment.py`):
