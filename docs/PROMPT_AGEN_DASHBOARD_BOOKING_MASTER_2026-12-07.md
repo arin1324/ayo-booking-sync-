@@ -72,13 +72,12 @@ Reservasi**. Coaching terpisah.
 1. Operator pilih lapangan + tanggal + jam
 2. Simpan → buat booking satu per sesi
 3. Ambil harga rekomendasi tiap slot
-4. Ringkasan menampilkan jumlah sesi + total (read-only)
-5. Buat link: amount/amounts = harga rekomendasi
-6. Tampilkan link/QR
+4. Buat link: amount/amounts = harga rekomendasi
+5. Tampilkan total + link/QR di panel hasil
 ```
 
-Tidak ada estimasi dan tidak ada harga per sesi di form. Cukup **jumlah sesi**
-dan **total**.
+Di form: hanya **jumlah sesi**, tanpa total dan tanpa harga per sesi. Total
+baru muncul **setelah Simpan**, di panel hasil bersama payment link.
 
 ### Langkah 2 — buat booking
 
@@ -115,19 +114,20 @@ GET /payment-links/recommended-price?reservation_time_id=<order_detail_id>
 Ambil `field_price.price`. Ini harga final slot itu (termasuk harga Senin,
 peak, holiday). **Tidak ditampilkan per sesi**, hanya dijumlahkan.
 
-### Langkah 4 — ringkasan (read-only)
+### Langkah 4 — ringkasan
+
+Di form, ringkasan hanya:
 
 ```
 Jumlah sesi   5
-Total         Rp750.000
 ```
 
-- Total = **jumlah harga rekomendasi** tiap sesi.
-- Simpan total di order (mis. `schedule_order.total_price`).
-- Total harus tampil juga di daftar/detail, **walau belum ada payment link**.
-- Tidak ada daftar harga per sesi.
-- Tidak ada estimasi.
-- Tidak ada input/ubah harga.
+- **Tidak ada total** dan tidak ada harga per sesi di form.
+- Total = **jumlah harga rekomendasi** tiap sesi, ditampilkan **setelah
+  Simpan** di panel hasil.
+- Simpan total di order (mis. `schedule_order.total_price`) untuk
+  daftar/detail setelahnya.
+- Jangan meminta operator mengetik harga; jangan menampilkan estimasi.
 
 ### Langkah 5 — buat link
 
@@ -310,23 +310,22 @@ Semua error memakai amplop:
 ## 8. Tampilan yang benar (bahasa operator)
 
 - Hapus input “Harga per sesi (Rp)”, estimasi, dan catatan teknis.
-- Ringkasan cukup menampilkan:
-  - **Jumlah sesi**
-  - **Total yang harus dibayar**
-- Tambahkan teks sederhana: *“Harga mengikuti tarif lapangan (termasuk harga
-  khusus/hari libur).”*
-- Perbaiki “5 tugas jam dipilih” → “5 jam dipilih”.
+- Di form, ringkasan hanya **Jumlah sesi**.
+- **Jangan tampilkan total di form.** Total muncul setelah Simpan, di panel
+  hasil bersama payment link.
+- Hapus kartu “Harga” dan kalimat teknis tentang harga/total di form.
 - Jangan tampilkan harga per sesi.
 - Jangan tampilkan istilah `amount`, `amounts`, `payment_link_id`,
   `recommended-price`.
 
 ## 9. Checklist verifikasi
 
-1. Form tidak menampilkan harga per sesi maupun estimasi.
-2. Ringkasan menampilkan **jumlah sesi** dan **total**.
-3. Harga khusus (mis. Senin) dan harga holiday diterapkan pada total.
+1. Form tidak menampilkan harga per sesi, estimasi, maupun total.
+2. Ringkasan form hanya menampilkan **jumlah sesi**.
+3. Harga khusus (mis. Senin) dan harga holiday diterapkan pada total **setelah
+   Simpan**.
 4. Tidak ada input/ubah harga di form Booking.
-5. Total tampil di daftar/detail walau belum ada payment link.
+5. Panel hasil setelah Simpan menampilkan **total** + payment link.
 6. Booking: 5 sesi → 5 baris, `order_ref` sama, `source_ref` unik.
 7. Link: `amounts` = harga rekomendasi tiap sesi; total = jumlah `amounts`.
 8. Kirim Pembayaran: URL bisa disalin, WA, QR.
