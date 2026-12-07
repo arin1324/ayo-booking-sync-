@@ -549,6 +549,7 @@ Setelah kelima slot ada:
 POST /payment-links/multiple
 {
   "reservation_time_ids": [1295935, 1295936, 1295937, 1295938, 1295939],
+  "amounts": [150000, 150000, 200000, 200000, 150000],
   "expired_in": 24,
   "is_dp": 0,
   "payment_link_name": "ORDER-123",
@@ -558,10 +559,11 @@ POST /payment-links/multiple
 ```
 
 - Satu link mencakup semua sesi; pelanggan bayar sekali.
-- **Nominal eksplisit**: kirim `total_amount` = jumlah yang harus dibayar
-  (dihitung dashboard) atau `amounts` per slot. AYO menerima nominal ≠ harga
-  rekomendasi. Harga lapangan tetap dikirim di `POST /bookings`.
-- `amount_source` pada respons: `recommended` atau `explicit`.
+- **`amounts` wajib**: nominal per slot, urut sama dengan `reservation_time_ids`;
+  jumlah elemen harus sama; tiap nilai >= 1. Total = jumlah `amounts`.
+- Single link: `amount` wajib.
+- Tidak ada `total_amount` dan tidak ada fallback ke harga rekomendasi AYO.
+- `amount_source` pada respons selalu `explicit`.
 - `409 payment_link_pending` berarti salah satu slot masih punya link PENDING.
 - Simpan `payment_link_id` di order dashboard.
 

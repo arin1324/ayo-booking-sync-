@@ -497,10 +497,10 @@ Jangan menjelajah endpoint payment lain. Cakupan: **single link** dan
   dengan `reservation_time_id`, `reservation_id`,
   `payment_link_type="Hanya Jadwal Ini"`, `additional_services=[]`, `amount`,
   `field_id`, `field_price`, `total_tax`.
-- Nominal dapat eksplisit: `amounts` (per slot) atau `total_amount` (dibagi
-  rata). AYO menerima nominal ≠ harga rekomendasi (sandbox `1951513`). Dipakai
-  bila **jumlah yang harus dibayar** berbeda dari harga rekomendasi;
-  komponennya dihitung dashboard, bukan layanan.
+- Nominal **wajib** eksplisit: `amounts` per slot (single: `amount`). Tidak ada
+  `total_amount` dan tidak ada pembagian rata. AYO menerima nominal ≠ harga
+  rekomendasi (sandbox `1951513`). Total link = jumlah `amounts`; komponennya
+  dihitung dashboard.
 - Minimal 2 slot `(inferensi)`. Respons sukses belum tersedia di dokumen
   vendor; uji sandbox dengan jumlah slot minimal lebih dulu.
 - Audit perlu peta link ↔ slot (tabel terpisah), karena satu `payment_link_id`
@@ -1267,9 +1267,10 @@ Body JSON:
   "date": "2026-12-05", "confirm": true }
 ```
 
-- `reservation_time_id` dan `expired_in` wajib; `amount` opsional (bila kosong
-  diambil dari `get-recommended-price`); `is_dp` 0/1; `date` opsional hanya
-  untuk audit; `source_ref` opsional untuk anti-dobel.
+- `reservation_time_id`, `expired_in`, dan `amount` wajib (`amount` = jumlah
+  yang harus dibayar; tidak ada fallback ke `get-recommended-price`);
+  `is_dp` 0/1; `date` opsional hanya untuk audit; `source_ref` opsional untuk
+  anti-dobel.
 - `reservation_time_id` = `order_detail_id`/`id` reservasi. **Terverifikasi
   sandbox** 6 Des 2026: reservasi uji `1295913` berhasil dibuatkan link. Tetap
   jangan menebak untuk data production; verifikasi ulang bila perlu.
@@ -1279,7 +1280,7 @@ Body JSON:
 ```json
 { "saved": true, "action": "created", "duplicate": false,
   "payment_link_id": 1951499, "reservation_time_id": 1295911,
-  "venue_id": 3749, "amount": 150000, "amount_source": "recommended",
+  "venue_id": 3749, "amount": 150000, "amount_source": "explicit",
   "expired_in": 24, "expired_date": "2026-12-06 15:48:48",
   "is_dp": 0, "payment_link_type": "Hanya jadwal ini", "status": "CREATED",
   "source_ref": "ORDER-123", "booking_date": "2026-12-05",
@@ -1479,7 +1480,7 @@ Test memakai `tests/mock_ayo.py` (server lokal yang meniru endpoint kalender, re
 | T40 | Respons API mengirim `Cache-Control: no-store`, `X-Response-Time-Ms`, dan `X-AYO-Env`; `GET /fields` memuat `env` yang sama dengan `/meta` | M3/M5 |
 | T41 | Payment link baca: `GET /payment-links` memakai `venue_id`/tanggal/`start_from`; `phone` hanya bila `AYO_EXPOSE_CUSTOMER_CONTACT=true`; status lokal disegarkan dari daftar; rentang tanggal terbalik → 422 | M9 |
 | T42 | Payment link tulis: `AYO_PAYMENT_WRITE_ENABLED=false` → 403 tanpa memanggil AYO; tanpa `confirm` → 400; production tanpa izin/`confirm_production` → 403; `expired_in` tidak valid → 422 | M9 |
-| T43 | Nominal default dari `recommended-price`; `amount` eksplisit tidak memanggil `recommended-price`; body AYO memuat `payment_link_type` persis `"Hanya jadwal ini"`; `source_ref` kedua → `duplicate: true` tanpa panggilan AYO kedua | M9 |
+| T43 | Nominal wajib eksplisit: tanpa `amount`/`amounts` → `422`; `amounts` menyalin nominal per slot ke body AYO; `payment_link_type` persis `"Hanya jadwal ini"`/`"Hanya Jadwal Ini"`; `source_ref` kedua → `duplicate: true` tanpa panggilan AYO kedua | M9 |
 | T44 | Penolakan AYO slot pending (pesan "belum dilunasi" atau "masih pending") → `409 payment_link_pending`; `mobile_token`, `random_token`, URL pembayaran, dan telepon tidak muncul di log maupun kolom `raw` | M9 |
 
 Kriteria penerimaan per milestone:

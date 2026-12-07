@@ -1216,7 +1216,7 @@ Body:
 |---|---|---|
 | `reservation_time_id` | ya | ID slot reservasi = `order_detail_id`/`id` reservasi. **Terverifikasi sandbox** (reservasi uji `1295913`); jangan menebak untuk production |
 | `expired_in` | ya | Jam, 1–8760 |
-| `amount` | tidak | Bila kosong, diambil dari harga rekomendasi AYO |
+| `amount` | **ya** | Jumlah yang harus dibayar untuk slot ini (rupiah) |
 | `is_dp` | tidak | `0`/`1` |
 | `note` | tidak | Maks. 255 karakter |
 | `source_ref` | tidak | ID pesanan dashboard; mencegah dobel kirim |
@@ -1238,7 +1238,7 @@ Respons sukses:
 {
   "saved": true, "action": "created", "duplicate": false,
   "payment_link_id": 1951499, "reservation_time_id": 1295911,
-  "venue_id": 3749, "amount": 150000, "amount_source": "recommended",
+  "venue_id": 3749, "amount": 150000, "amount_source": "explicit",
   "expired_in": 24, "expired_date": "2026-12-06 16:48:48",
   "timezone": "Asia/Makassar",
   "is_dp": 0, "payment_link_type": "Hanya jadwal ini", "status": "CREATED",
@@ -1275,6 +1275,7 @@ Body:
 ```json
 {
   "reservation_time_ids": [1295920, 1295921, 1295922, 1295923, 1295924],
+  "amounts": [150000, 150000, 200000, 200000, 150000],
   "expired_in": 24,
   "is_dp": 0,
   "payment_link_name": "5 sesi - ORDER-123",
@@ -1283,29 +1284,27 @@ Body:
 }
 ```
 
-Nominal eksplisit (opsional): `total_amount` = **jumlah yang harus dibayar**
-(dihitung dashboard), atau `amounts` per slot.
-
-```json
-{ "total_amount": 275000, "confirm": true, ... }
-```
-
-atau per slot: `"amounts": [55000, 55000, 55000, 55000, 55000]`.
-`total_amount` dibagi rata (sisa ke slot awal); minimal sama dengan jumlah slot.
-AYO menerima nominal ≠ harga rekomendasi (sandbox `1951513`).
+- **`amounts` wajib**: satu angka per slot, urut sama dengan
+  `reservation_time_ids`; jumlah elemen harus sama; tiap nilai >= 1.
+- Total link = jumlah seluruh `amounts` (layanan yang menghitung).
+- Tidak ada pembagian rata; nominal tiap sesi memakai angkanya sendiri.
+- Sudah termasuk tambahan (raket/layanan) pada sesi terkait.
+- AYO menerima nominal ≠ harga rekomendasi (sandbox `1951513`).
 
 - `reservation_time_ids` minimal 2, maksimal 20, tidak boleh duplikat.
-- Harga tiap slot diambil dari `get-recommended-price`; `reservation_id`
-  (`order_or_reservation_id`) diambil dari detail reservasi. Dashboard cukup
-  mengirim ID slot.
+- `reservation_id` (`order_or_reservation_id`) diambil dari detail reservasi;
+  `field_id` dari `get-recommended-price`. Dashboard cukup mengirim ID slot dan
+  nominal.
 - Gate sama dengan `POST /payment-links`.
 - Sukses 200:
 
 ```json
 {
   "saved": true, "action": "created", "duplicate": false, "is_multiple": true,
-  "payment_link_id": 1951502, "reservation_time_ids": [1295920, 1295921, 1295922, 1295923, 1295924],
-  "amount": 1050000, "amount_source": "recommended", "expired_in": 24,
+  "payment_link_id": 1951502,
+  "reservation_time_ids": [1295920, 1295921, 1295922, 1295923, 1295924],
+  "amounts": [150000, 150000, 200000, 200000, 150000],
+  "amount": 850000, "amount_source": "explicit", "expired_in": 24,
   "expired_date": "2026-12-07 13:14:46", "timezone": "Asia/Makassar",
   "is_dp": 0, "payment_link_type": "Hanya Jadwal Ini", "status": "CREATED",
   "source_ref": "ORDER-123", "total_slots": 5,
@@ -1313,12 +1312,9 @@ AYO menerima nominal ≠ harga rekomendasi (sandbox `1951513`).
 }
 ```
 
-- `amount` = jumlah harga tiap slot. `amount_source` = `"recommended"` (tanpa
-  nominal eksplisit) atau `"explicit"` (memakai `amounts`/`total_amount`).
+- `amount` = jumlah seluruh `amounts`; `amounts` = rincian per slot (acuan
+  refund). `amount_source` selalu `"explicit"`.
   `status: "CREATED"` lokal; `PENDING`/`FAILED` muncul setelah daftar disegarkan.
-- **Nominal eksplisit**: kirim `total_amount` = jumlah yang harus dibayar.
-  Layanan tidak perlu tahu komponennya; dashboard yang menghitung. Harga
-  lapangan tetap dikirim di `POST /bookings` sebagai acuan.
 - Slot bisa berasal dari `reservation_id` **berbeda** (teruji sandbox
   `1951502`); AYO menerima.
 - **Cancel satu slot** dari multiple link membuat **seluruh** link menjadi

@@ -1292,12 +1292,12 @@ def _payment_multiple_blocking(
     expired_in: int,
     is_dp: int,
     payment_link_name: str,
-    amounts: list[int] | None = None,
+    amounts: list[int],
 ) -> dict[str, Any]:
-    """Siapkan data slot (reservation_id + harga) lalu buat multiple link.
+    """Siapkan data slot (reservation_id + nominal) lalu buat multiple link.
 
-    Bila ``amounts`` diberikan (nominal eksplisit per slot, mis. total paket
-    coaching), nominal itu dipakai; selain itu memakai harga rekomendasi AYO.
+    ``amounts`` wajib berisi nominal per slot (jumlah yang harus dibayar,
+    dihitung dashboard).
     """
 
     client = _new_payment_client(cfg)
@@ -1328,17 +1328,29 @@ def _payment_multiple_blocking(
                     detail={
                         "code": "recommended_price_unavailable",
                         "message": (
-                            "Harga rekomendasi AYO tidak tersedia untuk "
+                            "AYO tidak mengembalikan field_id untuk "
                             f"slot {slot}."
                         ),
                     },
                 )
             field_id = field_price.get("field_id")
+            if (
+                isinstance(field_id, bool)
+                or not isinstance(field_id, int)
+                or field_id < 1
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "recommended_price_unavailable",
+                        "message": (
+                            "AYO tidak mengembalikan field_id yang valid "
+                            f"untuk slot {slot}."
+                        ),
+                    },
+                )
             tax = field_price.get("total_tax", 0)
-            if amounts is not None:
-                price = amounts[index]
-            else:
-                price = field_price.get("price")
+            price = amounts[index]
             if (
                 isinstance(price, bool)
                 or not isinstance(price, int)
@@ -1347,10 +1359,9 @@ def _payment_multiple_blocking(
                 raise HTTPException(
                     status_code=422,
                     detail={
-                        "code": "recommended_price_unavailable",
+                        "code": "invalid_parameter",
                         "message": (
-                            "Nominal tidak valid untuk "
-                            f"slot {slot}; isi amount eksplisit."
+                            f"Nominal tidak valid untuk slot {slot}."
                         ),
                     },
                 )
@@ -1379,7 +1390,7 @@ def _payment_multiple_blocking(
             "data": result["data"],
             "reservations": reservations,
             "total_amount": total_amount,
-            "amount_source": "explicit" if amounts is not None else "recommended",
+            "amount_source": "explicit",
         }
     finally:
         client.close()
@@ -1520,6 +1531,10 @@ def _validate_payment_create(payload: dict[str, Any]) -> dict[str, Any]:
     if expired_in is None:
         raise _invalid_parameter("Parameter 'expired_in' wajib diisi (jam).")
     amount = _payment_int(payload, "amount", minimum=1)
+    if amount is None:
+        raise _invalid_parameter(
+            "Parameter 'amount' wajib diisi (nominal yang harus dibayar)."
+        )
     is_dp_raw = payload.get("is_dp", 0)
     if isinstance(is_dp_raw, bool):
         is_dp = 1 if is_dp_raw else 0
@@ -1613,42 +1628,24 @@ def _validate_payment_multiple(payload: dict[str, Any]) -> dict[str, Any]:
         if len(source_ref) > 120:
             raise _invalid_parameter("Parameter 'source_ref' maksimal 120 karakter.")
     amounts_raw = payload.get("amounts")
-    total_amount_raw = payload.get("total_amount")
-    if amounts_raw is not None and total_amount_raw is not None:
+    if amounts_raw is None:
         raise _invalid_parameter(
-            "Isi salah satu: 'amounts' atau 'total_amount'."
+            "Parameter 'amounts' wajib diisi (nominal per slot)."
         )
-    amounts: list[int] | None = None
-    if amounts_raw is not None:
-        if not isinstance(amounts_raw, list) or len(amounts_raw) != len(slots):
-            raise _invalid_parameter(
-                "Parameter 'amounts' harus sepanjang daftar slot."
-            )
-        for value in amounts_raw:
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, int)
-                or value < 1
-            ):
-                raise _invalid_parameter(
-                    "Parameter 'amounts' harus bilangan bulat >= 1."
-                )
-        amounts = list(amounts_raw)
-    elif total_amount_raw is not None:
+    if not isinstance(amounts_raw, list) or len(amounts_raw) != len(slots):
+        raise _invalid_parameter(
+            "Parameter 'amounts' harus sepanjang daftar slot."
+        )
+    for value in amounts_raw:
         if (
-            isinstance(total_amount_raw, bool)
-            or not isinstance(total_amount_raw, int)
-            or total_amount_raw < len(slots)
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value < 1
         ):
             raise _invalid_parameter(
-                "Parameter 'total_amount' minimal sama dengan jumlah slot."
+                "Parameter 'amounts' harus bilangan bulat >= 1."
             )
-        count = len(slots)
-        base = total_amount_raw // count
-        remainder = total_amount_raw - base * count
-        amounts = [base] * count
-        for index in range(remainder):
-            amounts[index] += 1
+    amounts = list(amounts_raw)
     return {
         "reservation_time_ids": slots,
         "expired_in": expired_in,
@@ -3485,40 +3482,6 @@ def create_app(
 
         amount = values["amount"]
         amount_source = "explicit"
-        if amount is None:
-            try:
-                async with request.app.state.ayo_sem:
-                    recommended = await db.run_blocking(
-                        _payment_recommended_blocking,
-                        app_cfg,
-                        values["reservation_time_id"],
-                        0,
-                    )
-            except AyoError as exc:
-                raise _payment_http_error(exc) from None
-            field_price = recommended.get("field_price")
-            price = (
-                field_price.get("price")
-                if isinstance(field_price, dict)
-                else None
-            )
-            if (
-                isinstance(price, bool)
-                or not isinstance(price, int)
-                or price <= 0
-            ):
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "code": "recommended_price_unavailable",
-                        "message": (
-                            "Harga rekomendasi AYO tidak tersedia; "
-                            "isi 'amount' secara eksplisit."
-                        ),
-                    },
-                )
-            amount = price
-            amount_source = "recommended"
 
         try:
             async with request.app.state.ayo_sem:
@@ -3651,6 +3614,7 @@ def create_app(
                 "reservation_time_ids": [
                     row["reservation_time_id"] for row in stored_slots
                 ],
+                "amounts": [row["amount"] for row in stored_slots],
                 "amount": existing["amount"],
                 "expired_in": existing["expired_in"],
                 "expired_date": _ayo_payment_time_to_venue(
@@ -3734,6 +3698,7 @@ def create_app(
             "is_multiple": True,
             "payment_link_id": payment_link_id,
             "reservation_time_ids": values["reservation_time_ids"],
+            "amounts": [item["amount"] for item in result["reservations"]],
             "amount": result["total_amount"],
             "amount_source": result["amount_source"],
             "expired_in": values["expired_in"],

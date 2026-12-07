@@ -61,6 +61,7 @@ bukan `session_duration`), `403 write_disabled`, `400 confirm_required`,
 ```json
 {
   "reservation_time_ids": [1295935, 1295936, 1295937],
+  "amounts": [150000, 150000, 200000],
   "expired_in": 24,
   "is_dp": 0,
   "payment_link_name": "ORDER-123",
@@ -71,17 +72,12 @@ bukan `session_duration`), `403 write_disabled`, `400 confirm_required`,
 
 - `reservation_time_ids` 2–20 slot, tidak boleh duplikat.
 - Satu link mencakup semua sesi; pelanggan bayar sekali.
-- **Nominal eksplisit**: kirim `total_amount` = **jumlah yang harus dibayar**
-  (dashboard yang menghitung) atau `amounts` per slot. Contoh:
-
-```json
-{ "total_amount": 275000, "confirm": true, "...": "..." }
-```
-
-- Layanan tidak perlu tahu komponen biaya; hanya total yang harus dibayar.
+- **`amounts` wajib**: nominal tiap slot, urut sama dengan `reservation_time_ids`.
+  Jumlah elemen harus sama dengan jumlah slot; tiap nilai >= 1.
+- Total link = jumlah seluruh `amounts` (layanan yang menghitung).
+- Sudah termasuk tambahan (raket/layanan) pada sesi terkait.
+- `total_amount` **tidak ada**; tidak ada pembagian rata.
 - AYO menerima nominal ≠ harga rekomendasi (teruji sandbox `1951513`).
-- Jika `total_amount` tidak dikirim, layanan memakai harga rekomendasi AYO
-  (cocok untuk booking lapangan biasa yang harganya sama).
 
 Respons `200`:
 
@@ -91,7 +87,8 @@ Respons `200`:
   "is_multiple": true,
   "payment_link_id": 1951511,
   "reservation_time_ids": [1295935, 1295936, 1295937],
-  "amount": 750000, "amount_source": "recommended",
+  "amounts": [150000, 150000, 200000],
+  "amount": 500000, "amount_source": "explicit",
   "expired_in": 24, "expired_date": "2026-12-08 00:43:59",
   "timezone": "Asia/Makassar",
   "payment_link_type": "Hanya Jadwal Ini", "status": "CREATED",
@@ -106,10 +103,12 @@ Respons `200`:
 ### `POST /payment-links` (bila hanya 1 sesi)
 
 ```json
-{ "reservation_time_id": 1295935, "expired_in": 24,
+{ "reservation_time_id": 1295935, "amount": 150000, "expired_in": 24,
   "is_dp": 0, "note": "opsional", "source_ref": "ORDER-123-LINK",
   "confirm": true }
 ```
+
+- `amount` wajib: jumlah yang harus dibayar untuk slot itu.
 
 ## 3. Baca daftar & status
 
@@ -183,7 +182,9 @@ Respons: `cancelled[]` (dengan `refund_amount`), `failed[]`,
 3. Cancel 1 slot (belum bayar) → link lama `CANCELLED`, link baru untuk 4 slot.
 4. Cancel 1 slot (sudah bayar) → tampilkan `refund_amount`; tidak auto-refund.
 5. Rentang 5 jam ditolak `422`; lima request satu jam diterima.
-6. Tidak ada `mobile_token` di dashboard; tidak ada `url`/`random_token` di log.
+6. Single tanpa `amount` → `422`; multiple tanpa `amounts` → `422`.
+7. `amounts` sama dengan total yang tampil; harga beda per sesi tidak dibagi rata.
+8. Tidak ada `mobile_token` di dashboard; tidak ada `url`/`random_token` di log.
 
 ## 7. Laporan
 

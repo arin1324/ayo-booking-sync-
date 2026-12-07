@@ -231,6 +231,7 @@ def _app(
 
 CREATE_BODY: dict[str, Any] = {
     "reservation_time_id": RESERVATION_TIME_ID,
+    "amount": 150000,
     "expired_in": 24,
     "is_dp": 0,
     "note": "Latihan",
@@ -367,7 +368,7 @@ def test_production_requires_allow_and_confirm_production(
     assert mock.requests == []
 
 
-def test_create_uses_recommended_price_by_default(make_config, mock, tmp_path):
+def test_create_uses_explicit_amount(make_config, mock, tmp_path):
     mock.set_responder(_responder())
     app = _app(make_config, mock, tmp_path)
     with TestClient(app) as client:
@@ -379,7 +380,7 @@ def test_create_uses_recommended_price_by_default(make_config, mock, tmp_path):
         assert body["payment_link_id"] == PAYMENT_LINK_ID
         assert body["reservation_time_id"] == RESERVATION_TIME_ID
         assert body["amount"] == 150000
-        assert body["amount_source"] == "recommended"
+        assert body["amount_source"] == "explicit"
         assert body["status"] == "CREATED"
         assert body["payment_link_type"] == "Hanya jadwal ini"
         assert body["timezone"] == "Asia/Makassar"
@@ -396,7 +397,7 @@ def test_create_uses_recommended_price_by_default(make_config, mock, tmp_path):
         # Audit menyimpan nilai mentah AYO (WIB).
         assert row["expired_date"] == "2026-12-06 15:48:48"
 
-    assert len([p for p in mock.requests if "recommended-price" in p]) == 1
+    assert not any("recommended-price" in p for p in mock.requests)
     creates = [p for p in mock.requests if "single-payment-link" in p]
     assert len(creates) == 1
     sent = json.loads(mock.last_body.decode("utf-8"))
@@ -407,6 +408,16 @@ def test_create_uses_recommended_price_by_default(make_config, mock, tmp_path):
     assert sent["payment_link_type"] == "Hanya jadwal ini"
     assert sent["venue_id"] == 3749
     assert sent["mobile_token"] == TOKEN
+
+
+def test_create_requires_amount(make_config, mock, tmp_path):
+    app = _app(make_config, mock, tmp_path)
+    body = {key: value for key, value in CREATE_BODY.items() if key != "amount"}
+    with TestClient(app) as client:
+        response = client.post("/payment-links", json=body, headers=HEADERS)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_parameter"
+    assert mock.requests == []
 
 
 def test_explicit_amount_skips_recommended(make_config, mock, tmp_path):
@@ -437,7 +448,7 @@ def test_source_ref_prevents_duplicate(make_config, mock, tmp_path):
         assert second.json()["payment_link_id"] == PAYMENT_LINK_ID
 
     assert len([p for p in mock.requests if "single-payment-link" in p]) == 1
-    assert len([p for p in mock.requests if "recommended-price" in p]) == 1
+    assert not any("recommended-price" in p for p in mock.requests)
 
 
 def test_pending_link_rejection_maps_to_409(make_config, mock, tmp_path):
@@ -568,6 +579,7 @@ def test_invalid_expired_in_rejected_without_calling_ayo(
 
 MULTIPLE_BODY: dict[str, Any] = {
     "reservation_time_ids": [RESERVATION_TIME_ID, 1295912],
+    "amounts": [150000, 150000],
     "expired_in": 24,
     "is_dp": 0,
     "payment_link_name": "Uji Multi",
@@ -628,6 +640,7 @@ def test_multiple_create_success(make_config, mock, tmp_path):
         assert body["payment_link_id"] == MULTIPLE_LINK_ID
         assert body["total_slots"] == 2
         assert body["amount"] == 300000
+        assert body["amounts"] == [150000, 150000]
         assert body["reservation_time_ids"] == [RESERVATION_TIME_ID, 1295912]
         assert body["payment_link_type"] == "Hanya Jadwal Ini"
         assert body["timezone"] == "Asia/Makassar"
@@ -668,7 +681,9 @@ def test_multiple_create_success(make_config, mock, tmp_path):
 
 
 def test_multiple_recommended_price_unavailable(make_config, mock, tmp_path):
-    mock.set_responder(_responder(recommended=_json(_recommended(price=0))))
+    mock.set_responder(
+        _responder(recommended=_json(_ok({"field_price": {}})))
+    )
     app = _app(make_config, mock, tmp_path)
     with TestClient(app) as client:
         response = client.post(
@@ -729,25 +744,22 @@ def test_multiple_explicit_amounts(make_config, mock, tmp_path):
     assert response.status_code == 200
     payload = response.json()
     assert payload["amount"] == 110000
+    assert payload["amounts"] == [50000, 60000]
     assert payload["amount_source"] == "explicit"
     sent = json.loads(mock.last_body.decode("utf-8"))
     assert [item["amount"] for item in sent["reservations"]] == [50000, 60000]
 
 
-def test_multiple_total_amount_distributed(make_config, mock, tmp_path):
-    mock.set_responder(_responder())
+def test_multiple_requires_amounts(make_config, mock, tmp_path):
     app = _app(make_config, mock, tmp_path)
-    body = {**MULTIPLE_BODY, "total_amount": 100000}
+    body = {key: value for key, value in MULTIPLE_BODY.items() if key != "amounts"}
     with TestClient(app) as client:
         response = client.post(
             "/payment-links/multiple", json=body, headers=HEADERS
         )
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["amount"] == 100000
-    assert payload["amount_source"] == "explicit"
-    sent = json.loads(mock.last_body.decode("utf-8"))
-    assert sum(item["amount"] for item in sent["reservations"]) == 100000
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_parameter"
+    assert mock.requests == []
 
 
 def test_multiple_amounts_length_mismatch(make_config, mock, tmp_path):
@@ -762,21 +774,9 @@ def test_multiple_amounts_length_mismatch(make_config, mock, tmp_path):
     assert mock.requests == []
 
 
-def test_multiple_amounts_and_total_conflict(make_config, mock, tmp_path):
+def test_multiple_amounts_must_be_positive(make_config, mock, tmp_path):
     app = _app(make_config, mock, tmp_path)
-    body = {**MULTIPLE_BODY, "amounts": [1000, 1000], "total_amount": 2000}
-    with TestClient(app) as client:
-        response = client.post(
-            "/payment-links/multiple", json=body, headers=HEADERS
-        )
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "invalid_parameter"
-    assert mock.requests == []
-
-
-def test_multiple_total_amount_too_small(make_config, mock, tmp_path):
-    app = _app(make_config, mock, tmp_path)
-    body = {**MULTIPLE_BODY, "total_amount": 1}
+    body = {**MULTIPLE_BODY, "amounts": [1000, 0]}
     with TestClient(app) as client:
         response = client.post(
             "/payment-links/multiple", json=body, headers=HEADERS
