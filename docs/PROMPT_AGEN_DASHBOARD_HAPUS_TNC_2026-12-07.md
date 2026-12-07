@@ -7,6 +7,18 @@ Latar: TNC venue sudah disetujui. AYO tetap memeriksa TNC saat create. Jadi
 dashboard tidak perlu memanggil endpoint TNC dan tidak boleh memblokir create
 berdasarkan nilainya.
 
+## Konflik file — wajib dibaca
+
+Pengecekan TNC bisa berada di `BuatReservasiForm.tsx`, dan file itu juga
+disentuh prompt **Form UI**.
+
+- **Jangan** menjalankan prompt ini bersamaan dengan prompt Form UI di working
+  tree yang sama.
+- Urutan yang benar: selesaikan **Form UI** dulu, lalu prompt ini oleh agen
+  yang sama; atau gabungkan keduanya dalam satu tugas berurutan.
+- Kalau memakai dua agen, pakai worktree/branch terpisah dan merge berurutan,
+  bukan bersamaan.
+
 ## Yang harus diubah
 
 1. Hapus pemanggilan `GET /payment-links/tnc` dari alur pembuatan payment link.

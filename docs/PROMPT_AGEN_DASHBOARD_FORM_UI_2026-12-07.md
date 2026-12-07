@@ -72,6 +72,9 @@ total dan tidak meminta operator mengetik harga.
 
 - Jangan mengubah endpoint, payload, `amount`/`amounts`, `order_ref`,
   `source_ref`, atau alur payment link.
+- Jangan mengubah pengecekan TNC pada tugas ini. TNC dihapus lewat prompt
+  terpisah (`PROMPT_AGEN_DASHBOARD_HAPUS_TNC_2026-12-07.md`) **setelah** tugas
+  ini selesai, oleh agen yang sama.
 - Jangan menambah input harga.
 - Jangan menampilkan `Rp0`, `NaN`, atau baris kosong.
 
