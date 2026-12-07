@@ -22,6 +22,9 @@ memastikan status pekerjaan selalu jelas.
    dan bukti (screenshot/log). Jangan klaim selesai tanpa bukti.
 7. Ragu atau menemukan perilaku tak terduga: berhenti dan bertanya; jangan
    menebak.
+8. Sebelum commit, jalankan `git diff --cached --name-status`. Commit hanya
+   bila isinya persis file tugas. Jika ada file lain ter-stage, **hentikan
+   dan laporkan**; jangan commit.
 ```
 
 ## Kenapa aturan ini ada

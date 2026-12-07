@@ -19,6 +19,9 @@ Reservasi**. Coaching terpisah.
    dan bukti (screenshot/log). Jangan klaim selesai tanpa bukti.
 7. Ragu atau menemukan perilaku tak terduga: berhenti dan bertanya; jangan
    menebak.
+8. Sebelum commit, jalankan `git diff --cached --name-status`. Commit hanya
+   bila isinya persis file tugas. Jika ada file lain ter-stage, **hentikan
+   dan laporkan**; jangan commit.
 
 ## 0. Ruang lingkup & aturan wajib
 
@@ -207,6 +210,8 @@ Batalkan:
    `GET /payment-links?start_date=<tanggal link dibuat>&end_date=<tanggal link dibuat>&status=all&limit=50`
    lalu cari `payment_link_id` yang sama.
    - Tanggal = **tanggal link dibuat**, bukan tanggal main.
+   - Link yang **baru dibuat pada request ini**: cari dengan tanggal **hari
+     ini (WITA) ±1 hari**.
    - Order lama tanpa `link_created_at`: pakai tanggal order (WITA) ±1 hari.
    - Belum ketemu → retry sekali (±1,5 detik), lalu tampilkan **Muat ulang**;
      jangan bilang "belum terbentuk" dan jangan create ulang.

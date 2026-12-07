@@ -19,6 +19,9 @@ AYO/AVM).
    dan bukti (screenshot/log). Jangan klaim selesai tanpa bukti.
 7. Ragu atau menemukan perilaku tak terduga: berhenti dan bertanya; jangan
    menebak.
+8. Sebelum commit, jalankan `git diff --cached --name-status`. Commit hanya
+   bila isinya persis file tugas. Jika ada file lain ter-stage, **hentikan
+   dan laporkan**; jangan commit.
 
 ## 0. Checkpoint sebelum mulai (wajib untuk repo dashboard ini)
 
@@ -117,6 +120,9 @@ Lalu cari item dengan `payment_link_id === <hasil create>`.
 Aturan tanggal:
 
 - Pakai **tanggal pembuatan link**, bukan tanggal sesi.
+- Link yang **baru dibuat pada request ini** dicari dengan tanggal **hari ini
+  (WITA) ±1 hari**, bukan tanggal order. Tanggal order hanya untuk link lama
+  yang belum punya `link_created_at`/URL tersimpan.
 - **Tidak wajib** menyimpan `link_created_at`. Bila order sudah punya kolom
   itu, boleh diisi dari `created_at` item daftar (sudah **WITA**; jangan
   konversi ulang). Pada tugas ini **jangan** membuat kolom/migrasi baru dan
@@ -216,8 +222,11 @@ Aturan label dan tombol:
 
 ### 3.7 Keamanan
 
-- `url` hanya di memori/state halaman. Jangan simpan ke database dashboard,
-  `localStorage`, log, atau report.
+- `url` **boleh** disimpan di kolom server-side yang sudah ada
+  (`schedule_order.payment_url`) karena endpoint QR membacanya. Jangan
+  mengubah `routes.py`/endpoint QR pada tugas ini.
+- Yang **dilarang**: menyimpan URL di browser (`localStorage`/`sessionStorage`),
+  log, report, atau menyimpan `random_token`.
 - Jangan log `random_token`, `phone`, atau header `X-API-Key`.
 - Jangan memanggil AYO langsung; semua lewat layanan.
 
