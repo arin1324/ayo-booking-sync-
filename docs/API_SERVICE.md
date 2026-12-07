@@ -1116,13 +1116,13 @@ panggilan langsung dashboard ke AYO.
 
 > **Wajib:** dashboard/aplikasi pemilik tidak boleh terhubung langsung ke AYO.
 > `mobile_token` AYO tidak boleh diberikan, disimpan, atau dipakai di
-> dashboard/browser. Cakupan hanya **single link**; multiple belum termasuk.
+> dashboard/browser. Cakupan: **single link** dan **multiple link**.
 
 Semua endpoint di bawah memakai `X-API-Key` dan host/token AVM internal.
-**Status uji:** mock **lulus**; **sandbox terbatas teruji** (6 Des 2026, venue
-`1330`): satu reservasi uji `1295913` berhasil dibuatkan satu link `1951500`
-dengan nominal dari `recommended-price`, status terbaca `PENDING`.
-**Production belum diuji.**
+**Status uji:** mock **lulus**; **sandbox teruji** (6–7 Des 2026, venue
+`1330`): single `1951500`; multiple `1951501`/`1951502`/`1951509`/`1951513`;
+alur order `UJI-ORDER-154352` (link `1951511` → cancel 1 slot → `CANCELLED`
+→ link baru `1951512`). **Production belum diuji.**
 
 > **Zona waktu:** field waktu yang berasal dari AYO (`transaction_date`,
 > `expired_date`, `created_at`) dikembalikan dalam **WITA** (zona venue,
@@ -1184,6 +1184,10 @@ Respons:
 Query: `reservation_time_id` (wajib), `is_recurring_schedule` (bawaan `0`).
 Respons memuat `field_price` (termasuk `price`, `field_id`, `date`,
 `start_time`, `end_time`) dan `add_on_prices`.
+
+Harga final slot = **`field_price.price`** (sudah termasuk pajak). Jangan
+menjumlahkan `price_before_tax` + `total_tax`. Harga khusus (per hari/jam) dan
+holiday sudah diterapkan AYO di nilai ini.
 
 #### `GET /payment-links/expiry-options` — masa berlaku
 
