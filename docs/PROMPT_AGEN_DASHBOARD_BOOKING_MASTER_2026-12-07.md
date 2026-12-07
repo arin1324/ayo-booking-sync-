@@ -52,6 +52,20 @@ Reservasi**. Coaching terpisah.
 - Contoh: tanggal yang semua booking-nya `removed_at` terisi → grid kosong,
   daftar aktif kosong; riwayat tetap bisa dibuka lewat toggle.
 
+### 2.2 Rekonsiliasi status order dengan AYO
+
+- Jangan hanya mengandalkan tombol Cancel dashboard. Pembatalan bisa dilakukan
+  di aplikasi AYO/AVM.
+- Saat membuka tab Booking (atau detail order), cek status sesi ke
+  `GET /schedule` (aktif) atau `GET /schedule?include_removed=true`.
+- Jika **semua sesi** sebuah order `removed`:
+  - status order = **Dibatalkan**,
+  - sembunyikan dari daftar aktif.
+- Berlaku juga untuk order lama tanpa `order_ref` dan untuk order yang dibuat
+  sebelum fitur `order_ref`.
+- Jangan menampilkan order sebagai aktif hanya karena baris lokalnya masih ada;
+  AYO adalah sumber kebenaran status booking.
+
 ## 3. Alur A — Tambah Reservasi (harga otomatis)
 
 ```
@@ -108,6 +122,9 @@ Jumlah sesi   5
 Total         Rp750.000
 ```
 
+- Total = **jumlah harga rekomendasi** tiap sesi.
+- Simpan total di order (mis. `schedule_order.total_price`).
+- Total harus tampil juga di daftar/detail, **walau belum ada payment link**.
 - Tidak ada daftar harga per sesi.
 - Tidak ada estimasi.
 - Tidak ada input/ubah harga.
@@ -158,6 +175,10 @@ Batalkan:
 ```
 
 - Tidak ada harga per sesi di detail; cukup **jumlah sesi** dan **total**.
+- Total di detail = total order (jumlah harga rekomendasi), bukan hanya amount
+  link.
+- TNC: sebelum membuat link, cek `GET /payment-links/tnc`. Jika
+  `approved: false`, jangan buat link; tampilkan pesan ke operator.
 - Saat detail pertama dibuka, segarkan status link **sekali**.
 - Untuk Online: bagian pembayaran read-only; tidak ada tombol kirim/batal.
 
@@ -229,6 +250,48 @@ Catatan:
 - `expired_in`: ambil pilihan dari `GET /payment-links/expiry-options`; jika
   tidak, pakai `24`.
 - Pastikan `GET /payment-links/tnc` → `approved: true` sebelum membuat link.
+- TNC tidak terbaca / gagal: **lanjutkan** create; AYO adalah penentu akhir.
+  Hanya `approved: false` yang memblokir.
+
+Bentuk respons yang bisa diandalkan (jangan menebak field lain):
+
+```json
+GET /payment-links/recommended-price?reservation_time_id=1295911
+{
+  "env": "sandbox",
+  "reservation_time_id": 1295911,
+  "timezone": "Asia/Makassar",
+  "field_price": {
+    "reservation_time_id": 1295911, "venue_id": 1330, "field_id": 1664,
+    "field_name": "Padel #1", "sport_name": "Padel",
+    "date": "2026-12-05", "start_time": "20:00:00", "end_time": "21:00:00",
+    "price": 150000, "price_before_tax": 150000, "total_tax": 0,
+    "is_recurring_schedule": 0, "multi_slot_price": 0, "total_slot": 1
+  },
+  "add_on_prices": []
+}
+```
+
+Harga final = `field_price.price` (sudah termasuk pajak). Jangan menjumlahkan
+`price_before_tax` + `total_tax`; pakai `price`.
+
+```json
+GET /payment-links/expiry-options
+{ "env": "sandbox", "timezone": "Asia/Makassar",
+  "options": [ {"id": 6, "name": "1 Jam", "value": 1}, ... ] }
+```
+
+Kirim `value` (jam), bukan `id`. Urutan sudah menaik.
+
+```json
+GET /payment-links/tnc
+{ "env": "sandbox", "timezone": "Asia/Makassar", "data": 1, "approved": true }
+```
+
+Create sukses (single) mengembalikan `saved`, `action`, `duplicate`,
+`payment_link_id`, `reservation_time_id`, `amount`, `amount_source`
+(`explicit`). Create **tidak** mengembalikan `url`; ambil dari
+`GET /payment-links` (rentang **tanggal pembuatan link**, mis. hari ini).
 
 Error penting: `409 slot_taken`, `422 invalid_parameter`,
 `422 recommended_price_unavailable`, `403 write_disabled`,
@@ -253,15 +316,19 @@ Error penting: `409 slot_taken`, `422 invalid_parameter`,
 2. Ringkasan menampilkan **jumlah sesi** dan **total**.
 3. Harga khusus (mis. Senin) dan harga holiday diterapkan pada total.
 4. Tidak ada input/ubah harga di form Booking.
-5. Booking: 5 sesi → 5 baris, `order_ref` sama, `source_ref` unik.
-6. Link: `amounts` = harga rekomendasi tiap sesi; total = jumlah `amounts`.
-7. Kirim Pembayaran: URL bisa disalin, WA, QR.
-8. Batalkan 1 sesi (belum bayar) → link lama `CANCELLED`, link baru untuk sisa.
-9. Batalkan 1 sesi (sudah bayar) → `refund_amount` tampil; tidak auto-refund.
-10. Order online: tanpa tombol kirim/batal; tetap tampil status.
-11. Tanggal yang semua booking-nya removed → grid dan daftar aktif kosong;
+5. Total tampil di daftar/detail walau belum ada payment link.
+6. TNC `approved: false` → link tidak dibuat + pesan ke operator.
+7. Booking: 5 sesi → 5 baris, `order_ref` sama, `source_ref` unik.
+8. Link: `amounts` = harga rekomendasi tiap sesi; total = jumlah `amounts`.
+9. Kirim Pembayaran: URL bisa disalin, WA, QR.
+10. Batalkan 1 sesi (belum bayar) → link lama `CANCELLED`, link baru untuk sisa.
+11. Batalkan 1 sesi (sudah bayar) → `refund_amount` tampil; tidak auto-refund.
+12. Order online: tanpa tombol kirim/batal; tetap tampil status.
+13. Tanggal yang semua booking-nya removed → grid dan daftar aktif kosong;
     toggle riwayat menampilkan yang dibatalkan.
-12. Tidak ada token AYO / `url` / `random_token` di log.
+14. Order yang dibatalkan **di luar dashboard** (AYO/AVM) ikut berstatus
+    Dibatalkan setelah rekonsiliasi.
+15. Tidak ada token AYO / `url` / `random_token` di log.
 
 ## 10. Laporan
 
