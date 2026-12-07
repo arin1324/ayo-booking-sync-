@@ -1,0 +1,263 @@
+# Prompt Agen Dashboard — Booking (Master)
+
+Dokumen ini **berdiri sendiri** dan menggantikan prompt booking/payment/harga
+yang terpisah. Fokus: halaman **Schedule → tab Booking** dan form **Tambah
+Reservasi**. Coaching terpisah.
+
+## 0. Ruang lingkup & aturan wajib
+
+- Semua lewat layanan `ayo-sync` (`X-API-Key`); **jangan** panggil AYO langsung.
+- Jangan simpan/terima `mobile_token`, `api_token`, `private_key` AYO.
+- Jangan log `url`, `random_token`, atau `phone`.
+- Operator **tidak mengetik harga**. Harga lapangan **tidak bisa diubah** di
+  Booking.
+- Harga memakai **harga rekomendasi AYO** per slot (dasar + khusus per jam/hari
+  + holiday + pajak).
+- Sandbox lebih dulu; production hanya setelah persetujuan pemilik.
+
+## 1. Istilah (untuk dipahami, jangan ditampilkan ke operator)
+
+| Istilah | Arti |
+|---|---|
+| `order_ref` | ID order (lokal) yang mengelompokkan beberapa sesi |
+| `order_detail_id` | ID satu slot; = `reservation_time_id` |
+| `amount` | Jumlah dibayar untuk **satu** slot (dipakai single link) |
+| `amounts` | Daftar jumlah per slot (dipakai multiple link) |
+| harga rekomendasi | Harga yang dihitung AYO untuk slot itu |
+
+`amount`/`amounts` **diisi otomatis dashboard**, bukan oleh operator.
+
+## 2. Sumber booking di tab Booking
+
+| Sumber | Penanda | Kirim pembayaran | Batalkan |
+|---|---|---|---|
+| Reservasi manual (dashboard) | `source=reservation` | Ya | Ya |
+| Order online (aplikasi AYO) | `source=order` | Tidak perlu (ditangani AYO) | **Tidak** — pelanggan membatalkan sendiri di AYO |
+
+- Tampilkan badge **Manual** / **Online**.
+- Kelompokkan per `order_ref` (accordion), bukan per jam.
+- Order online read-only: tanpa tombol kirim/batal.
+
+## 3. Alur A — Tambah Reservasi (harga otomatis)
+
+```
+1. Operator pilih lapangan + tanggal + jam
+2. (opsional) tampilkan estimasi read-only
+3. Simpan → buat booking satu per sesi
+4. Ambil harga rekomendasi tiap slot
+5. Tampilkan rincian harga + total (read-only)
+6. Buat link: amount/amounts = harga rekomendasi
+7. Tampilkan link/QR
+```
+
+### Langkah 2 — estimasi (opsional)
+
+- Jika dashboard punya data harga lapangan (`base_price`, `specific_prices`,
+  `holiday_prices` dari `GET /fields?detail=true`), tampilkan estimasi.
+- Jika tidak, tampilkan: *“Harga mengikuti tarif lapangan. Total muncul setelah
+  reservasi disimpan.”*
+
+Contoh estimasi:
+
+```
+Harga (estimasi)
+Sen 08:00–09:00   Rp150.000
+Sen 11:00–12:00   Rp150.000
+Total             Rp300.000
+```
+
+### Langkah 3 — buat booking
+
+Untuk tiap jam, satu request:
+
+```json
+POST /bookings
+{
+  "field_id": 1686,
+  "date": "2026-12-08",
+  "start_time": "08:00",
+  "end_time": "09:00",
+  "total_price": 0,
+  "user": { "name": "Nama Pemesan", "phone": "0812..." },
+  "order_ref": "ORDER-123",
+  "source_ref": "ORDER-123-S1",
+  "confirm": true
+}
+```
+
+- Satu request = satu sesi; durasi = `session_duration` (mis. 60 menit).
+- `order_ref` sama untuk semua sesi; `source_ref` unik per slot.
+- `total_price`: isi estimasi bila ada; jika tidak, `0` (harga final dari
+  rekomendasi).
+- Simpan `order_detail_id` tiap respons.
+
+### Langkah 4 — harga final
+
+Untuk tiap slot:
+
+```
+GET /payment-links/recommended-price?reservation_time_id=<order_detail_id>
+```
+
+Ambil `field_price.price`. Ini harga final slot itu (termasuk harga Senin,
+peak, holiday).
+
+### Langkah 5 — tampilkan (read-only)
+
+```
+Harga
+Sen 08:00–09:00   Rp150.000
+Sen 09:00–10:00   Rp150.000
+...
+Total             Rp750.000
+```
+
+Tidak ada input/ubah harga.
+
+### Langkah 6 — buat link
+
+- 1 sesi: `POST /payment-links` dengan **`amount`** = harga sesi.
+- >1 sesi: `POST /payment-links/multiple` dengan **`amounts`** = harga tiap
+  sesi, urut sama dengan `reservation_time_ids`.
+
+```json
+POST /payment-links/multiple
+{
+  "reservation_time_ids": [1295935, 1295936, 1295937],
+  "amounts": [150000, 150000, 200000],
+  "expired_in": 24,
+  "is_dp": 0,
+  "payment_link_name": "ORDER-123",
+  "source_ref": "ORDER-123-LINK",
+  "confirm": true
+}
+```
+
+- `amount`/`amounts` **wajib**; tidak ada `total_amount`.
+- Total link = jumlah `amounts` (layanan yang menghitung).
+- Tidak ada fallback harga rekomendasi di sisi layanan.
+
+## 4. Alur B — Detail booking
+
+Di tab Booking, klik baris order → buka **drawer/accordion**:
+
+```
+Detail ORDER-123
+Pelanggan: ...
+Sumber: Manual
+Sesi:
+  1. Padel #1 · 2026-12-08 08:00–09:00 · Rp150.000
+  2. Padel #1 · 2026-12-08 09:00–10:00 · Rp150.000
+  ...
+Pembayaran:
+  status: PENDING
+  kedaluwarsa: ... WITA
+  [Salin Link] [Kirim WhatsApp] [QR] [Buat Link Baru]
+Batalkan:
+  [Batalkan Sesi] [Batalkan Order]
+```
+
+- Saat detail pertama dibuka, segarkan status link **sekali**.
+- Untuk Online: bagian pembayaran read-only; tidak ada tombol kirim/batal.
+
+## 5. Alur C — Kirim pembayaran
+
+1. Jika belum ada link → buat (`amount`/`amounts` dari harga rekomendasi).
+2. Ambil `url`:
+   `GET /payment-links?start_date=<tanggal link dibuat>&end_date=<tanggal>`
+3. Tampilkan:
+   - **Salin Link** → clipboard
+   - **Kirim WhatsApp** → `wa.me/<nomor>?text=<url>`
+   - **QR** → QR dari URL
+4. Status `PENDING` → tombol **Kirim Ulang**.
+5. Status `FAILED`/`CANCELLED` → tombol **Buat Link Baru**.
+
+Catatan: filter daftar = **tanggal link dibuat**, bukan tanggal main.
+Timestamps `transaction_date`/`expired_date`/`created_at` sudah **WITA**;
+`updated_at` UTC.
+
+## 6. Alur D — Batalkan
+
+### Reservasi manual, satu sesi
+
+```json
+POST /bookings/{order_detail_id}/cancel
+{ "confirm": true }
+```
+
+Respons memuat `payment_link_id` dan `refund_amount`.
+
+- Belum bayar: link lama otomatis `CANCELLED`; buat link baru untuk sesi
+  tersisa dengan `amounts` baru (harga rekomendasi sesi aktif).
+- Sudah bayar: tampilkan `refund_amount`; refund **manual**, jangan otomatis.
+
+### Reservasi manual, satu order
+
+```json
+POST /bookings/cancel-order
+{ "order_ref": "ORDER-123", "confirm": true }
+```
+
+Respons: `cancelled[]`, `failed[]`, `cancelled_count`, `failed_count`,
+`refund_total`.
+
+### Order online
+
+- **Tidak ada tombol Batalkan.**
+- Pelanggan membatalkan sendiri di aplikasi AYO.
+- Dashboard hanya menampilkan status hasil sinkronisasi.
+
+## 7. Kontrak API ringkas
+
+Base URL `https://api.fitcitypadel.com`, header `X-API-Key`.
+
+| Endpoint | Fungsi |
+|---|---|
+| `POST /bookings` | Buat satu slot |
+| `POST /bookings/{order_detail_id}/cancel` | Batalkan satu slot |
+| `POST /bookings/cancel-order` | Batalkan beberapa slot satu order |
+| `GET /payment-links/recommended-price` | Harga final satu slot |
+| `POST /payment-links` | Single link (`amount` wajib) |
+| `POST /payment-links/multiple` | Multiple link (`amounts` wajib) |
+| `GET /payment-links` | Daftar link (ambil `url`, status) |
+| `GET /payment-links/expiry-options` | Pilihan `expired_in` (jam) |
+| `GET /payment-links/tnc` | Status TnC venue (pastikan disetujui) |
+
+Catatan:
+
+- `expired_in`: ambil pilihan dari `GET /payment-links/expiry-options`; jika
+  tidak, pakai `24`.
+- Pastikan `GET /payment-links/tnc` → `approved: true` sebelum membuat link.
+
+Error penting: `409 slot_taken`, `422 invalid_parameter`,
+`422 recommended_price_unavailable`, `403 write_disabled`,
+`400 confirm_required`, `409 payment_link_pending`.
+
+## 8. Tampilan yang benar (bahasa operator)
+
+- Hapus input “Harga per sesi (Rp)” dan catatan teknis.
+- Ganti dengan: *“Harga mengikuti tarif lapangan (termasuk harga khusus/hari
+  libur).”*
+- Perbaiki “5 tugas jam dipilih” → “5 jam dipilih”.
+- Ringkasan kanan (“Harga per sesi”, “Total”) terisi otomatis.
+- Jangan tampilkan istilah `amount`, `amounts`, `payment_link_id`,
+  `recommended-price`.
+
+## 9. Checklist verifikasi
+
+1. Pilih 5 jam dengan harga berbeda → rincian harga per sesi benar.
+2. Harga khusus (mis. Senin) dan harga holiday diterapkan.
+3. Tidak ada input/ubah harga di form Booking.
+4. Ringkasan kanan terisi.
+5. Booking: 5 sesi → 5 baris, `order_ref` sama, `source_ref` unik.
+6. Link: `amounts` = harga rekomendasi tiap sesi; total = jumlah `amounts`.
+7. Kirim Pembayaran: URL bisa disalin, WA, QR.
+8. Batalkan 1 sesi (belum bayar) → link lama `CANCELLED`, link baru untuk sisa.
+9. Batalkan 1 sesi (sudah bayar) → `refund_amount` tampil; tidak auto-refund.
+10. Order online: tanpa tombol kirim/batal; tetap tampil status.
+11. Tidak ada token AYO / `url` / `random_token` di log.
+
+## 10. Laporan
+
+Kirim: file/fungsi yang diubah, screenshot sebelum/sesudah, contoh
+`amount`/`amounts` yang dikirim, dan pertanyaan/hambatan.
