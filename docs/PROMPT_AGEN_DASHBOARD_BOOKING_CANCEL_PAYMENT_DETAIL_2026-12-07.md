@@ -19,10 +19,14 @@ langsung dan tidak menyimpan token AYO.
 
 | Sumber | Penanda | Bisa kirim link? | Bisa batalkan? |
 |---|---|---|---|
-| Reservasi manual | `source = reservation` | Ya | Ya |
-| Order online (aplikasi) | `source = order` | Tidak perlu (ditangani AYO) | **Tidak** lewat Open API |
+| Reservasi manual | `source = reservation` | Ya | Ya, dari dashboard |
+| Order online (aplikasi) | `source = order` | Tidak perlu (ditangani AYO) | **Tidak** — pelanggan AYO membatalkan sendiri di aplikasi AYO |
 
 Tampilkan badge **Manual** / **Online** di baris booking.
+
+> **Order online tidak memiliki tombol Batalkan di dashboard.** Jika pelanggan
+> membatalkan di AYO, status cukup tersinkron dan dashboard hanya menampilkan.
+> Jangan memanggil endpoint cancel untuk `source=order`.
 
 ## 2. Tampilan tab Booking
 
@@ -165,6 +169,13 @@ Respons: `cancelled[]`, `failed[]`, `cancelled_count`, `failed_count`,
 ### Batalkan Order
 
 `POST /bookings/cancel-order` dengan `order_ref`; tampilkan hasil per sesi.
+
+### Order online (aplikasi AYO)
+
+- **Tidak ada tombol Batalkan** di dashboard, baik per sesi maupun per order.
+- Pembatalan dilakukan **pelanggan sendiri di aplikasi AYO**.
+- Dashboard hanya menampilkan status hasil sinkronisasi (mis. batal).
+- Jangan memanggil endpoint cancel untuk `source=order`; AYO akan menolak.
 
 ## 6. Data yang perlu disiapkan dashboard
 
