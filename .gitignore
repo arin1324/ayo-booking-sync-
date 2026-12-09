@@ -38,3 +38,6 @@ __pycache__/
 
 # Tangkapan layar dashboard: memuat nama pelanggan (data pribadi) — jangan di-commit
 docs/dashboard/
+
+# HTML desain bersifat lokal — tidak di-push ke GitHub (keputusan pemilik, 2026-12-09)
+docs/**/*.html
