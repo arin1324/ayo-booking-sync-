@@ -25,6 +25,8 @@ __pycache__/
 .pytest_cache/
 .venv/
 *.egg-info/
+# home user layanan `ayo` ada di /opt/ayo-sync, jadi cache pip jatuh ke repo
+.cache/
 
 # Editor / OS
 .idea/
