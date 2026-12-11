@@ -592,7 +592,14 @@ muncul bila `AYO_EXPOSE_CUSTOMER_CONTACT=true`.
 
 Endpoint `/crm/*` disajikan dari database lokal dan **tidak** memanggil AYO.
 Kontrak lengkap (parameter, bentuk respons, definisi metrik) ada di
-`docs/API_CRM.md`. Ringkasnya:
+`docs/API_CRM.md`.
+
+> **Dibekukan 11 Desember 2026.** Pemilik memutuskan CRM dihitung di DB
+> dashboard. Endpoint ini dipertahankan sebagai legacy agar dashboard lama tidak
+> rusak, tetapi **tidak** menjadi sumber angka CRM baru. Kontrak kerja dashboard:
+> `docs/DASHBOARD_CRM.md`.
+
+Ringkasnya:
 
 - semua endpoint memakai `X-API-Key` dan dapat dimatikan dengan
   `CRM_ENABLED=false` (`403 feature_disabled`);

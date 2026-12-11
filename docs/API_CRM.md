@@ -10,6 +10,8 @@
 | Konsumen | Dashboard pemilik (aplikasi di server lain) |
 | Prasyarat | Baca §3 dan §8 sebelum memakai kontrak ini |
 
+> **Dibekukan 11 Desember 2026.** Pemilik memutuskan CRM dihitung di **DB dashboard**, bukan di API ini. Dokumen ini dipertahankan sebagai referensi P1/P2 yang sudah ada dan **bukan kontrak untuk fitur CRM baru**. Kontrak kerja dashboard ada di `docs/DASHBOARD_CRM.md`; keputusan ada di `docs/RANCANGAN_CRM.md` §18. Jangan menambah endpoint CRM baru di `ayo-sync` tanpa keputusan pemilik.
+
 Dokumen ini mendefinisikan bentuk request/response agar dashboard bisa dibangun paralel dengan backend. Angka pada contoh adalah **ilustrasi**, bukan data aktual.
 
 ---

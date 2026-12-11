@@ -16,6 +16,11 @@ Aturan environment di dokumen ini berlaku untuk **menu layanan internal**:
 Termasuk submenu, dropdown, filter, export, dan laporan di dalamnya. Semua wajib
 mengikuti `env` dari `GET /meta`.
 
+**Khusus CRM (keputusan 11 Desember 2026):** CRM dihitung dari **DB dashboard**,
+bukan dari `/crm/*`. Kontrak kerja, label cakupan, dan uji terima ada di
+`docs/DASHBOARD_CRM.md`. Endpoint `/crm/*` di `ayo-sync` dibekukan sebagai
+legacy; jangan memakainya untuk angka CRM baru.
+
 **Dikecualikan:** menu **Dashboard** dan **Analisis**. Keduanya adalah menu
 khusus yang mengambil data publik AYO untuk analisis. Jangan mengubah sumber
 data, filter env, atau alurnya berdasarkan dokumen ini. Menu itu juga tidak boleh
