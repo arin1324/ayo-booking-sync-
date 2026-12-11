@@ -194,7 +194,8 @@ class Config:
     # data milik venue ini; menambah venue lain nanti tidak mengubah kode.
     tenant_id: int = 1
     # Batas jumlah pekerja threadpool untuk endpoint sinkron (SQLite baca).
-    api_threads: int = 16
+    # Koneksi SQLite dibuat per-thread, jadi naikkan hanya bila CPU menganggur.
+    api_threads: int = 24
     # Berkas master key untuk enkripsi kredensial per-tenant (Langkah 2b).
     # Hanya path, bukan rahasia; nilainya dibaca modul ``secretbox``.
     master_key_file: str = "/etc/ayo-sync/master.key"
@@ -524,7 +525,7 @@ def load_config(
     tenant_id = _as_int(e, "AYO_TENANT_ID", 1)
     if tenant_id < 1:
         raise ConfigError("AYO_TENANT_ID minimal 1.")
-    api_threads = _as_int(e, "AYO_API_THREADS", 16)
+    api_threads = _as_int(e, "AYO_API_THREADS", 24)
     if api_threads < 1:
         raise ConfigError("AYO_API_THREADS minimal 1.")
     master_key_file = (

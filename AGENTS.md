@@ -6,7 +6,7 @@ Urutan baca: `AGENTS.md` (file ini) → `PRD.md` (apa dan kenapa) → `SPECS.md`
 Jika isi tiga file bertentangan, yang berlaku: AGENTS.md (aturan keselamatan) > SPECS.md > PRD.md.
 Jika ragu, tanya pemilik. Jangan menebak, terutama untuk hal yang menyangkut data pelanggan, rahasia, atau server.
 
-Versi: 1.7 (7 Desember 2026) — jam ketersediaan memakai jadwal operasional venue (`operation-times`) per hari sebagai acuan, `fields.open_time/close_time` hanya fallback (SPECS §6.6); payment link: mock + sandbox; timestamp WIB→WITA; expiry link `FAILED` tetapi reservasi tetap aktif.
+Versi: 1.8 (12 Desember 2026) — layanan pindah ke VPS baru (`191.222.33.85`, 4 vCPU / 5,8 GB RAM, dipakai bersama aplikasi lain); tuning mesin (uvloop + httptools, cache SQLite, threadpool API 24) dengan **satu worker** dan batas 3 request ke AYO tetap; sisanya seperti 1.7: jam ketersediaan dari `operation-times`, payment link mock + sandbox, timestamp WIB→WITA, expiry link `FAILED` tetapi reservasi tetap aktif.
 
 ---
 
@@ -37,8 +37,8 @@ Data venue (bukan rahasia, tetapi jangan dipakai di luar proyek ini):
 
 ## 2. Lingkungan
 
-- VPS Ubuntu Server, **1 GB RAM, 1 vCPU**. Total pemakaian RAM layanan (aplikasi + Caddy) harus tetap di bawah sekitar 200 MB.
-- Stack (keputusan awal, lihat SPECS §1): Python 3.12, FastAPI, uvicorn (satu proses, satu worker), httpx, SQLite mode WAL, Caddy (HTTPS), systemd.
+- VPS Ubuntu Server. Server produksi saat ini: **4 vCPU, 5,8 GB RAM** (migrasi 12 Des 2026; server lama 1 GB / 1 vCPU). VPS ini **dipakai bersama aplikasi lain**, jadi pemakaian sumber daya layanan ini harus tetap dijaga: pemakaian normal ±100–150 MB dan dibatasi plafon systemd `MemoryMax=512M`. Jangan menaikkan plafon, jumlah worker, atau cache SQLite tanpa persetujuan pemilik.
+- Stack (keputusan awal, lihat SPECS §1): Python 3.12, FastAPI, uvicorn (satu proses, satu worker), httpx, SQLite mode WAL, Caddy (HTTPS), systemd. Runtime memakai `uvloop` + `httptools` (kecepatan HTTP), bukan worker tambahan.
 - Jangan memasang Docker, PostgreSQL, Redis, atau layanan berat lain tanpa persetujuan pemilik.
 - Aplikasi pemilik berjalan di server lain dan hanya berinteraksi lewat REST API layanan ini. Jangan membuka akses database langsung.
 

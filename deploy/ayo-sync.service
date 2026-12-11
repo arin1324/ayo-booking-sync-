@@ -8,7 +8,7 @@ User=ayo
 Group=ayo
 WorkingDirectory=/opt/ayo-sync
 EnvironmentFile=/etc/ayo-sync/env
-ExecStart=/opt/ayo-sync/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+ExecStart=/opt/ayo-sync/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --loop uvloop --http httptools
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
@@ -16,7 +16,9 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/var/lib/ayo-sync
-MemoryMax=300M
+# Plafon memori: menahan lonjakan dan melindungi aplikasi lain di VPS yang
+# sama. Pemakaian normal ±100-150 MB, jadi 512M memberi ruang tanpa boros.
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target

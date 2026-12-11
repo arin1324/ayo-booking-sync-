@@ -23,12 +23,13 @@ Keputusan awal (lihat PRD OD-1; ubah hanya atas persetujuan pemilik):
 |---|---|---|
 | Bahasa | Python 3.12 | Bawaan Ubuntu 24.04 |
 | Web | FastAPI + uvicorn, **satu worker** | Dokumentasi otomatis (`/docs`, `/openapi.json`) dimatikan di produksi |
+| Runtime HTTP | `uvloop` + `httptools` (dipin di `requirements.txt`) | Parser/loop C menggantikan asyncio+h11; tetap satu proses |
 | HTTP client | httpx (`AsyncClient`, reuse koneksi) | Logger httpx/httpcore wajib WARNING+ (URL memuat token) |
 | Database | SQLite (stdlib `sqlite3`), mode WAL | Satu penulis di dalam proses; akses lewat `asyncio.to_thread` atau fungsi sinkron dalam threadpool |
 | Proxy | Caddy | TLS otomatis; aplikasi hanya bind `127.0.0.1` |
 | Proses | systemd | `Restart=always` |
 
-Alasan **satu proses**: scheduler latar belakang dan permintaan `/schedule/availability` berbagi state (kunci per tanggal, `last_ok_at`, pembagian pengambilan). Banyak worker akan merusak itu dan tidak menambah kecepatan di 1 vCPU.
+Alasan **satu proses**: scheduler latar belakang dan permintaan `/schedule/availability` berbagi state (kunci per tanggal, `last_ok_at`, pembagian pengambilan). Worker tambahan akan merusak itu (polling AYO ganda). Kecepatan ditambah lewat `uvloop`/`httptools` dan threadpool SQLite (`AYO_API_THREADS`), bukan jumlah worker.
 
 Seluruh logika memakai `clock.now()` (waktu UTC, dapat diganti saat test) dan `clock.venue_now()` (waktu lokal venue memakai `AYO_TZ`).
 
@@ -511,7 +512,7 @@ layanan: `docs/API_SERVICE.md` §5.5.
 
 ## 4. Model data (SQLite)
 
-Pragma saat membuka koneksi: `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=30000`, `foreign_keys=ON`.
+Pragma saat membuka koneksi: `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=30000`, `foreign_keys=ON`, `cache_size=-4096` (±4 MB per koneksi; koneksi dibuat per-thread dan VPS dipakai bersama aplikasi lain), `mmap_size=67108864` (64 MB, page cache berkas oleh OS), `temp_store=MEMORY`.
 
 ```sql
 CREATE TABLE IF NOT EXISTS fields (
@@ -1372,7 +1373,7 @@ User=ayo
 Group=ayo
 WorkingDirectory=/opt/ayo-sync
 EnvironmentFile=/etc/ayo-sync/env
-ExecStart=/opt/ayo-sync/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+ExecStart=/opt/ayo-sync/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --loop uvloop --http httptools
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
@@ -1380,7 +1381,7 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/var/lib/ayo-sync
-MemoryMax=300M
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target
@@ -1430,7 +1431,7 @@ Cron `/etc/cron.d/ayo-sync-backup` (butuh paket `sqlite3`; instalasi paket butuh
   `ERROR auth state=auth_failed reason=token_rejected`
 - Perintah pemeriksaan: `systemctl status ayo-sync`, `journalctl -u ayo-sync -n 100`, `curl -s https://api.fitcitypadel.com/health`.
 - Pemantauan eksternal (sebaiknya): layanan uptime gratis yang memanggil `/health` dan memberi tahu pemilik bila `status` bukan `ok` atau tidak ada respons.
-- Pemakaian memori diperiksa saat M5 (`systemctl status` atau `ps`), target ≤ ~200 MB total.
+- Pemakaian memori diperiksa saat M5 (`systemctl status` atau `ps`), target ≤ ~200 MB total pada pemakaian normal (plafon systemd `MemoryMax=512M`; VPS dipakai bersama aplikasi lain).
 
 ## 11. Pengujian dan kriteria penerimaan
 
@@ -1488,7 +1489,7 @@ Kriteria penerimaan per milestone:
 - **M0**: user `ayo` dan direktori ada dengan izin benar; virtualenv jalan; Caddy terpasang; firewall aktif tanpa memutus SSH.
 - **M1 sampai M4**: seluruh test pada tabel untuk milestone itu lulus; tidak ada test lama yang rusak.
 - **M2 tambahan**: satu putaran `python -m app.sync --once` terhadap AYO asli (atas persetujuan pemilik) berhasil; hasilnya dilaporkan, termasuk status booking yang terlihat.
-- **M5**: layanan hidup otomatis setelah `reboot`; `https://api.fitcitypadel.com/health` merespons; backup pertama terbentuk; uji 20 pemanggil bersamaan `/schedule/availability` memenuhi NFR-3; RAM total ≤ ~200 MB; token uji tidak ada di `journalctl`; T40 lulus.
+- **M5**: layanan hidup otomatis setelah `reboot`; `https://api.fitcitypadel.com/health` merespons; backup pertama terbentuk; uji 20 pemanggil bersamaan `/schedule/availability` memenuhi NFR-3; RAM total ≤ ~200 MB (plafon `MemoryMax=512M`); token uji tidak ada di `journalctl`; T40 lulus.
 - **M6** (hanya setelah OD-9 dan OD-10 terjawab): T23 sampai T31 lulus; satu sinkronisasi penuh terhadap AYO asli atas persetujuan pemilik, dengan jumlah pelanggan tersimpan mendekati `total` dari AYO; batas `limit` yang diterima AYO dicatat (OD-11); `/health.customers` sehat; tidak ada data pribadi di `journalctl`.
 - **M8**: T34 sampai T39 lulus; uji terkontrol di **sandbox AYO** (satu update no-op dan satu create lapangan uji, atas persetujuan pemilik) berhasil; production hanya setelah OD-12 disetujui; token AVM tidak ada di `journalctl`.
 - **M9**: T41 sampai T44 lulus; **uji sandbox terbatas selesai** 6 Des 2026 (satu reservasi uji `1295913` + satu single link `1951500`, status `PENDING`); `reservation_time_id` terverifikasi dengan bukti; production hanya setelah OD-13 dijelaskan dan disetujui; token/URL/random_token tidak ada di `journalctl`.

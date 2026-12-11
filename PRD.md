@@ -85,7 +85,7 @@ Prioritas: **P0** wajib, **P1** penting, **P2** opsional.
 
 | ID | Kebutuhan |
 |---|---|
-| NFR-1 Sumber daya | Berjalan di VPS 1 GB RAM / 1 vCPU. Total RAM aplikasi + proxy sekitar 200 MB atau kurang. Satu proses aplikasi. |
+| NFR-1 Sumber daya | Berjalan di VPS (produksi sejak 12 Des 2026: 4 vCPU / 5,8 GB RAM, dipakai bersama aplikasi lain). Total RAM aplikasi + proxy ~200 MB atau kurang pada pemakaian normal, dibatasi plafon systemd `MemoryMax=512M`. Satu proses aplikasi. |
 | NFR-2 Kesegaran | Perubahan pada tanggal hari ini dan besok terlihat di API dalam 2 menit (saat token valid). Tanggal jauh paling lama 1 jam. |
 | NFR-3 Kinerja | `GET /schedule/availability` p95 ≤ 300 ms jika data masih segar; ≤ 6 detik jika memicu pengambilan ulang. |
 | NFR-4 Ketahanan | Gangguan AYO atau jaringan tidak menghapus data dan tidak menjatuhkan API. Layanan hidup kembali otomatis setelah restart server. |
@@ -183,7 +183,7 @@ Catatan keputusan (6 Des 2026, payment link):
 - Perubahan booking hari ini dan besok muncul di `/changes` dalam 2 menit (p95).
 - `/schedule/availability` memenuhi NFR-3 pada uji 20 pemanggil bersamaan, dan hanya menghasilkan 1 request ke AYO per tanggal per jendela 30 detik.
 - Layanan pulih otomatis setelah reboot dan setelah penggantian token, tanpa intervensi kode.
-- RAM total layanan ≤ sekitar 200 MB pada pemakaian normal.
+- RAM total layanan ≤ sekitar 200 MB pada pemakaian normal (plafon `MemoryMax=512M`; VPS dipakai bersama aplikasi lain).
 
 ## 11. Glosarium
 

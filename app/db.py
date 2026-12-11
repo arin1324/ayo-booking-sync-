@@ -437,6 +437,14 @@ def connect(path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA busy_timeout=30000")
     conn.execute("PRAGMA foreign_keys=ON")
+    # Tuning mesin (server 4 vCPU / RAM longgar, 12 Des 2026). Nilai dijaga
+    # hemat karena VPS ini dipakai bersama aplikasi lain:
+    # - cache_size per KONEKSI dan koneksi itu per-thread, jadi jangan besar;
+    # - mmap_size adalah page cache berkas oleh OS (bisa dibuang OS kapan saja),
+    #   jadi aman dipakai lebih besar.
+    conn.execute("PRAGMA cache_size=-4096")  # ±4 MB page cache per koneksi
+    conn.execute("PRAGMA mmap_size=67108864")  # 64 MB memory-map baca
+    conn.execute("PRAGMA temp_store=MEMORY")  # tabel sementara di RAM
     return conn
 
 
