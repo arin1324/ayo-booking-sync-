@@ -364,22 +364,37 @@ class AvailabilityService:
                 return True, False
             return False, self._maybe_fetch(now, row)
 
-        fresh, want_fetch = await db.run_blocking(_plan, lock=self.db_lock)
-        if fresh:
-            return CACHE
-        if not want_fetch or self.coordinator is None:
-            return STALE
-
-        emit_events = (
-            await db.run_blocking(
-                db.get_state,
-                self.conn,
-                "baseline_done",
-                tenant_id=self.cfg.tenant_id,
-                lock=self.db_lock,
+        coordinator = self.coordinator
+        if coordinator is None:
+            fresh, _want_fetch = await db.run_blocking(
+                _plan, lock=self.db_lock
             )
-        ) == "1"
-        task = self.coordinator.start(date, emit_events=emit_events)
+            return CACHE if fresh else STALE
+
+        # Pemeriksaan kesegaran dan ``start`` harus berada di kunci per
+        # tanggal yang sama dengan ``fetch``. Bila tidak, fetch pertama bisa
+        # selesai sebelum pemanggil lain memanggil ``start``, lalu pemanggil
+        # itu memulai fetch kedua untuk tanggal yang sama.
+        async with coordinator.date_lock(date):
+            fresh, want_fetch = await db.run_blocking(
+                _plan, lock=self.db_lock
+            )
+            if fresh:
+                return CACHE
+            if not want_fetch:
+                return STALE
+
+            emit_events = (
+                await db.run_blocking(
+                    db.get_state,
+                    self.conn,
+                    "baseline_done",
+                    tenant_id=self.cfg.tenant_id,
+                    lock=self.db_lock,
+                )
+            ) == "1"
+            task = coordinator.start(date, emit_events=emit_events)
+
         try:
             await asyncio.wait_for(
                 asyncio.shield(task), timeout=self.cfg.avail_fetch_timeout

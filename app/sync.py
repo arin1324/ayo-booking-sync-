@@ -460,6 +460,16 @@ class FetchCoordinator:
             lock = self._locks[date] = asyncio.Lock()
         return lock
 
+    def date_lock(self, date: str) -> asyncio.Lock:
+        """Kunci per tanggal yang juga dipegang ``fetch``.
+
+        Pemanggil yang perlu memeriksa kesegaran lalu memulai fetch secara
+        atomik memakai kunci ini. Tanpa itu, fetch pertama bisa selesai di
+        antara pemeriksaan dan ``start`` sehingga muncul fetch kedua untuk
+        tanggal yang sama.
+        """
+        return self._lock(date)
+
     async def fetch(self, date: str, *, emit_events: bool) -> dict[str, int]:
         """Ambil satu tanggal dengan kunci per tanggal dan semaphore global."""
         start = time.perf_counter()
