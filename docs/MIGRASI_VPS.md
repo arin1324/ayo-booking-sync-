@@ -214,7 +214,15 @@ Dari VPS baru:
 sudo install -d -m 700 /root/migrasi
 sudo rsync -a root@VPS_LAMA:/var/backups/ayo-sync/migrasi-bookings.db /root/migrasi/bookings.db
 sudo rsync -a root@VPS_LAMA:/var/backups/ayo-sync/migrasi-sandbox.db /root/migrasi/sandbox.db 2>/dev/null || true
-sudo rsync -a root@VPS_LAMA:/etc/ayo-sync/ /etc/ayo-sync/
+
+# Hanya berkas aktif. JANGAN salin env.bak-*, env.save*, atau *.bak:
+# itu salinan lama yang memuat rahasia usang.
+sudo rsync -a \
+  root@VPS_LAMA:/etc/ayo-sync/env \
+  root@VPS_LAMA:/etc/ayo-sync/mobile_token \
+  root@VPS_LAMA:/etc/ayo-sync/master.key \
+  /etc/ayo-sync/
+sudo rsync -a root@VPS_LAMA:/etc/ayo-sync/avm_mobile_token.sandbox /etc/ayo-sync/ 2>/dev/null || true
 ```
 
 Perbaiki kepemilikan dan izin:
