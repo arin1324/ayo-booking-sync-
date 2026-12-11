@@ -87,7 +87,7 @@ Prioritas: **P0** wajib, **P1** penting, **P2** opsional.
 |---|---|
 | NFR-1 Sumber daya | Berjalan di VPS (produksi sejak 12 Des 2026: 4 vCPU / 5,8 GB RAM, dipakai bersama aplikasi lain). Total RAM aplikasi + proxy ~200 MB atau kurang pada pemakaian normal, dibatasi plafon systemd `MemoryMax=512M`. Satu proses aplikasi. |
 | NFR-2 Kesegaran | Perubahan pada tanggal hari ini dan besok terlihat di API dalam 2 menit (saat token valid). Tanggal jauh paling lama 1 jam. |
-| NFR-3 Kinerja | `GET /schedule/availability` p95 ≤ 300 ms jika data masih segar; ≤ 6 detik jika memicu pengambilan ulang. |
+| NFR-3 Kinerja | `GET /schedule/availability` p95 ≤ 300 ms (bawaan: jawaban dari cache, tidak menunggu AYO). Pemanggilan dengan `refresh=true` (minta data live) boleh menunggu sampai `AVAIL_FETCH_TIMEOUT` (≤ 6 detik). |
 | NFR-4 Ketahanan | Gangguan AYO atau jaringan tidak menghapus data dan tidak menjatuhkan API. Layanan hidup kembali otomatis setelah restart server. |
 | NFR-5 Beban ke AYO | Latar belakang ≈ 2 request per menit. Pengambilan ulang saat dicek maksimal satu per tanggal per 30 detik. Maksimal 3 request bersamaan. |
 | NFR-6 Keamanan | HTTPS, kunci API acak panjang, rahasia di luar kode dan log, hanya port 22/80/443 terbuka, API bind ke localhost di belakang proxy. |
@@ -181,7 +181,7 @@ Catatan keputusan (6 Des 2026, payment link):
 
 - Pada pengecekan sampel, tidak ada kasus "tersedia" untuk slot yang sudah terlihat terisi di AYO lebih dari 1 menit sebelumnya (hari ini dan besok).
 - Perubahan booking hari ini dan besok muncul di `/changes` dalam 2 menit (p95).
-- `/schedule/availability` memenuhi NFR-3 pada uji 20 pemanggil bersamaan, dan hanya menghasilkan 1 request ke AYO per tanggal per jendela 30 detik.
+- `/schedule/availability` memenuhi NFR-3 pada uji 20 pemanggil bersamaan, dan hanya menghasilkan 1 request ke AYO per tanggal (koalesensi). Data basi dijawab seketika dari cache dan disegarkan di belakang; kesegaran dijaga polling latar (hari ini/besok 60 detik).
 - Layanan pulih otomatis setelah reboot dan setelah penggantian token, tanpa intervensi kode.
 - RAM total layanan ≤ sekitar 200 MB pada pemakaian normal (plafon `MemoryMax=512M`; VPS dipakai bersama aplikasi lain).
 

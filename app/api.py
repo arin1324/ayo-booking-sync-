@@ -3898,13 +3898,16 @@ def create_app(
         time: str = Query(...),
         duration: int | None = Query(default=None, ge=15, le=480),
         field_id: list[int] | None = Query(default=None),
+        refresh: bool = Query(default=False),
     ) -> Any:
         avail: AvailabilityService = request.app.state.avail
         day = _parse_date(date, "date")
         _validate_time(time)
         _validate_window(day, request)
 
-        source = await avail.ensure_fresh(day.isoformat())
+        # ``refresh=true`` menunggu pengambilan AYO (data live); bawaan
+        # menjawab dari cache dan menyegarkan di belakang (SPECS §6.5).
+        source = await avail.ensure_fresh(day.isoformat(), force=refresh)
         now = clock.now()
 
         def _work() -> tuple[int | None, list[dict[str, object]], int]:
@@ -3931,12 +3934,14 @@ def create_app(
         date: str = Query(...),
         duration: int | None = Query(default=None, ge=15, le=480),
         field_id: list[int] | None = Query(default=None),
+        refresh: bool = Query(default=False),
     ) -> Any:
         avail: AvailabilityService = request.app.state.avail
         day = _parse_date(date, "date")
         _validate_window(day, request)
 
-        source = await avail.ensure_fresh(day.isoformat())
+        # Lihat catatan di ``/schedule/availability``.
+        source = await avail.ensure_fresh(day.isoformat(), force=refresh)
         now = clock.now()
 
         def _work() -> tuple[int | None, list[dict[str, object]]]:

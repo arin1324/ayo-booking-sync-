@@ -349,24 +349,33 @@ class AvailabilityService:
                 return False
         return True
 
-    async def ensure_fresh(self, date: str) -> str:
-        """Pastikan data ``date`` segar. Mengembalikan ``live``/``cache``/``stale``."""
+    async def ensure_fresh(self, date: str, *, force: bool = False) -> str:
+        """Pastikan data ``date`` segar. Mengembalikan ``live``/``cache``/``stale``.
+
+        Bila data tersimpan sudah ada tetapi lebih tua dari ``AVAIL_MAX_AGE``,
+        permintaan **tidak** ditahan: dijawab segera sebagai ``"stale"`` sambil
+        penyegaran berjalan di belakang (stale-while-revalidate, SPECS §6.5).
+        Pengecualian — pemanggil menunggu hasil pengambilan bila:
+
+        - ``force=True`` (dashboard minta data live, mis. tombol muat ulang), atau
+        - tanggal itu belum punya data sama sekali (``last_ok_at`` kosong).
+        """
         now = clock.now()
 
-        def _plan() -> tuple[bool, bool]:
+        def _plan() -> tuple[bool, bool, bool]:
             row = self._sync_row(date)
             last_ok = _parse_ts(row["last_ok_at"]) if row is not None else None
-            fresh = (
-                last_ok is not None
-                and (now - last_ok).total_seconds() <= self.cfg.avail_max_age
+            has_data = last_ok is not None
+            fresh = has_data and (
+                (now - last_ok).total_seconds() <= self.cfg.avail_max_age
             )
             if fresh:
-                return True, False
-            return False, self._maybe_fetch(now, row)
+                return True, False, has_data
+            return False, self._maybe_fetch(now, row), has_data
 
         coordinator = self.coordinator
         if coordinator is None:
-            fresh, _want_fetch = await db.run_blocking(
+            fresh, _want_fetch, _has_data = await db.run_blocking(
                 _plan, lock=self.db_lock
             )
             return CACHE if fresh else STALE
@@ -376,10 +385,10 @@ class AvailabilityService:
         # selesai sebelum pemanggil lain memanggil ``start``, lalu pemanggil
         # itu memulai fetch kedua untuk tanggal yang sama.
         async with coordinator.date_lock(date):
-            fresh, want_fetch = await db.run_blocking(
+            fresh, want_fetch, has_data = await db.run_blocking(
                 _plan, lock=self.db_lock
             )
-            if fresh:
+            if fresh and not force:
                 return CACHE
             if not want_fetch:
                 return STALE
@@ -393,6 +402,10 @@ class AvailabilityService:
                     lock=self.db_lock,
                 )
             ) == "1"
+            if has_data and not force:
+                # Data lama tetap dipakai; penyegaran tidak menahan pemanggil.
+                coordinator.start_background(date, emit_events=emit_events)
+                return STALE
             task = coordinator.start(date, emit_events=emit_events)
 
         try:

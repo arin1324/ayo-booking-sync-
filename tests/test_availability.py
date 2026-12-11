@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
@@ -185,9 +186,13 @@ def test_t15_coalescing_single_request(tmp_path, make_config):
 
         async def scenario():
             try:
-                return await asyncio.gather(
+                results = await asyncio.gather(
                     *[service.ensure_fresh(TODAY) for _ in range(20)]
                 )
+                # stale-while-revalidate: 20 pemanggil dijawab segera, lalu
+                # penyegaran berjalan satu kali di belakang.
+                await coordinator.wait_in_flight(TODAY)
+                return results
             finally:
                 await client.aclose()
 
@@ -195,7 +200,103 @@ def test_t15_coalescing_single_request(tmp_path, make_config):
         conn.close()
 
     assert len(mock.requests) == 1
-    assert all(result == "live" for result in results)
+    assert all(result == "stale" for result in results)
+
+
+def test_t15b_stale_answer_not_blocked_by_slow_fetch(tmp_path, make_config):
+    """Data ada tetapi basi: jawaban tidak menunggu pengambilan AYO."""
+    with MockAyo() as mock:
+
+        def slow_responder(_path: str) -> tuple[int, bytes, str]:
+            time.sleep(0.4)
+            return (200, json.dumps(EMPTY_OK).encode("utf-8"), "application/json")
+
+        mock.set_responder(slow_responder)
+        db_path = tmp_path / "nonblock.db"
+        _seed_day(str(db_path), bookings=[("08:00", "09:00", "FINISHED")])
+        _mark_fresh(str(db_path), age_seconds=10_000)
+        cfg = make_config(mock, db_path=str(db_path))
+        clock.set_now_fn(lambda: NOW)
+
+        conn = db.connect(str(db_path))
+        db.init_schema(conn)
+        client = _client(cfg, mock)
+        coordinator = FetchCoordinator(conn, client, cfg)
+        service = AvailabilityService(conn, cfg, coordinator=coordinator)
+
+        async def scenario() -> tuple[str, float]:
+            try:
+                started = time.perf_counter()
+                source = await service.ensure_fresh(TODAY)
+                elapsed = time.perf_counter() - started
+                await coordinator.wait_in_flight(TODAY, timeout=5)
+                return source, elapsed
+            finally:
+                await client.aclose()
+
+        source, elapsed = asyncio.run(scenario())
+        conn.close()
+
+    assert source == "stale"
+    assert elapsed < 0.2  # tidak menunggu fetch 0,4 detik
+    assert len(mock.requests) == 1
+
+
+def test_t15c_no_data_menunggu_pengambilan_pertama(tmp_path, make_config):
+    """Tanggal yang belum pernah diambil tetap ditunggu sampai ada data."""
+    with MockAyo() as mock:
+        mock.set_json(EMPTY_OK)
+        db_path = tmp_path / "cold.db"
+        _seed_day(str(db_path))  # tanpa baris date_sync -> belum punya data
+        cfg = make_config(mock, db_path=str(db_path))
+        clock.set_now_fn(lambda: NOW)
+
+        conn = db.connect(str(db_path))
+        db.init_schema(conn)
+        client = _client(cfg, mock)
+        coordinator = FetchCoordinator(conn, client, cfg)
+        service = AvailabilityService(conn, cfg, coordinator=coordinator)
+
+        async def scenario() -> str:
+            try:
+                return await service.ensure_fresh(TODAY)
+            finally:
+                await client.aclose()
+
+        source = asyncio.run(scenario())
+        conn.close()
+
+    assert source == "live"
+    assert len(mock.requests) == 1
+
+
+def test_t15d_force_refresh_menunggu_dan_live(tmp_path, make_config):
+    """``force=True`` (dashboard minta live) menunggu pengambilan."""
+    with MockAyo() as mock:
+        mock.set_json(EMPTY_OK)
+        db_path = tmp_path / "force.db"
+        _seed_day(str(db_path), bookings=[("08:00", "09:00", "FINISHED")])
+        _mark_fresh(str(db_path), age_seconds=10_000)
+        cfg = make_config(mock, db_path=str(db_path))
+        clock.set_now_fn(lambda: NOW)
+
+        conn = db.connect(str(db_path))
+        db.init_schema(conn)
+        client = _client(cfg, mock)
+        coordinator = FetchCoordinator(conn, client, cfg)
+        service = AvailabilityService(conn, cfg, coordinator=coordinator)
+
+        async def scenario() -> str:
+            try:
+                return await service.ensure_fresh(TODAY, force=True)
+            finally:
+                await client.aclose()
+
+        source = asyncio.run(scenario())
+        conn.close()
+
+    assert source == "live"
+    assert len(mock.requests) == 1
 
 
 # --------------------------------------------------------------------------
@@ -241,9 +342,10 @@ def test_t18_on_demand_fetch_updates_last_ok(tmp_path, make_config):
         with TestClient(app) as tc:
             body = tc.get(
                 "/schedule/availability",
-                params={"date": TODAY, "time": "08:00"},
+                params={"date": TODAY, "time": "08:00", "refresh": "true"},
                 headers={"X-API-Key": API_KEY},
             ).json()
+        # Tanpa refresh, data basi dijawab dari cache; refresh memaksa live.
         assert body["data_source"] == "live"
 
         conn = db.connect(cfg.db_path)
@@ -253,6 +355,27 @@ def test_t18_on_demand_fetch_updates_last_ok(tmp_path, make_config):
         conn.close()
         assert row["last_ok_at"] == clock.utc_iso(NOW)
         assert len(mock.requests) == 1
+
+
+def test_t18b_stale_dijawab_dari_cache(tmp_path, make_config):
+    """Bawaan: data basi dijawab segera sebagai ``stale`` (tanpa menunggu AYO)."""
+    with MockAyo() as mock:
+        mock.set_json(EMPTY_OK)
+        # Basi 100 s: lebih tua dari AVAIL_MAX_AGE (45) tetapi di bawah
+        # AVAIL_STALE_LIMIT (600), jadi status booking tetap terbaca.
+        app, cfg = _make_app(
+            tmp_path, make_config, mock, name="stale-cache.db", fresh_age=100
+        )
+        clock.set_now_fn(lambda: NOW)
+        with TestClient(app) as tc:
+            body = tc.get(
+                "/schedule/availability",
+                params={"date": TODAY, "time": "08:00"},
+                headers={"X-API-Key": API_KEY},
+            ).json()
+        assert body["data_source"] == "stale"
+        assert body["data_age_seconds"] > cfg.avail_max_age
+        assert body["fields"][0]["status"] == "booked"
 
 
 def test_t17_stale_then_unknown(tmp_path, make_config):

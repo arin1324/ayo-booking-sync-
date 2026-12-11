@@ -211,8 +211,10 @@ def test_t9_rolling_window_shifts_at_midnight(conn, make_config):
                 await client.aclose()
 
         _run(second())
-        # Hanya tanggal baru (today+29) yang belum pernah diambil.
-        assert len(mock.requests) == 32
+        # Tanggal baru (today+29) + hari ini & besok: selang 90 detik antara
+        # kedua tick sudah melewati AYO_POLL_NEAR (60 detik), jadi keduanya
+        # memang jatuh tempo lagi.
+        assert len(mock.requests) == 34
         assert conn.execute(
             "SELECT 1 FROM date_sync WHERE booking_date = '2026-12-23'"
         ).fetchone() is not None
@@ -231,10 +233,10 @@ def test_t9_rolling_window_shifts_at_midnight(conn, make_config):
 def test_t10_interval_mapping(make_config):
     cfg = make_config()
     assert sync.interval_for_offset(-1, cfg) == 3600
-    assert sync.interval_for_offset(0, cfg) == 120
-    assert sync.interval_for_offset(1, cfg) == 120
-    assert sync.interval_for_offset(2, cfg) == 600
-    assert sync.interval_for_offset(6, cfg) == 600
+    assert sync.interval_for_offset(0, cfg) == 60
+    assert sync.interval_for_offset(1, cfg) == 60
+    assert sync.interval_for_offset(2, cfg) == 300
+    assert sync.interval_for_offset(6, cfg) == 300
     assert sync.interval_for_offset(7, cfg) == 3600
     assert sync.interval_for_offset(29, cfg) == 3600
 

@@ -678,11 +678,11 @@ Setiap tick, hitung `today = venue_now().date()`. Tanggal target = `today - 1` s
 | Offset terhadap hari ini | Interval (bawaan) |
 |---|---|
 | -1 (kemarin) | 3600 s (`AYO_POLL_YESTERDAY`) |
-| 0 dan +1 | 120 s (`AYO_POLL_NEAR`) |
-| +2 sampai +6 | 600 s (`AYO_POLL_MID`) |
+| 0 dan +1 | 60 s (`AYO_POLL_NEAR`) |
+| +2 sampai +6 | 300 s (`AYO_POLL_MID`) |
 | +7 sampai +29 | 3600 s (`AYO_POLL_FAR`) |
 
-Tambahkan jitter acak 0 sampai 10% pada interval saat menghitung jatuh tempo. Perkiraan beban latar belakang: ± 2 request per menit.
+Tambahkan jitter acak 0 sampai 10% pada interval saat menghitung jatuh tempo. Perkiraan beban latar belakang: ± 3-4 request per menit (12 Des 2026 dipadatkan agar ketersediaan hari ini/besok jarang perlu diambil ulang saat diminta).
 
 ### 5.3 Scheduler
 
@@ -795,14 +795,16 @@ Waktu mulai paling awal setelah `time`, pada kelipatan `session_duration` dari j
 
 ### 6.5 Kesegaran data dan pembagian pengambilan (coalescing)
 
-Prosedur `ensure_fresh(date)` dipanggil di awal setiap `/schedule/availability` dan `/schedule/availability/day`:
+Prosedur `ensure_fresh(date, force=False)` dipanggil di awal setiap `/schedule/availability` dan `/schedule/availability/day`. Bawaannya **stale-while-revalidate**: permintaan tidak pernah ditahan menunggu AYO bila data tersimpan sudah ada (dipadatkan 12 Des 2026 karena dashboard menunggu ±0,6 detik tiap halaman).
 
-1. `age = now - date_sync.last_ok_at` (tak terhingga bila kosong).
-2. Jika `age ≤ AVAIL_MAX_AGE` → `data_source = "cache"`, selesai.
-3. Jika `auth_ok = '0'` (dan token tidak berubah), atau `now - last_attempt_at < AVAIL_MIN_RETRY` → jangan memanggil AYO; lanjut ke langkah 6.
-4. Jika sudah ada pengambilan sedang berjalan untuk tanggal itu → tunggu hasil pengambilan yang sama (wajib **satu** request ke AYO per tanggal, berapa pun jumlah pemanggil).
-5. Jika belum ada → buat satu task `fetch_and_apply(date)` dengan timeout `AVAIL_FETCH_TIMEOUT`, simpan di peta `in_flight[date]`, hapus dari peta saat selesai. Pemanggil menunggu task dengan `asyncio.shield` dan batas waktu yang sama.
-6. Hasil: sukses → `data_source = "live"`. Gagal atau tidak dipanggil → pakai data tersimpan: `age ≤ AVAIL_STALE_LIMIT` → `"stale"`, selebihnya status `unknown` (§6.2).
+1. `age = now - date_sync.last_ok_at` (`last_ok_at` kosong = belum pernah ada data).
+2. Jika `age ≤ AVAIL_MAX_AGE` dan tidak `force` → `data_source = "cache"`, selesai.
+3. Jika `auth_ok = '0'` (dan token tidak berubah), atau `now - last_attempt_at < AVAIL_MIN_RETRY` → jangan memanggil AYO; lanjut ke langkah 5.
+4. Menentukan apakah pemanggil menunggu:
+   - **Menunggu** bila `force=True` (dashboard meminta data live lewat `refresh=true`) **atau** tanggal itu belum punya data sama sekali (`last_ok_at` kosong).
+   - **Tidak menunggu** (data tersimpan dipakai) bila data sudah ada dan `force=False`: pengambilan dijalankan di belakang, pemanggil menjawab `data_source = "stale"` seketika.
+5. Pengambilan memakai peta `in_flight[date]`: berapa pun jumlah pemanggil bersamaan, hanya **satu** request ke AYO per tanggal (koalesensi). Task yang tidak ditunggu memasang pengawas kegagalan sendiri agar `auth_ok`/backoff tetap tercatat.
+6. Hasil untuk pemanggil yang menunggu: sukses → `data_source = "live"`; gagal atau timeout (`AVAIL_FETCH_TIMEOUT`) → pakai data tersimpan dan `age ≤ AVAIL_STALE_LIMIT` → `"stale"`, selebihnya status `unknown` (§6.2).
 
 `fetch_and_apply` yang sama dipakai scheduler (§5.3), dengan kunci per tanggal (`asyncio.Lock`) agar dua pengambilan untuk tanggal yang sama tidak berjalan bersamaan.
 
@@ -967,7 +969,17 @@ Contoh: `/schedule/availability?date=2026-11-23&time=08:00&duration=60`
     { "field_id": 10481, "name": "Lapangan C", "status": "closed" } ] }
 ```
 
-Status: `available`, `booked`, `closed`, `past`, `unknown`. `data_source`: `live`, `cache`, `stale`. **Tidak memuat nama pelanggan.**
+Status: `available`, `booked`, `closed`, `past`, `unknown`. **Tidak memuat nama pelanggan.**
+
+`data_source`:
+
+| Nilai | Arti |
+|---|---|
+| `live` | Baru diambil dari AYO pada permintaan ini (pemanggil menunggu) |
+| `cache` | Data tersimpan masih segar (`age ≤ AVAIL_MAX_AGE`) |
+| `stale` | Data tersimpan sudah lebih tua dari `AVAIL_MAX_AGE`; dipakai dan disegarkan di belakang |
+
+Parameter `refresh=true` (kedua endpoint ketersediaan) memaksa pemanggil menunggu pengambilan AYO dan mengembalikan `data_source = "live"`. Dipakai untuk tombol "muat ulang" di dashboard; jangan dipakai pada setiap pemuatan halaman.
 
 ### 7.6 `GET /schedule/availability/day`
 
@@ -1454,7 +1466,11 @@ Test memakai `tests/mock_ayo.py` (server lokal yang meniru endpoint kalender, re
 | T13 | `/schedule` (filter, `include_removed`), `/fields`, `/changes` (`since`, `has_more`, `next_since`) | M3 |
 | T14 | Ketersediaan: contoh di Lampiran B | M4 |
 | T15 | 20 panggilan `/schedule/availability` bersamaan untuk tanggal yang sama dengan data basi → **1** request ke mock | M4 |
-| T16 | Data masih segar (≤ 30 detik) → 0 request ke AYO | M4 |
+| T16 | Data masih segar (≤ `AVAIL_MAX_AGE`, bawaan 45 detik) → 0 request ke AYO | M4 |
+| T15b | Data basi tetapi ada: jawaban `< 0,2 detik` walau mock AYO lambat (0,4 detik) → stale-while-revalidate | M4 |
+| T15c | Tanggal tanpa data: pemanggil menunggu pengambilan pertama (`data_source = "live"`) | M4 |
+| T15d | `force=True` (setara `refresh=true`): pemanggil menunggu dan hasilnya `"live"` | M4 |
+| T18b | Bawaan tanpa `refresh`: `data_source = "stale"` dan `data_age_seconds > AVAIL_MAX_AGE` | M4 |
 | T17 | Pengambilan ulang gagal: `data_source = "stale"` bila umur ≤ `AVAIL_STALE_LIMIT`, selebihnya status `unknown` | M4 |
 | T18 | Pengambilan on-demand memperbarui `last_ok_at` sehingga scheduler melewati tanggal itu | M4 |
 | T19 | `date` melebihi jendela → 422 `date_out_of_window`; `date` masa lalu → semua `past` | M4 |

@@ -478,6 +478,7 @@ Cek satu slot pada satu tanggal untuk semua/beberapa lapangan.
 | `time` | ya | Jam mulai `HH:MM` |
 | `duration` | tidak | Menit (15–480); bawaan durasi sesi lapangan |
 | `field_id` | tidak | Boleh diulang untuk beberapa lapangan |
+| `refresh` | tidak | `true` = tunggu data live dari AYO (tombol muat ulang). Bawaan `false`: jawab segera dari cache |
 
 ```bash
 curl -s -H "X-API-Key: $KUNCI" \
@@ -499,8 +500,16 @@ curl -s -H "X-API-Key: $KUNCI" \
 }
 ```
 
-`data_source`: `live` (baru diambil dari AYO), `cache` (masih segar),
-`stale` (gagal menyegarkan; data lama dipakai).
+`data_source`: `live` (baru diambil dari AYO pada permintaan ini), `cache`
+(masih segar), `stale` (sudah lebih tua dari ambang; data lama tetap dipakai
+dan disegarkan di belakang).
+
+**Penting untuk dashboard:** endpoint ini **tidak menunggu AYO** pada pemuatan
+halaman biasa — data basi dijawab seketika sebagai `stale` sambil disegarkan.
+Pakai `refresh=true` hanya pada tombol "muat ulang". Jangan memanggil endpoint
+ini per slot dalam satu halaman; pakai `GET /schedule/availability/day`
+(seluruh hari, satu panggilan) dan pakai ulang satu koneksi HTTPS (keep-alive),
+karena setiap koneksi baru menambah ±40 ms handshake TLS.
 
 Status slot (urutan prioritas):
 
@@ -526,6 +535,7 @@ Jam buka/tutup mengikuti **jadwal operasional venue per hari** (dari cache `GET 
 | `date` | ya | `YYYY-MM-DD` |
 | `duration` | tidak | Menit (15–480) |
 | `field_id` | tidak | Boleh diulang |
+| `refresh` | tidak | `true` = tunggu data live dari AYO; bawaan `false` |
 
 ```json
 {

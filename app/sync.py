@@ -453,6 +453,9 @@ class FetchCoordinator:
         self._sem = sem or asyncio.Semaphore(MAX_CONCURRENT_FETCHES)
         self._locks: dict[str, asyncio.Lock] = {}
         self._in_flight: dict[str, asyncio.Task[Any]] = {}
+        # Tanggal yang pengambilannya berjalan di belakang dan pengawas
+        # kegagalannya sudah dipasang sekali (lihat ``start_background``).
+        self._bg_watched: set[str] = set()
 
     def _lock(self, date: str) -> asyncio.Lock:
         lock = self._locks.get(date)
@@ -505,6 +508,63 @@ class FetchCoordinator:
 
             task.add_done_callback(_forget)
         return task
+
+    def start_background(self, date: str, *, emit_events: bool) -> asyncio.Task[Any]:
+        """Mulai pengambilan tanpa ditunggu pemanggil (stale-while-revalidate).
+
+        Dipakai ``ensure_fresh`` ketika data tersimpan masih ada tetapi sudah
+        lebih tua dari ``AVAIL_MAX_AGE``: pemanggil dijawab dari cache lebih
+        dulu, penyegaran berjalan di belakang. Kegagalan dicatat di sini agar
+        status auth dan backoff tetap benar dan tidak memunculkan peringatan
+        "Task exception was never retrieved" (SPECS §6.5).
+        """
+        task = self.start(date, emit_events=emit_events)
+        if date not in self._bg_watched:
+            self._bg_watched.add(date)
+            task.add_done_callback(self._background_done(date))
+        return task
+
+    async def wait_in_flight(self, date: str, timeout: float = 5.0) -> None:
+        """Tunggu pengambilan yang sedang berjalan untuk ``date`` (bila ada).
+
+        Tidak memulai pengambilan baru dan tidak melempar error pengambilan.
+        Dipakai test dan saat layanan berhenti.
+        """
+        task = self._in_flight.get(date)
+        if task is None:
+            return
+        await asyncio.wait({task}, timeout=timeout)
+
+    def _background_done(self, date: str):
+        def _done(task: asyncio.Task[Any]) -> None:
+            self._bg_watched.discard(date)
+            if task.cancelled():
+                return
+            exc = task.exception()
+            if exc is None:
+                return
+            now = clock.now()
+            try:
+                if isinstance(exc, AuthError):
+                    asyncio.ensure_future(
+                        self.mark_auth_failed_async(now, type(exc).__name__)
+                    )
+                elif isinstance(exc, AyoError):
+                    asyncio.ensure_future(
+                        self.mark_fetch_failure_async(date, now, type(exc).__name__)
+                    )
+                else:
+                    logger.error(
+                        "ayo fetch background gagal date=%s error=%s",
+                        date,
+                        type(exc).__name__,
+                    )
+            except RuntimeError:  # event loop sudah berhenti
+                logger.debug(
+                    "background fetch %s selesai saat loop berhenti", date
+                )
+
+        return _done
 
     def auth_allows(self, now: datetime) -> bool:
         return _auth_allows_poll(
