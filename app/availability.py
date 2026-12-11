@@ -238,7 +238,7 @@ class AvailabilityService:
     # --- akses data ------------------------------------------------------
     def _sync_row(self, date: str) -> sqlite3.Row | None:
         return self.conn.execute(
-            "SELECT last_ok_at, last_attempt_at FROM date_sync "
+            "SELECT last_ok_at, last_attempt_at, fail_count FROM date_sync "
             "WHERE tenant_id = ? AND booking_date = ?",
             (self.cfg.tenant_id, date),
         ).fetchone()
@@ -336,12 +336,26 @@ class AvailabilityService:
         return ranges, (str(updated_at) if updated_at else None)
 
     # --- kesegaran dan pengambilan ulang (SPECS §6.5) --------------------
-    def _maybe_fetch(self, now: datetime, row: sqlite3.Row | None) -> bool:
+    def _maybe_fetch(
+        self,
+        now: datetime,
+        row: sqlite3.Row | None,
+        *,
+        ignore_retry: bool = False,
+    ) -> bool:
+        """Boleh memanggil AYO sekarang?
+
+        ``ignore_retry`` dipakai untuk permintaan eksplisit ``refresh=true``:
+        jeda ``AVAIL_MIN_RETRY`` dilewati supaya tombol "muat ulang" dashboard
+        benar-benar mengambil data baru — kecuali tanggal itu sedang dalam
+        keadaan gagal berulang (``fail_count`` > 0), agar AYO yang bermasalah
+        tidak dihujani permintaan.
+        """
         if self.coordinator is None:
             return False
         if not self.coordinator.auth_allows(now):
             return False
-        if row is not None:
+        if row is not None and not ignore_retry:
             last_attempt = _parse_ts(row["last_attempt_at"])
             if last_attempt is not None and (
                 now - last_attempt
@@ -369,9 +383,14 @@ class AvailabilityService:
             fresh = has_data and (
                 (now - last_ok).total_seconds() <= self.cfg.avail_max_age
             )
-            if fresh:
+            if fresh and not force:
                 return True, False, has_data
-            return False, self._maybe_fetch(now, row), has_data
+            # force=True melewati jeda retry, kecuali ada kegagalan berulang.
+            ignore_retry = force and (row is None or (row["fail_count"] or 0) == 0)
+            want_fetch = self._maybe_fetch(
+                now, row, ignore_retry=ignore_retry
+            )
+            return fresh, want_fetch, has_data
 
         coordinator = self.coordinator
         if coordinator is None:

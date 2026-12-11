@@ -799,7 +799,7 @@ Prosedur `ensure_fresh(date, force=False)` dipanggil di awal setiap `/schedule/a
 
 1. `age = now - date_sync.last_ok_at` (`last_ok_at` kosong = belum pernah ada data).
 2. Jika `age ≤ AVAIL_MAX_AGE` dan tidak `force` → `data_source = "cache"`, selesai.
-3. Jika `auth_ok = '0'` (dan token tidak berubah), atau `now - last_attempt_at < AVAIL_MIN_RETRY` → jangan memanggil AYO; lanjut ke langkah 5.
+3. Jika `auth_ok = '0'` (dan token tidak berubah), atau `now - last_attempt_at < AVAIL_MIN_RETRY` → jangan memanggil AYO; lanjut ke langkah 5. Pengecualian: `force=True` (permintaan eksplisit `refresh=true`) **melewati** jeda `AVAIL_MIN_RETRY` agar tombol "muat ulang" dashboard benar-benar mengambil data baru — kecuali tanggal itu sedang gagal berulang (`fail_count > 0`), supaya AYO yang bermasalah tidak dihujani permintaan.
 4. Menentukan apakah pemanggil menunggu:
    - **Menunggu** bila `force=True` (dashboard meminta data live lewat `refresh=true`) **atau** tanggal itu belum punya data sama sekali (`last_ok_at` kosong).
    - **Tidak menunggu** (data tersimpan dipakai) bila data sudah ada dan `force=False`: pengambilan dijalankan di belakang, pemanggil menjawab `data_source = "stale"` seketika.
@@ -1470,6 +1470,8 @@ Test memakai `tests/mock_ayo.py` (server lokal yang meniru endpoint kalender, re
 | T15b | Data basi tetapi ada: jawaban `< 0,2 detik` walau mock AYO lambat (0,4 detik) → stale-while-revalidate | M4 |
 | T15c | Tanggal tanpa data: pemanggil menunggu pengambilan pertama (`data_source = "live"`) | M4 |
 | T15d | `force=True` (setara `refresh=true`): pemanggil menunggu dan hasilnya `"live"` | M4 |
+| T15e | `refresh=true` di dalam jeda `AVAIL_MIN_RETRY` setelah sukses tetap mengambil data baru (`"live"`) | M4 |
+| T15f | `refresh=true` saat `fail_count > 0` dan baru dicoba → tidak memanggil AYO (`"stale"`) | M4 |
 | T18b | Bawaan tanpa `refresh`: `data_source = "stale"` dan `data_age_seconds > AVAIL_MAX_AGE` | M4 |
 | T17 | Pengambilan ulang gagal: `data_source = "stale"` bila umur ≤ `AVAIL_STALE_LIMIT`, selebihnya status `unknown` | M4 |
 | T18 | Pengambilan on-demand memperbarui `last_ok_at` sehingga scheduler melewati tanggal itu | M4 |

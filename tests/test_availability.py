@@ -242,6 +242,71 @@ def test_t15b_stale_answer_not_blocked_by_slow_fetch(tmp_path, make_config):
     assert len(mock.requests) == 1
 
 
+def test_t15e_refresh_lewati_jeda_retry(tmp_path, make_config):
+    """refresh=true setelah pengambilan sukses tetap mengambil data baru."""
+    with MockAyo() as mock:
+        mock.set_json(EMPTY_OK)
+        db_path = tmp_path / "refresh.db"
+        _seed_day(str(db_path), bookings=[("08:00", "09:00", "FINISHED")])
+        # segar 5 detik -> masih di dalam AVAIL_MIN_RETRY (10 detik)
+        _mark_fresh(str(db_path), age_seconds=5)
+        cfg = make_config(mock, db_path=str(db_path))
+        clock.set_now_fn(lambda: NOW)
+
+        conn = db.connect(str(db_path))
+        db.init_schema(conn)
+        client = _client(cfg, mock)
+        coordinator = FetchCoordinator(conn, client, cfg)
+        service = AvailabilityService(conn, cfg, coordinator=coordinator)
+
+        async def scenario() -> str:
+            try:
+                return await service.ensure_fresh(TODAY, force=True)
+            finally:
+                await client.aclose()
+
+        source = asyncio.run(scenario())
+        conn.close()
+
+    assert source == "live"
+    assert len(mock.requests) == 1
+
+
+def test_t15f_refresh_menghormati_kegagalan_berulang(tmp_path, make_config):
+    """refresh=true tidak memaksa AYO saat tanggal sedang gagal berulang."""
+    with MockAyo() as mock:
+        mock.set_json(EMPTY_OK)
+        db_path = tmp_path / "refresh-fail.db"
+        _seed_day(str(db_path), bookings=[("08:00", "09:00", "FINISHED")])
+        _mark_fresh(str(db_path), age_seconds=5)
+        cfg = make_config(mock, db_path=str(db_path))
+        clock.set_now_fn(lambda: NOW)
+
+        conn = db.connect(str(db_path))
+        db.init_schema(conn)
+        with conn:
+            conn.execute(
+                "UPDATE date_sync SET fail_count = 2, last_attempt_at = ? "
+                "WHERE booking_date = ?",
+                (clock.utc_iso(NOW - timedelta(seconds=1)), TODAY),
+            )
+        client = _client(cfg, mock)
+        coordinator = FetchCoordinator(conn, client, cfg)
+        service = AvailabilityService(conn, cfg, coordinator=coordinator)
+
+        async def scenario() -> str:
+            try:
+                return await service.ensure_fresh(TODAY, force=True)
+            finally:
+                await client.aclose()
+
+        source = asyncio.run(scenario())
+        conn.close()
+
+    assert source == "stale"
+    assert len(mock.requests) == 0
+
+
 def test_t15c_no_data_menunggu_pengambilan_pertama(tmp_path, make_config):
     """Tanggal yang belum pernah diambil tetap ditunggu sampai ada data."""
     with MockAyo() as mock:
