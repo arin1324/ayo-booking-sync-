@@ -70,10 +70,9 @@ git status
 git log --oneline -3
 ```
 
-Ada perubahan dokumen yang belum di-commit. Sebelum migrasi, pilih salah satu:
-
-- commit + push ke GitHub (disarankan), atau
-- rsync seluruh direktori kerja (termasuk perubahan yang belum di-commit).
+Per 11 Desember 2026 semua perubahan dokumen sudah di-commit dan di-push ke
+GitHub. Jika nanti ada perubahan baru, commit + push dulu agar VPS baru bisa
+mengambil kode yang sama; alternatifnya rsync seluruh direktori kerja.
 
 ### 1.2 Backup awal database (boleh saat layanan jalan)
 
