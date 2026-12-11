@@ -9,7 +9,7 @@ Rujukan endpoint untuk dashboard/aplikasi lain: `docs/API_SERVICE.md`.
 ## 0. Prasyarat
 
 ```bash
-dig +short api.fitcitypadel.com          # harus = IP VPS 202.155.16.141
+dig +short api.fitcitypadel.com          # harus = IP VPS 191.222.33.85
 sudo ufw status                          # 22, 80, 443 dibuka; SSH tetap aktif
 ```
 

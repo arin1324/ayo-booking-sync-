@@ -3,11 +3,15 @@
 Runbook memindahkan layanan dari VPS lama ke VPS baru. **Tanpa rahasia di dokumen ini.**
 Pemilik menjalankan perintah `sudo`; agen tidak menjalankan perintah berhak istimewa.
 
+Status: migrasi **selesai 12 Desember 2026**. Layanan sekarang berjalan di
+`191.222.33.85`; VPS lama `202.155.16.141` disimpan mati (layanan `ayo-sync`
+nonaktif, Caddy tetap hidup) sebagai rollback sampai pemilik menyatakan aman.
+
 Placeholder yang diganti saat menjalankan:
 
 | Placeholder | Arti |
 |---|---|
-| `VPS_LAMA` | IP/host VPS sekarang (`202.155.16.141`) |
+| `VPS_LAMA` | IP/host VPS sekarang (`191.222.33.85`; saat migrasi 12 Des 2026: `202.155.16.141`) |
 | `VPS_BARU` | IP/host VPS baru |
 | `USER_SSH` | user SSH pemilik di kedua VPS |
 
