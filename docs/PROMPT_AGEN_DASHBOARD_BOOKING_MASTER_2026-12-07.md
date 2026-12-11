@@ -30,8 +30,10 @@ Reservasi**. Coaching terpisah.
 - Jangan log `url`, `random_token`, atau `phone`.
 - Operator **tidak mengetik harga**. Harga lapangan **tidak bisa diubah** di
   Booking.
-- Harga memakai **harga rekomendasi AYO** per slot (dasar + khusus per jam/hari
-  + holiday + pajak).
+- Harga normal memakai **harga rekomendasi AYO** per slot (dasar + khusus per
+  jam/hari + holiday + pajak). Bila dashboard menerapkan diskon internal
+  (member/rekanan), kurangkan dari harga normal; yang dikirim ke AYO hanya
+  nominal final lewat `amount`/`amounts`.
 - Sandbox lebih dulu; production hanya setelah persetujuan pemilik.
 
 ## 1. Istilah (untuk dipahami, jangan ditampilkan ke operator)
@@ -42,9 +44,12 @@ Reservasi**. Coaching terpisah.
 | `order_detail_id` | ID satu slot; = `reservation_time_id` |
 | `amount` | Jumlah dibayar untuk **satu** slot (dipakai single link) |
 | `amounts` | Daftar jumlah per slot (dipakai multiple link) |
-| harga rekomendasi | Harga yang dihitung AYO untuk slot itu |
+| harga rekomendasi | Harga normal yang dihitung AYO untuk slot itu (sebelum diskon internal) |
 
-`amount`/`amounts` **diisi otomatis dashboard**, bukan oleh operator.
+`amount`/`amounts` **diisi otomatis dashboard**, bukan oleh operator, dan
+merupakan **nominal yang harus dibayar**. Default sama dengan harga rekomendasi;
+boleh harga final setelah diskon internal dashboard. Diskon, identitas member,
+dan alasan diskon **tidak** dikirim ke AYO.
 
 ## 2. Sumber booking di tab Booking
 
@@ -90,9 +95,10 @@ Reservasi**. Coaching terpisah.
 ```
 1. Operator pilih lapangan + tanggal + jam
 2. Simpan → buat booking satu per sesi
-3. Ambil harga rekomendasi tiap slot
-4. Buat link: amount/amounts = harga rekomendasi
-5. Tampilkan total + link/QR di panel hasil
+3. Ambil harga rekomendasi tiap slot (harga normal)
+4. Hitung nominal final (harga normal − diskon internal, bila ada)
+5. Buat link: amount/amounts = nominal final
+6. Tampilkan total + link/QR di panel hasil
 ```
 
 Di form: hanya **jumlah sesi**, tanpa total dan tanpa harga per sesi. Total
@@ -119,10 +125,11 @@ POST /bookings
 
 - Satu request = satu sesi; durasi = `session_duration` (mis. 60 menit).
 - `order_ref` sama untuk semua sesi; `source_ref` unik per slot.
-- `total_price`: isi `0`; harga final dari rekomendasi.
+- `total_price`: isi `0`. Nominal final dihitung terpisah dan dikirim lewat
+  `amount`/`amounts` saat membuat payment link.
 - Simpan `order_detail_id` tiap respons.
 
-### Langkah 3 — harga final
+### Langkah 3 — harga normal dan nominal final
 
 Untuk tiap slot:
 
@@ -130,8 +137,9 @@ Untuk tiap slot:
 GET /payment-links/recommended-price?reservation_time_id=<order_detail_id>
 ```
 
-Ambil `field_price.price`. Ini harga final slot itu (termasuk harga Senin,
-peak, holiday). **Tidak ditampilkan per sesi**, hanya dijumlahkan.
+Ambil `field_price.price`. Ini **harga normal** slot itu (termasuk harga Senin,
+peak, holiday). Nominal final = harga normal − diskon internal dashboard (bila
+ada). **Tidak ditampilkan per sesi**, hanya dijumlahkan.
 
 ### Langkah 4 — ringkasan
 
@@ -142,17 +150,20 @@ Jumlah sesi   5
 ```
 
 - **Tidak ada total** dan tidak ada harga per sesi di form.
-- Total = **jumlah harga rekomendasi** tiap sesi, ditampilkan **setelah
-  Simpan** di panel hasil.
+- Total = **jumlah nominal final** tiap sesi, ditampilkan **setelah Simpan**
+  di panel hasil.
 - Simpan total di order (mis. `schedule_order.total_price`) untuk
   daftar/detail setelahnya.
 - Jangan meminta operator mengetik harga; jangan menampilkan estimasi.
 
 ### Langkah 5 — buat link
 
-- 1 sesi: `POST /payment-links` dengan **`amount`** = harga sesi.
-- >1 sesi: `POST /payment-links/multiple` dengan **`amounts`** = harga tiap
-  sesi, urut sama dengan `reservation_time_ids`.
+- 1 sesi: `POST /payment-links` dengan **`amount`** = nominal final sesi.
+- >1 sesi: `POST /payment-links/multiple` dengan **`amounts`** = nominal final
+  tiap sesi, urut sama dengan `reservation_time_ids`.
+
+Nominal final default = harga rekomendasi. Bila ada diskon internal, pakai
+harga setelah diskon.
 
 ```json
 POST /payment-links/multiple
@@ -194,7 +205,7 @@ Batalkan:
 ```
 
 - Tidak ada harga per sesi di detail; cukup **jumlah sesi** dan **total**.
-- Total di detail = total order (jumlah harga rekomendasi), bukan hanya amount
+- Total di detail = total order (jumlah nominal final), bukan hanya amount
   link.
 - **Tidak perlu cek TNC.** Langsung buat link; bila create ditolak AYO dengan
   pesan TNC/S&K, tampilkan `error.message` dan arahkan operator ke AVM AYO.
@@ -203,7 +214,8 @@ Batalkan:
 
 ## 5. Alur C — Kirim pembayaran
 
-1. Jika belum ada link → buat (`amount`/`amounts` dari harga rekomendasi).
+1. Jika belum ada link → buat (`amount`/`amounts` = nominal final; default
+   harga rekomendasi).
    **Sukses = `payment_link_id` ada**, bukan `url`. Create tidak mengembalikan
    `url`; jangan menganggapnya gagal.
 2. Ambil `url`:
@@ -247,11 +259,11 @@ POST /bookings/{order_detail_id}/cancel
 Respons memuat `payment_link_id` dan `refund_amount`.
 
 - Belum bayar: link lama otomatis `CANCELLED`; buat link baru untuk sesi
-  tersisa dengan `amounts` baru (harga rekomendasi sesi aktif).
+  tersisa dengan `amounts` baru (nominal final sesi aktif).
 - Sudah bayar: tampilkan `refund_amount`; refund **manual**, jangan otomatis.
-- Setelah cancel sukses, **hitung ulang total order** = jumlah harga
-  rekomendasi sesi yang masih aktif. Jangan memakai `payment_amount` link lama
-  (link itu sudah `CANCELLED`).
+- Setelah cancel sukses, **hitung ulang total order** = jumlah nominal final
+  sesi yang masih aktif. Jangan memakai `payment_amount` link lama (link itu
+  sudah `CANCELLED`).
 - Jika semua sesi order dibatalkan, total order = 0 dan order berstatus
   **Dibatalkan**.
 
@@ -313,8 +325,10 @@ GET /payment-links/recommended-price?reservation_time_id=1295911
 }
 ```
 
-Harga final = `field_price.price` (sudah termasuk pajak). Jangan menjumlahkan
-`price_before_tax` + `total_tax`; pakai `price`.
+Harga normal slot = `field_price.price` (sudah termasuk pajak). Jangan
+menjumlahkan `price_before_tax` + `total_tax`; pakai `price`. Nominal final
+(`amount`/`amounts`) default sama dengan harga normal; bila ada diskon internal,
+pakai harga setelah diskon.
 
 ```json
 GET /payment-links/expiry-options
@@ -368,7 +382,8 @@ Semua error memakai amplop:
 4. Tidak ada input/ubah harga di form Booking.
 5. Panel hasil setelah Simpan menampilkan **total** + payment link.
 6. Booking: 5 sesi → 5 baris, `order_ref` sama, `source_ref` unik.
-7. Link: `amounts` = harga rekomendasi tiap sesi; total = jumlah `amounts`.
+7. Link: `amounts` = nominal final tiap sesi (default harga rekomendasi); total
+   = jumlah `amounts`.
 8. Kirim Pembayaran: URL bisa disalin, WA, QR.
 9. Create sukses dinilai dari `payment_link_id`, bukan `url`.
 10. Link yang dibuat **beda tanggal** dari tanggal main tetap ditemukan
